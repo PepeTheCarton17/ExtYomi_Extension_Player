@@ -167,6 +167,11 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   The new library removed the static `MPVLib` singleton, so `is.xyz.mpv.MPVLib` is now a small
   compatibility facade over the instance API (`MPV`) and `AniyomiMPVView` creates/initializes it
   (gpu-next, PiP, tracks, stats and the rest of the player stay on the same call sites).
+- `MpvEnvironment` serializes player and hero preview; the player now releases the environment on
+  destroy (`releaseIfOwner`), so the Home hero preview can start afterwards (the owner used to
+  stay pointing at the destroyed player).
+- `event(int, MPVNode)` is translated to the old observer interface; `file_error` triggers
+  `efEvent` only when the file ends with an error, not on a normal EOF.
 - Extensions can use a local HTTP server again: `HttpServer.PLACEHOLDER_URL`,
   `Video.usesHttpServer()`/`copyHttpServer()`, `Video.memo`, the ext-lib 16 constructors and
   `AnimeHttpSource.createHttpServer()` are back. The player starts the extension's server, rewrites

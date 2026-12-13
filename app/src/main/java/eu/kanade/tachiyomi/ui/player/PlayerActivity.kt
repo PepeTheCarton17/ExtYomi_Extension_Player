@@ -345,7 +345,8 @@ class PlayerActivity : BaseActivity() {
 
         MPVLib.removeLogObserver(playerObserver)
         MPVLib.removeObserver(playerObserver)
-        player.destroy()
+        // Clears MpvEnvironment's owner too, so the Home hero preview can initialize after this.
+        MpvEnvironment.releaseIfOwner(player)
         httpServer?.stop()
         httpServer = null
         viewModel.stopHttpServer()
