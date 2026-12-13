@@ -70,7 +70,11 @@ object MpvEnvironment {
         // mpv_initialize aborts the process if the global engine is already initialized. A second
         // surface (the Home hero composing behind the player) must never try to initialize it.
         val previous = owner
-        if (previous != null && previous !== view) {
+        if (previous === view) {
+            // Reinitializing the same surface: release the old instance first.
+            runCatching { view.destroy() }
+            owner = null
+        } else if (previous != null) {
             if (!force) {
                 logcat(LogPriority.WARN) {
                     "MpvEnvironment: refusing to start, another surface owns libmpv"

@@ -628,7 +628,7 @@ class AnimeDownloader(
             val session = FFmpegKit.executeWithArgumentsAsync(
                 ffmpegOptions,
                 {
-                    if (it.returnCode.isValueSuccess) {
+                    if (it.getReturnCode()?.isValueSuccess() == true) {
                         tmpDir.findFile("$filename.tmp")?.apply {
                             renameTo("$filename.mkv")
                         }
@@ -705,14 +705,14 @@ class AnimeDownloader(
     private suspend fun getDuration(ffprobeCommand: Array<String>): Float? {
         return suspendCancellableCoroutine { continuation ->
             val session = FFprobeKit.executeWithArgumentsAsync(ffprobeCommand) {
-                if (it.returnCode.isValueSuccess) {
+                if (it.getReturnCode()?.isValueSuccess() == true) {
                     continuation.resume(it)
                 } else {
-                    continuation.resumeWithException(Exception(it.output))
+                    continuation.resumeWithException(Exception(it.getOutput()))
                 }
             }
             continuation.invokeOnCancellation { session.cancel() }
-        }.output.toFloatOrNull()
+        }.getOutput().toFloatOrNull()
     }
 
     private fun stopHttpServer(download: AnimeDownload) {

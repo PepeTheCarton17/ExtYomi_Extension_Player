@@ -23,6 +23,7 @@ import android.os.Environment
 import android.util.AttributeSet
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.SurfaceHolder
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.player.controls.components.panels.toColorHexString
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
@@ -50,6 +51,9 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
     private val networkPreferences: NetworkPreferences by injectLazy()
 
     var isExiting = false
+
+    private var destroyed = false
+    private var surfaceAttached = false
 
     private fun getPropertyInt(property: String): Int? {
         return MPVLib.getPropertyInt(property) as Int?
@@ -205,7 +209,9 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
      * static library: options are set before nativeInit, properties after it.
      */
     fun initialize(configDir: String, cacheDir: String, logLvl: String) {
-        val instance = MPV(context) { mpv ->
+        destroyed = false
+        surfaceAttached = false
+        val instance = MPV(context.applicationContext) { mpv ->
             setMpv(mpv)
             MPVLib.attach(mpv)
             mpv.setOptionString("config", "yes")
@@ -220,12 +226,31 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
         instance.setPropertyBoolean("input-default-bindings", true)
         postInitOptions()
         observeProperties()
+        // The view may already have a valid surface (hero reused after the player closed).
+        if (!surfaceAttached && holder.surface?.isValid == true) {
+            surfaceCreated(holder)
+        }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (surfaceAttached) return
+        super.surfaceCreated(holder)
+        surfaceAttached = mpv?.isInitialized() == true
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        super.surfaceDestroyed(holder)
+        surfaceAttached = false
     }
 
     fun destroy() {
-        MPVLib.detach()
-        mpv?.detachSurface()
-        mpv?.close()
+        if (destroyed) return
+        destroyed = true
+        val instance = mpv ?: return
+        MPVLib.detach(instance)
+        instance.detachSurface()
+        instance.close()
+        surfaceAttached = false
     }
 
     fun observeProperties() {
