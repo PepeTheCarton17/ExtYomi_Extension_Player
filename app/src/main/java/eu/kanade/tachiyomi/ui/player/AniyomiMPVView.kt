@@ -212,7 +212,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
         destroyed = false
         surfaceAttached = false
         val instance = MPV(context.applicationContext) { mpv ->
-            setMpv(mpv)
+            this.mpv = mpv
             MPVLib.attach(mpv)
             mpv.setOptionString("config", "yes")
             mpv.setOptionString("config-dir", configDir)
@@ -233,12 +233,22 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        if (surfaceAttached) return
+        if (destroyed || surfaceAttached) return
         super.surfaceCreated(holder)
-        surfaceAttached = mpv?.isInitialized() == true
+        surfaceAttached = mpv?.isInitialized == true
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        // After destroy the JNI context is null; BaseMPVView.surfaceChanged would abort the process.
+        if (destroyed || mpv?.isInitialized != true) return
+        super.surfaceChanged(holder, format, width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (destroyed) {
+            surfaceAttached = false
+            return
+        }
         super.surfaceDestroyed(holder)
         surfaceAttached = false
     }
