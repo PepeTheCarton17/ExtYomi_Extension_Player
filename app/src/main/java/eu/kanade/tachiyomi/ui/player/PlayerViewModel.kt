@@ -556,14 +556,19 @@ class PlayerViewModel @JvmOverloads constructor(
             activity.player.aid = -1
             updateAudio(-1)
         } else {
-            val preferredAudio =
-                rememberedAudio ?: trackSelect.getPreferredTrackIndex(audioTracks.value, subtitle = false)
-            (preferredAudio ?: audioTracks.value.getOrNull(1))?.let {
+            val preferredAudio = rememberedAudio
+                ?: trackSelect.getPreferredTrackIndex(audioTracks.value, subtitle = false)
+                ?: audioTracks.value.firstOrNull { it.id != -1 }
+            preferredAudio?.let {
                 activity.player.aid = it.id
             }
         }
 
         isLoadingTracks.update { _ -> true }
+        logcat(LogPriority.INFO) {
+            "Tracks loaded: subs=${subtitleTracks.value.size} audio=${audioTracks.value.size} " +
+                "aid=${activity.player.aid} sid=${activity.player.sid}"
+        }
         updateIsLoadingEpisode(false)
         setPausedState()
     }
@@ -828,7 +833,6 @@ class PlayerViewModel @JvmOverloads constructor(
      * error.
      */
     fun startStallWatchdog(playbackId: Int) {
-        if (!playerPreferences.switchOnFailure().get()) return
         synchronized(stallDetector) {
             // A newer video was handed to mpv in the meantime
             if (playbackId != this.playbackId) return
@@ -893,9 +897,13 @@ class PlayerViewModel @JvmOverloads constructor(
      */
     fun onEndOfFile(playbackId: Int): Boolean {
         if (playbackId != this.playbackId || !playerPreferences.treatEarlyEndAsError().get()) return false
-        // mpv reports eof while a file is still loading or during a transition; those are not ends.
-        if (isLoadingEpisode.value || duration.value < 1f) return false
-        if (!earlyEndDetector.endedEarly(duration.value)) return false
+        // Some HLS streams never report a duration; fall back to the duration stored for the episode.
+        val expectedDuration = duration.value.takeIf { it > 0f }
+            ?: (currentEpisode.value?.total_seconds ?: 0L).toFloat()
+        if (expectedDuration < 1f) return false
+        // A spurious eof during a transition stays at the start; only an end after real progress counts.
+        if (isLoadingEpisode.value && pos.value < 1f) return false
+        if (!earlyEndDetector.endedEarly(expectedDuration)) return false
         // mpv pauses at the end of a file (keep-open), and the next video it loads would stay paused.
         if (playerPreferences.switchOnFailure().get()) unpause()
         onPlaybackError(playbackId, activity.stringResource(AYMR.strings.player_video_ended_early))
@@ -912,6 +920,7 @@ class PlayerViewModel @JvmOverloads constructor(
     fun onPlaybackError(playbackId: Int, message: String): Boolean {
         if (playbackId != this.playbackId) return false
         if (!failedPlaybackId.compareAndSet(-1, playbackId)) return failedPlaybackId.get() == playbackId
+        logcat(LogPriority.ERROR) { "Playback error (id=$playbackId): $message" }
         stopStallWatchdog()
         activity.showToast(message)
 

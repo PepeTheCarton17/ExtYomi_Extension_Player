@@ -169,7 +169,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
 
         // A connection that drops in the middle of an HLS segment otherwise loses the rest of it.
         // mpv passes demuxer-lavf-o to segment requests, so the segment resumes with a Range request.
-        MPVLib.setOptionString("network-timeout", "10")
+        MPVLib.setOptionString("network-timeout", "60")
         MPVLib.setOptionString(
             "demuxer-lavf-o",
             if (playerPreferences.retryFailedVideoParts().get()) {

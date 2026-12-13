@@ -1094,6 +1094,9 @@ class PlayerActivity : BaseActivity() {
                     ?.let { videoUrl = it }
             }
             viewModel.startStallWatchdog(currentPlaybackId)
+            logcat(LogPriority.INFO) {
+                "Playback URL host=${videoUrl.toUri().host} proxied=${videoUrl != video.videoUrl}"
+            }
             MPVLib.command(
                 arrayOf(
                     "loadfile",

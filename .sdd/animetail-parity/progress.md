@@ -140,6 +140,16 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   merged backup really changed.
 - Tests: `SyncMergeTest`, `SyncCodecTest`, `SyncPreferencesTest`.
 
+## 0.3.40 — HLS playback diagnostics (PR 7)
+
+- `network-timeout` raised from 10 s to 60 s so slow HLS audio/segment requests are not dropped.
+- Audio track falls back to the first real track instead of index 1; tracks/selected ids are logged.
+- Early end now uses the episode duration when mpv has no duration (HLS) and treats an eof after
+  real progress while loading as an error.
+- Stall watchdog starts even when automatic server switching is off, so a dead stream surfaces a
+  toast and clears the loading state instead of spinning forever.
+- Playback errors and whether the video went through the local proxy are logged for diagnosis.
+
 ## Pending verification
 
 - PR build check on GitHub Actions (spotless, assembleRelease, testReleaseUnitTest).
