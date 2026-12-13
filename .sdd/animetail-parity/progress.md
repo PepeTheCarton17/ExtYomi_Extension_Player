@@ -189,3 +189,11 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 
 - PR build check on GitHub Actions (spotless, assembleRelease, testReleaseUnitTest).
 - No local compilation allowed.
+## Verificado en WSA (0.3.42)
+
+- StreamWish/Voe HLS y MP4 directo reproducen con video y audio con mpv-android-lib 0.1.16 /
+  FFmpeg 9. El flood de `Invalid NAL unit size` de FFmpeg 7.1 desaparecio y no hubo crashes
+  nativos.
+- Se vio un `Invalid NAL unit size` aislado al cambiar de servidor y un `audio=eof` momentaneo al
+  hacer seek sobre el audio externo de Voe; el video siguio. Vigilar si reaparece el salto al final.
+- Pendiente de probar: PiP y hero preview de Inicio tras cerrar el reproductor.
