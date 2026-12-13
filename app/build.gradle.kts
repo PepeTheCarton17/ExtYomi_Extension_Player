@@ -190,6 +190,7 @@ android {
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll(
+            "-Xskip-metadata-version-check",
             "-opt-in=androidx.compose.animation.ExperimentalAnimationApi",
             "-opt-in=androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi",
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
