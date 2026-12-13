@@ -47,6 +47,7 @@ internal fun Project.configureAndroid(commonExtension: CommonExtension<*, *, *, 
             jvmTarget.set(AndroidConfig.JvmTarget)
             freeCompilerArgs.addAll(
                 "-Xcontext-receivers",
+                "-Xskip-metadata-version-check",
                 "-opt-in=kotlin.RequiresOptIn",
             )
 
