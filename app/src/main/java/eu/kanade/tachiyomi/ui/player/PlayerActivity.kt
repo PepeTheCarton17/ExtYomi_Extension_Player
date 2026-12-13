@@ -72,10 +72,12 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.torrent.service.TorrentServerService
 import eu.kanade.tachiyomi.databinding.PlayerLayoutBinding
 import eu.kanade.tachiyomi.network.NetworkPreferences
+import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.home.HeroPreviewRegistry
 import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
 import eu.kanade.tachiyomi.ui.player.controls.PlayerControls
+import eu.kanade.tachiyomi.ui.player.external.ExternalPlayback
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
@@ -124,6 +126,11 @@ class PlayerActivity : BaseActivity() {
 
     /** Second (in ms) the hero preview was at when the player opened; used once. */
     private var requestedStartPositionMs: Long? = null
+
+    /** This instance was opened by another app with a shared video URL. */
+    private var externalPlayback = false
+    private var externalReturnResult = false
+    private var externalResultSent = false
 
     @Volatile
     private var currentPlaybackId = 0
@@ -205,7 +212,37 @@ class PlayerActivity : BaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
 
+        // Another app (Aniyomi and its forks, a browser, a file manager) shared a video. Turn it
+        // into a hidden Anime+Episode pair first, so the normal player path keeps History,
+        // subtitles and downloads working.
+        val external = ExternalPlayback.fromIntent(intent)
+        if (external != null) {
+            externalPlayback = true
+            externalReturnResult = external.returnResult
+            lifecycleScope.launch {
+                val prepared = ExternalPlayback.prepare(external)
+                if (prepared == null) {
+                    externalPlayback = false
+                    toast("No se pudo abrir el video externo")
+                    finish()
+                    return@launch
+                }
+                if (isFinishing || isDestroyed) return@launch
+                intent.putExtra("animeId", prepared.animeId)
+                intent.putExtra("episodeId", prepared.episodeId)
+                prepared.positionMs?.let { intent.putExtra("position", it) }
+                setIntent(intent)
+                handlePlayerIntent(intent)
+            }
+            return
+        }
+
+        handlePlayerIntent(intent)
+    }
+
+    private fun handlePlayerIntent(intent: Intent) {
         val animeId = intent.extras?.getLong("animeId") ?: -1
         val episodeId = intent.extras?.getLong("episodeId") ?: -1
         val hostList = intent.extras?.getString("hostList") ?: ""
@@ -250,8 +287,6 @@ class PlayerActivity : BaseActivity() {
                 )
             }
         }
-
-        setIntent(intent)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -325,7 +360,35 @@ class PlayerActivity : BaseActivity() {
         onNewIntent(this.intent)
     }
 
+    override fun finish() {
+        sendExternalResult()
+        super.finish()
+    }
+
+    /**
+     * Aniyomi expects position/duration back from its external player. Send them before the
+     * activity disappears, whether the user backed out or playback completed.
+     */
+    private fun sendExternalResult() {
+        if (!externalPlayback || !externalReturnResult || externalResultSent) return
+        externalResultSent = true
+        val position = runCatching { (player.timePos ?: 0).coerceAtLeast(0).toLong() }.getOrDefault(0L)
+        val duration = runCatching { (player.duration ?: 0).coerceAtLeast(0).toLong() }.getOrDefault(0L)
+        val ended = duration > 0 && position >= duration - 2
+        setResult(
+            RESULT_OK,
+            Intent().apply {
+                putExtra("end_by", if (ended) "playback_completion" else "")
+                putExtra("position", position)
+                putExtra("duration", duration)
+                putExtra("extra_position", position)
+                putExtra("extra_duration", duration)
+            },
+        )
+    }
+
     override fun onDestroy() {
+        sendExternalResult()
         player.isExiting = true
 
         audioFocusRequest?.let {
@@ -1118,7 +1181,13 @@ class PlayerActivity : BaseActivity() {
                 videoUrl = playVideo.videoUrl
                 viewModel.updateVideo(playVideo)
             }
-            if (playerPreferences.videoCacheMaxMegabytes().get() > 0 && videoUrl.startsWith("http")) {
+            // The cache proxy is built for extension streams. Direct links shared to ExtYomi can
+            // reject the loopback request (Google Storage answered 403), so let mpv fetch them.
+            val isExternalVideo = viewModel.currentAnime.value?.source == ExternalVideoSource.ID
+            if (!isExternalVideo &&
+                playerPreferences.videoCacheMaxMegabytes().get() > 0 &&
+                videoUrl.startsWith("http")
+            ) {
                 VideoCacheProxy.shared(applicationContext)
                     ?.proxyUrl(videoUrl, viewModel.videoCacheKey(playVideo))
                     ?.let { videoUrl = it }
@@ -1378,8 +1447,11 @@ class PlayerActivity : BaseActivity() {
             return
         }
 
-        audioTracks?.forEach { audio ->
-            executeMPVCommand(arrayOf("audio-add", audio.url, "auto", audio.lang))
+        audioTracks?.forEachIndexed { index, audio ->
+            // Force the first external track: after a quality switch the video can come back
+            // with a silent embedded track and `auto` leaves it selected for a few seconds.
+            val mode = if (index == 0) "select" else "auto"
+            executeMPVCommand(arrayOf("audio-add", audio.url, mode, audio.lang))
         }
         subtitleTracks?.forEach { sub ->
             executeMPVCommand(arrayOf("sub-add", sub.url, "auto", sub.lang))
@@ -1482,6 +1554,12 @@ class PlayerActivity : BaseActivity() {
                 viewModel.onFallbackPlaybackFailed()
                 return
             }
+        }
+        // Short/odd containers report integer time-pos a second short of the duration at EOF.
+        // Keep the end at the full duration so the timer doesn't end at 2/3 or 7/8.
+        val totalDuration = viewModel.duration.value
+        if (totalDuration >= 1f && viewModel.pos.value >= totalDuration - 2f) {
+            viewModel.snapPositionToDuration()
         }
         // An end that came long before the duration is a broken stream, not a finished episode.
         if (viewModel.onEndOfFile(currentPlaybackId)) return

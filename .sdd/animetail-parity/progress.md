@@ -199,6 +199,203 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - El texto del hero clásico se mantiene sobre la portada con un scrim inferior para legibilidad.
 - Solo se reutilizan tokens/componentes existentes; no se añaden colores ni tipografías nuevas.
 
+## 0.3.59 - Cliente del modulo de resolucion externa
+
+- ExtYomi bindea al servicio de `ExtYomi Resolver` (APK GPL-3.0 separado) cuando la URL no es
+  video/imagen/EPUB directo. El modulo usa yt-dlp y devuelve una URL reproducible con cabeceras;
+  ExtYomi la mete en el mismo reproductor e historial que los videos externos.
+- El dialogo Reproducir URL muestra "Descargar modulo" si no esta instalado y abre el instalador
+  del sistema; el modulo se puede descargar e instalar desde Ajustes > Reproductor > Avanzado,
+  donde tambien se ve la version instalada.
+- El modulo se distribuye aparte para no mezclar GPL-3.0 (yt-dlp/Python/FFmpeg) con el codigo
+  Apache-2.0 de ExtYomi. Sin modulo, la app mantiene el aviso generico, sin reglas por sitio.
+- Se declara visibilidad del paquete y el permiso de firma del servicio; el APK del modulo debe
+  estar firmado con la misma clave que ExtYomi Preview.
+
+## 0.3.58 - Sin l��gica por sitio en Reproducir URL
+
+- Se elimina todo el c��digo y los textos espec��ficos de YouTube (y la WebView). Cualquier enlace
+  que no sea v��deo/imagen/EPUB directo se trata igual: necesita el m��dulo gen��rico de resoluci��n.
+  No hay nombres de redes ni reglas por dominio en la app.
+- Se a��ade `.sdd/external-player-support.md` con el parche exacto que deben llevar Nekoyomi,
+  Animiru, Animetail, AniZen y Aniyomi para listar ExtYomi en su preferencia de reproductor
+  externo: esas listas son cerradas y no se pueden modificar desde el APK de ExtYomi.
+
+## 0.3.57 - EPUB al lector de novelas
+
+- Las URLs `.epub` se descargan al cachǸ, se importan a la fuente local de novelas ya existente y se
+  abren en el lector de novelas normal. As�� conservan el layout de texto, TTS, historial y la
+  biblioteca de novelas. La novela queda como entrada local reutilizable.
+- El di��logo ya enruta por contenido: v��deo → anime, imagen → manga, EPUB → novela; YouTube y
+  pǭginas no soportadas mantienen su aviso.
+- Se a��ade un bot��n "Pegar" al campo de URL (WSA no mostraba el men�� de pegado de Compose).
+- YouTube deja de abrir la WebView sin avisar: muestra que necesita el m��dulo yt-dlp. No se
+  presenta la WebView como si fuera el reproductor de anime.
+
+## 0.3.56 - Reproducir URL desde Mǭs
+
+- Se quita el bot��n flotante de los inicios. La entrada vive ahora en Mǭs, debajo de
+  "Ajustes del reproductor" ("Reproducir URL"), como el resto de apartados.
+- V��deo → reproductor de anime con entrada en Historial. Imagen → fuente interna de una pǭgina
+  y lector de manga real (zoom, historial, compartir y descarga). La entrada se reutiliza al
+  repetir la misma URL.
+- YouTube: el embed `youtube.com/embed/...` devolv��a el Error 153 dentro del WebView. El di��logo
+  abre ahora la pǭgina m��vil normal de YouTube como puente; puede mostrar anuncios. La ruta sin
+  anuncios sigue siendo el m��dulo yt-dlp. EPUB todav��a no se enruta al lector de novelas.
+
+## 0.3.55 - Pegar una URL desde Inicio
+
+- Bot��n flotante de enlace en el inicio mejorado, el feed cl��sico, la pǭgina Inicio de Explorar y
+  el inicio de las apps generadas. Abre un di��logo para pegar una URL.
+- V��deo directo: crea/reutiliza la entrada oculta de `ExtYomi externo`, la abre en el reproductor
+  normal y queda en el historial de anime. Imagen: visor a pantalla completa con zoom. YouTube:
+  se abre el reproductor embebido en WebView (provisional; el m��dulo yt-dlp sigue pendiente).
+  Otras pǭginas muestran el aviso de enlace no soportado.
+- El di��logo no aparece si no se usa; el bot��n queda por encima de la barra de navegaci��n.
+
+## 0.3.54 - El v��deo externo no pasa por la cach�� local
+
+- El proxy de cachǸ de v��deo se salta para la fuente `ExtYomi externo`. Google Storage (y otros
+  hosts) respond��an 403 a la petici��n loopback del proxy, as�� que el reproductor se quedaba en
+  00:00 con un spinner. Ahora mpv abre la URL compartida directamente.
+- Si un v��deo externo falla, ya no se busca el mismo t��tulo en las extensiones: antes abr��a un
+  episodio no relacionado. El fallback entre fuentes solo aplica a fuentes de anime reales.
+
+## 0.3.53 - El hero no se expande mientras el reproductor carga
+
+- El reparto 50/50 del hero ancho se activa en cuanto mpv carga el primer fotograma y se mantiene
+  al pausar. Antes de cargar, la portada conserva todo el hero; en cuanto el reproductor empieza a
+  mostrar imagen, la portada se acopla a la mitad libre y ya no invade el area del reproductor.
+- La portada de esa mitad sigue con `ContentScale.Crop`, as�� que su altura coincide con la del
+  reproductor.
+- Incluye el reproductor externo de 0.3.52 y corrige la posici��n de reanudaci��n: los forks de
+  Aniyomi env��an segundos, tambiǸn en v��deos de mǭs de 2 h; antes se confund��an con milisegundos
+  y el v��deo empezaba cerca del minuto 10.
+
+## 0.3.52 - ExtYomi como reproductor externo (URL directa)
+
+- `PlayerActivity` es exportado y acepta `ACTION_VIEW` con `video/*`, HLS/DASH, `http(s)`,
+  `content://` y `file://`. Tambi��n hay una entrada clara en el men�� Compartir de Android
+  ("ExtYomi") para enlaces `text/plain` y archivos de v��deo.
+- El contrato es el de Aniyomi y sus forks (Animiru, Nekoyomi, Animetail, AniZen): URL + `title`,
+  `position`, `headers`, `subs`, `subs.name`, `return_result`. Se guardan las cabeceras y los
+  subt��tulos para que el mismo enlace siga funcionando al reabrirlo desde el historial.
+- Cada URL compartida crea o reutiliza una entrada oculta con la fuente interna `ExtYomi externo`
+  y un episodio. As�� el reproductor normal, el historial de anime y la cola de descargas existentes
+  funcionan sin un segundo reproductor. La entrada se puede abrir desde Historial para descargar
+  el v��deo con el bot��n normal de la pantalla de detalle.
+- Al terminar, el reproductor devuelve `position`, `duration` y `end_by` a la app de origen.
+- L��mite de esta fase: solo URL directas de v��deo/HLS. Los enlaces de p��ginas (YouTube, etc.)
+  necesitan el m��dulo yt-dlp, que se har�� en una fase aparte con su descarga opcional desde
+  Ajustes > Reproductor > Avanzado.
+- Para que aparezca en Animiru/Nekoyomi/Animetail/AniZen hay que elegir "Ninguno" como reproductor
+  externo en esa app y escoger ExtYomi en el selector de Android; sus listas de paquetes son
+  cerradas y no se pueden modificar desde ExtYomi.
+
+## 0.3.51 - Buscar desde Inicio y portada a toda la altura
+
+- Re-tocar Explorar mientras se ve el Inicio abre el buscador del propio feed; en Fuentes,
+  Extensiones y Migrar abre la búsqueda global del medio actual (anime, manga o novela) en vez de
+  abrir siempre la de anime. En modo agrupado, la selección anime/manga/novela se comparte entre
+  los tres grupos.
+- Re-tocar el Inicio (icono de casa) abre igualmente el buscador del feed. Los ajustes del feed
+  siguen en el icono de rueda de la barra superior.
+- El banner del hero usa `ContentScale.Crop` en la mitad libre: los banners de AniList son tiras
+  de ~4.75:1 y con `Fit` dejaban franjas vacías arriba y abajo junto al reproductor 16:9. Al
+  ocupar toda la altura, el arte y el vídeo quedan alineados.
+- El degradado del hero con vídeo oscurece el lado del título (izquierda) y deja limpio el borde
+  que toca el reproductor, en vez de fundir el banner hacia el vídeo.
+
+## 0.3.50 - Banner en la mitad libre y audio externo seleccionado
+
+- Se revierte la tarjeta de 0.3.49: el reproductor vuelve a su mitad de altura completa a la
+  derecha (50/50). El banner se mueve a la mitad izquierda con `ContentScale.Fit`, así se ve
+  entero dentro del área libre en vez de recortarse.
+- El alto del hero vuelve a calcularse para que la mitad libre sea 16:9; con solo el banner se
+  mantiene a todo el ancho.
+- Audio del hero: las pistas externas se añaden con `select` (la primera), no `auto`; antes se
+  añadían pero mpv seguía usando la pista embebida vacía (`audio=eof`), por eso no sonaba.
+
+## 0.3.49 - Banner completo y vídeo como tarjeta
+
+- El banner ya no se divide ni se recorta: ocupa siempre todo el hero. El preview del reproductor
+  es una tarjeta 16:9 en la esquina derecha (38% del ancho en pantallas grandes, 52% arriba en
+  móvil), superpuesta sin tocar el resto del arte.
+- Al pausar, la misma copia a pantalla completa tapa el fotograma congelado; la tarjeta sigue
+  adjunta para reanudar sin recrear mpv.
+- Mismo `HeroVisual` para inicio mejorado y feed clásico, y para ambos tamaños de pantalla.
+- Se mantiene el arreglo de la bolita del seekbar (0.3.48) y las pistas de audio externas.
+
+## 0.3.48 - Banner 16:9 y audio externo en el hero
+
+- La mitad libre del hero (50%) ahora mide 16:9: el banner se ve completo dentro de ella y el
+  vídeo 16:9 ocupa la otra mitad sin recortes. El alto del hero se calcula desde el ancho, no es
+  fijo.
+- El hero añade las pistas de audio externas del vídeo (`audio-add`) que antes solo usaba el
+  reproductor completo; debería recuperar el sonido en fuentes con audio separado (TioAnime,
+  StreamWish/Voe, etc.).
+- La portada sola sigue a todo el ancho con el degradado izquierda→derecha.
+
+## 0.3.47 - El banner no se recorta en el hero
+
+- El banner se dibuja a todo el ancho detrás del reproductor, sin reducirse a una copia
+  recortada al 45%. Con el reproductor activo, éste cubre el lado derecho y se ve la parte
+  izquierda del mismo banner; al pausar, una copia del mismo banner tapa el fotograma congelado.
+- Reparto 50/50: el vídeo 16:9 a altura completa y el banner conservan su proporción sin
+  convertirse en una tira estrecha.
+- El degradado sigue siendo izquierda→derecha con solo el banner y derecha→izquierda con el
+  reproductor, en inicio mejorado y en el feed clásico.
+
+## 0.3.46 - Hero de un solo banner
+
+- Banner único (arte ancho, no póster): con el reproductor activo, el vídeo queda pegado a la
+  derecha (55%) y el banner ocupa todo el ancho/alto restante (45%) con `ContentScale.Crop`, sin
+  fondo desenfocado ni segunda imagen. Sin reproductor, el mismo banner ocupa el hero completo.
+- El degradado cambia de dirección: con solo el banner, izquierda a derecha (oscuro a
+  transparente, como la primera versión del inicio mejorado). Con el reproductor, derecha a
+  izquierda sobre el banner, hacia el vídeo.
+- Mismo diseño en inicio mejorado y en el feed clásico.
+- Banner del hero: en pantallas grandes se usa el de AniList y como respaldo el del extension
+  (normalmente el backdrop de TMDB); en móvil se usa primero el del extension y AniList como
+  respaldo. El póster queda solo como último recurso si no hay ningún banner.
+
+## 0.3.45 - Inicio: categorías, búsqueda y fuentes
+
+- Las categorías (Todo/Anime/Manga/Películas/Series/Populares/Recientes) usan `FilterChip` en
+  ambos estilos y quedan debajo de Destacados; en RECIENTES/POPULARES, que no tienen hero, siguen
+  arriba. Se eliminó el divisor del estilo Nekoyomi (la línea blanca bajo las pestañas).
+- Las categorías se ocultan mientras la búsqueda está activa en el inicio mejorado.
+- El botón Atrás cierra la búsqueda en lugar de salir a Biblioteca/Anime, tanto en el feed clásico
+  como en el mejorado y en la búsqueda de extensiones.
+- El inicio muestra el cargador mientras la primera actualización sigue en curso; el mensaje de
+  "sin fuentes" solo aparece cuando ya terminó. Si los gestores de extensiones terminan de cargar
+  después de ese primer intento, se reintenta una vez automáticamente.
+- Hero: al pausar se conserva la misma portada (ya no cambia al banner) y vuelve el desvanecido
+  horizontal del inicio mejorado sobre la portada a todo el ancho.
+- AVIF probado con una foto real y un AVIF animado convertido de un MP4 real (Big Buck Bunny):
+  portada, capítulo de una página, capítulo en carpeta y episodio animado se reproducen.
+- Al llegar al final, el reproductor fija la posición en la duración completa (antes un AVIF de
+  3 s terminaba mostrando 2/3 y uno de 8 s mostraba 7/8 por el `time-pos` entero de mpv).
+
+## 0.3.44 - AVIF en la fuente local, hero y colores
+
+- Hero: con el preview reproduciendo, la portada ocupa el panel izquierdo completa
+  (`ContentScale.Fit`) sobre su propio fondo desenfocado y el reproductor queda a la derecha. Al
+  pausar o sin preview vuelve la portada normal a todo el hero y la portada tapa el fotograma
+  congelado, que ya no se superpone.
+- Apariencia: "Color de iconos" y "Color de texto" son dos ajustes independientes, ambos con
+  rueda de color y campo hex (`#FF00FF`). El color de texto sobrescribe `onSurface`,
+  `onBackground` y `onSurfaceVariant`.
+- `ImageUtil.isImage` compara la extensión sin distinguir mayúsculas; AVIF ya estaba en
+  `ImageType` y en el decodificador de Coil.
+- Manga local: un archivo de imagen suelto (AVIF, JPG, PNG, WebP…) se acepta como capítulo de una
+  página (`Format.Image` + `SinglePageLoader`). Se excluyen `cover`, `background` y `thumbnail`.
+- Anime local: los `.avif` se listan como episodios (AVIF animado = secuencia AV1); se excluyen
+  las imágenes de portada/fondo/miniatura. Un AVIF estático como episodio será un vídeo de un
+  frame, así que se recomienda usar AVIF animado para episodios.
+- Portadas de anime, manga y novelas: el mismo camino `ImageUtil`/Coil ya reconoce AVIF; se
+  mantiene sin cambios.
+
 ## Verificado en WSA (0.3.42)
 
 - StreamWish/Voe HLS y MP4 directo reproducen con video y audio con mpv-android-lib 0.1.16 /

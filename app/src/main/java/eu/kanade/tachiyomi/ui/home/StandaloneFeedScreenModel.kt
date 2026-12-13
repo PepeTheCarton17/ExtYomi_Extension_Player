@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.home.HomeFeedDataSource
@@ -208,6 +209,30 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
         }
         refresh()
         observeFeedSourcePreferences()
+        // On a cold start the first refresh can time out before the extension managers finish
+        // loading. Once they are ready, retry once if the feed is still empty instead of leaving
+        // the "no sources" screen until the user refreshes manually.
+        screenModelScope.launchIO {
+            withTimeoutOrNull(SOURCE_INIT_TIMEOUT) {
+                coroutineScope {
+                    launch { animeSourceManager.isInitialized.first { it } }
+                    launch { mangaSourceManager.isInitialized.first { it } }
+                }
+            }
+            val settled = mutableState.first { !it.isLoading && !it.isRefreshing }
+            val empty = settled.trending.isEmpty() &&
+                settled.recommended.isEmpty() &&
+                settled.popular.isEmpty() &&
+                settled.recent.isEmpty() &&
+                settled.continueList.isEmpty() &&
+                settled.feedRows.isEmpty()
+            if (empty) {
+                logcat(LogPriority.ERROR) {
+                    "HomeDiag: source managers are ready but the feed is empty; retrying once"
+                }
+                refresh()
+            }
+        }
     }
 
     fun refresh() {
@@ -436,7 +461,9 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                 title = o.optString("title"),
                 nativeTitle = o.optString("nativeTitle").ifBlank { null },
                 bannerUrl = o.optString("bannerUrl").ifBlank { null },
+                sourceBannerUrl = o.optString("sourceBannerUrl").ifBlank { null },
                 coverUrl = o.optString("coverUrl"),
+                sourceCoverUrl = o.optString("sourceCoverUrl").ifBlank { null },
                 isAnime = o.optBoolean("isAnime"),
                 rating = o.optString("rating"),
                 ratingValue = o.optDouble("ratingValue").takeIf { !it.isNaN() },
@@ -555,7 +582,9 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                 put("title", o.title)
                 put("nativeTitle", o.nativeTitle ?: "")
                 put("bannerUrl", o.bannerUrl ?: "")
+                put("sourceBannerUrl", o.sourceBannerUrl ?: "")
                 put("coverUrl", o.coverUrl)
+                put("sourceCoverUrl", o.sourceCoverUrl ?: "")
                 put("isAnime", o.isAnime)
                 put("rating", o.rating)
                 o.ratingValue?.let { put("ratingValue", it) }
@@ -744,6 +773,7 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                                 FeedItem(
                                     id = source.id * 31L + anime.url.hashCode().toLong(),
                                     title = anime.title,
+                                    sourceBannerUrl = anime.background_url,
                                     coverUrl = anime.thumbnail_url,
                                     isAnime = true,
                                     rating = "",
@@ -1378,6 +1408,8 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                                     localId = resolved?.id,
                                     sourceId = resolved?.sourceId,
                                     sourceKind = resolved?.kind,
+                                    sourceCoverUrl = resolved?.coverUrl,
+                                    sourceBannerUrl = resolved?.bannerUrl,
                                     contentFormats = HomeFeedFormatMetadata.detect(
                                         source = null,
                                         genres = suggestion.genres,
@@ -1404,6 +1436,10 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
         val isAnime: Boolean,
         val sourceId: Long? = null,
         val kind: String? = null,
+        /** Cover returned by the extension (usually TMDB-hosted), used on phones first. */
+        val coverUrl: String? = null,
+        /** Wide backdrop returned by the extension (usually the TMDB banner). */
+        val bannerUrl: String? = null,
     )
 
     /** A resolved, playable preview for one hero card (already ordered by server priority). */
@@ -1418,6 +1454,8 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
         val videoUrl: String,
         val httpHeaders: String?,
         val mpvArgs: List<Pair<String, String>>,
+        /** External audio tracks some hosters ship separately from the video. */
+        val audioTracks: List<Track> = emptyList(),
         val startSeconds: Long,
         /** Same hoster list the player will use, so long-press opens it without loading again. */
         val hosters: List<Hoster> = emptyList(),
@@ -1442,13 +1480,26 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                     val match = source.getSearchAnime(1, title, source.safeFilterList()).animes
                         .firstOrNull { normalized(it.title) == target } ?: return@withTimeout null
                     val local = networkToLocalAnime.await(match.toDomainAnime(ref.id))
-                    ResolvedFeedEntry(local.id, true, ref.id, ref.kind)
+                    ResolvedFeedEntry(
+                        local.id,
+                        true,
+                        ref.id,
+                        ref.kind,
+                        match.thumbnail_url?.ifBlank { null },
+                        match.background_url?.ifBlank { null },
+                    )
                 } else {
                     val source = mangaSourceFor(ref.id) ?: return@withTimeout null
                     val match = source.getSearchManga(1, title, source.safeFilterList()).mangas
                         .firstOrNull { normalized(it.title) == target } ?: return@withTimeout null
                     val local = networkToLocalManga.await(match.toDomainManga(ref.id))
-                    ResolvedFeedEntry(local.id, false, ref.id, ref.kind)
+                    ResolvedFeedEntry(
+                        local.id,
+                        false,
+                        ref.id,
+                        ref.kind,
+                        match.thumbnail_url?.ifBlank { null },
+                    )
                 }
             }
         }.onFailure { error ->
@@ -1997,6 +2048,7 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
                 videoUrl = url,
                 httpHeaders = previewHeaders(video, source),
                 mpvArgs = video.mpvArgs,
+                audioTracks = video.audioTracks,
                 startSeconds = startSeconds,
                 hosters = playerHosters,
                 hosterIndex = hosterIndex,
@@ -3050,6 +3102,7 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
             FeedItem(
                 id = local.id,
                 title = match.title,
+                sourceBannerUrl = match.background_url,
                 coverUrl = match.thumbnail_url,
                 isAnime = true,
                 rating = media.rating,
@@ -3175,7 +3228,11 @@ class StandaloneFeedScreenModel : StateScreenModel<StandaloneFeedScreenModel.Sta
         val title: String,
         val nativeTitle: String? = null,
         val bannerUrl: String? = null,
+        /** Wide artwork returned by the extension (usually the TMDB backdrop). */
+        val sourceBannerUrl: String? = null,
         val coverUrl: String?,
+        /** Extension cover (usually TMDB-hosted); primary on phones, fallback on large screens. */
+        val sourceCoverUrl: String? = null,
         val isAnime: Boolean,
         val rating: String,
         /** Numeric rating for sorting; null for source-only cards without a score. */
@@ -3325,6 +3382,7 @@ private fun SAnime.toSourceFeedItem(
 ) = StandaloneFeedScreenModel.FeedItem(
     id = localId,
     title = title,
+    sourceBannerUrl = background_url,
     coverUrl = thumbnail_url,
     isAnime = true,
     rating = "",

@@ -80,6 +80,9 @@ class HeroPreviewController(
 
     @Volatile private var pausedLoadKey: String? = null
 
+    /** External audio tracks are added once per loaded file, not on every playback restart. */
+    @Volatile private var addedAudioFor: String? = null
+
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var audioFocusRequest: AudioFocusRequestCompat? = null
 
@@ -114,6 +117,17 @@ class HeroPreviewController(
                     // the surface, otherwise the user sees a black rectangle for a second or two.
                     synchronized(mpvLock) {
                         if (started) MPVLib.setPropertyBoolean("pause", false)
+                    }
+                    if (addedAudioFor != key) {
+                        addedAudioFor = key
+                        synchronized(mpvLock) {
+                            currentPreview?.audioTracks?.forEachIndexed { index, track ->
+                                // `auto` leaves the silent embedded track selected when the hoster
+                                // serves video-only; force the first external track to play.
+                                val mode = if (index == 0) "select" else "auto"
+                                MPVLib.command(arrayOf("audio-add", track.url, mode, track.lang))
+                            }
+                        }
                     }
                     currentPreview?.let { applyIntroSkip(it) }
                 }
@@ -325,6 +339,7 @@ class HeroPreviewController(
             pendingKey = preview.key
             currentPreview = preview
             introCheckedFor = null
+            addedAudioFor = null
             revealedKey = null
             failedFor = null
             pausedLoadKey = null

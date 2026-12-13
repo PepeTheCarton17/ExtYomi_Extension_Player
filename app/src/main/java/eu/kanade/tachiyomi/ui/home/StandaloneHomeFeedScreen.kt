@@ -4,7 +4,6 @@ import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -15,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,7 +52,6 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +72,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -191,6 +192,101 @@ internal fun StandaloneFeedScreenModel.ContinueItem.matches(format: FeedFormat):
     else -> false
 }
 
+/** Text tabs shared by the classic and Nekoyomi Home presentations. */
+@Composable
+internal fun FormatTabs(
+    selected: FeedFormat,
+    onSelect: (FeedFormat) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .nestedScroll(StripNestedScroll)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        FeedFormat.entries.forEach { format ->
+            val active = format == selected
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.clickable { onSelect(format) },
+            ) {
+                Text(
+                    text = formatLabel(format),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(if (active) 26.dp else 0.dp)
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun formatLabel(format: FeedFormat): String = when (format) {
+    FeedFormat.ALL -> stringResource(MR.strings.standalone_feed_all)
+    FeedFormat.ANIME -> stringResource(AYMR.strings.label_anime)
+    FeedFormat.MANGA -> stringResource(AYMR.strings.label_manga)
+    FeedFormat.MOVIE -> stringResource(MR.strings.standalone_feed_movies)
+    FeedFormat.SERIES -> stringResource(MR.strings.standalone_feed_series)
+    FeedFormat.POPULAR -> stringResource(MR.strings.standalone_feed_popular)
+    FeedFormat.RECENT -> stringResource(MR.strings.standalone_feed_recent)
+}
+
+/**
+ * Wide artwork for the hero: AniList banner on large screens, extension/TMDB backdrop on
+ * phones; the other banner is the fallback, and the poster is the last resort.
+ */
+private fun heroBannerUrl(
+    item: StandaloneFeedScreenModel.FeedItem,
+    wide: Boolean,
+): String? = if (wide) {
+    item.bannerUrl ?: item.sourceBannerUrl ?: item.coverUrl ?: item.sourceCoverUrl
+} else {
+    item.sourceBannerUrl ?: item.bannerUrl ?: item.sourceCoverUrl ?: item.coverUrl
+}
+
+/** Left-to-right fade when only the cover is shown; right-to-left while the player is active. */
+@Composable
+private fun HeroCoverGradient(
+    videoVisible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.background(
+            if (videoVisible) {
+                // The title panel sits on the left, next to the player: darken that side for
+                // readability and let the artwork meet the player unaltered on the right.
+                Brush.horizontalGradient(
+                    0f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.90f),
+                    0.38f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                    0.72f to Color.Transparent,
+                    1f to Color.Transparent,
+                )
+            } else {
+                Brush.horizontalGradient(
+                    0f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
+                    0.42f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                    0.78f to Color.Transparent,
+                )
+            },
+        ),
+    )
+}
+
 internal fun homeFeedComparator(sort: HomeFeedSort): Comparator<StandaloneFeedScreenModel.FeedItem> =
     when (sort) {
         HomeFeedSort.NONE -> Comparator { _, _ -> 0 }
@@ -255,6 +351,13 @@ fun StandaloneHomeFeedScreen(
         }
     }
 
+    // Search is an in-place state, not a screen: back must clear it instead of leaving Home.
+    BackHandler(
+        enabled = searchQuery != null && fullScreenSection == null && gridSections.isEmpty(),
+    ) {
+        onSearchExtensionsChange(false)
+        onSearchQueryChange(null)
+    }
     BackHandler(enabled = fullScreenSection != null) {
         fullScreenSection = null
     }
@@ -632,6 +735,8 @@ fun StandaloneHomeFeedScreen(
                 visible.recent.isNotEmpty() ||
                 visible.continueList.isNotEmpty()
 
+            val heroItems = rememberStableHeroItems(visible.trending, selectedFormat)
+
             LaunchedEffect(
                 selectedFormat,
                 state.isRefreshing,
@@ -645,21 +750,37 @@ fun StandaloneHomeFeedScreen(
                         "previewAllowed=$heroPreviewAllowed"
                 }
             }
-            // A user without enabled extensions used to get a blank feed with no explanation.
+            // The feed resolves extensions and enabled sources in several passes. Show the loader
+            // until the first refresh ends instead of claiming there are no extensions.
             if (!hasContent) {
-                EmptyScreen(
-                    stringRes = MR.strings.home_feed_no_content,
-                    modifier = modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    actions = persistentListOf(
-                        EmptyScreenAction(
-                            stringRes = MR.strings.browse,
-                            icon = Icons.Outlined.Explore,
-                            onClick = { navigator.push(BrowseTab) },
+                if (state.isRefreshing) {
+                    LoadingScreen(
+                        modifier = modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                    )
+                } else if (!searchQuery.isNullOrBlank()) {
+                    EmptyScreen(
+                        stringRes = MR.strings.no_results_found,
+                        modifier = modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                    )
+                } else {
+                    EmptyScreen(
+                        stringRes = MR.strings.home_feed_no_sources,
+                        modifier = modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                        actions = persistentListOf(
+                            EmptyScreenAction(
+                                stringRes = MR.strings.browse,
+                                icon = Icons.Outlined.Explore,
+                                onClick = { navigator.push(BrowseTab) },
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
                 return@PullRefresh
             }
 
@@ -732,51 +853,10 @@ fun StandaloneHomeFeedScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .nestedScroll(StripNestedScroll)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.ALL,
-                            onClick = { selectedFormat = FeedFormat.ALL },
-                            label = { Text(stringResource(MR.strings.standalone_feed_all)) },
-                        )
-                        // This composable is the host feed: anime, manga and novel all exist here.
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.ANIME,
-                            onClick = { selectedFormat = FeedFormat.ANIME },
-                            label = { Text(stringResource(AYMR.strings.label_anime)) },
-                        )
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.MANGA,
-                            onClick = { selectedFormat = FeedFormat.MANGA },
-                            label = { Text(stringResource(AYMR.strings.label_manga)) },
-                        )
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.MOVIE,
-                            onClick = { selectedFormat = FeedFormat.MOVIE },
-                            label = { Text(stringResource(MR.strings.standalone_feed_movies)) },
-                        )
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.SERIES,
-                            onClick = { selectedFormat = FeedFormat.SERIES },
-                            label = { Text(stringResource(MR.strings.standalone_feed_series)) },
-                        )
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.POPULAR,
-                            onClick = { selectedFormat = FeedFormat.POPULAR },
-                            label = { Text(stringResource(MR.strings.standalone_feed_popular)) },
-                        )
-                        FilterChip(
-                            selected = selectedFormat == FeedFormat.RECENT,
-                            onClick = { selectedFormat = FeedFormat.RECENT },
-                            label = { Text(stringResource(MR.strings.standalone_feed_recent)) },
-                        )
-                    }
+                // The main formats put the chips under Destacados; RECENT and POPULAR have no
+                // hero, so they keep the chips at the top.
+                if (selectedFormat == FeedFormat.RECENT || selectedFormat == FeedFormat.POPULAR) {
+                    item { FormatTabs(selectedFormat, { selectedFormat = it }) }
                 }
 
                 when (selectedFormat) {
@@ -827,10 +907,10 @@ fun StandaloneHomeFeedScreen(
                         )
                     }
                     else -> {
-                        if (searchQuery == null && state.showFeatured && visible.trending.isNotEmpty()) {
+                        if (searchQuery == null && state.showFeatured && heroItems.isNotEmpty()) {
                             item {
                                 HeroCarousel(
-                                    items = visible.trending.take(6),
+                                    items = heroItems,
                                     autoScroll = state.autoScrollHero,
                                     rotationSeconds = state.heroPreviewRotationSeconds,
                                     preview = state.heroPreview,
@@ -852,6 +932,8 @@ fun StandaloneHomeFeedScreen(
                                 )
                             }
                         }
+
+                        item { FormatTabs(selectedFormat, { selectedFormat = it }) }
 
                         if (state.showContinue && visible.continueList.isNotEmpty()) {
                             item {
@@ -1355,9 +1437,12 @@ internal fun feedRowTitle(row: StandaloneFeedScreenModel.FeedRow): String {
     }
 }
 
-/** Left panel width and media width of the wide hero; the title never crosses the middle. */
-private const val WIDE_TEXT_WIDTH = 0.46f
-private const val WIDE_MEDIA_WIDTH = 0.55f
+/**
+ * 50/50 keeps the banner and a 16:9 player at the same full-height width on the wide hero,
+ * so the banner is not cropped into a narrow strip.
+ */
+private const val WIDE_TEXT_WIDTH = 0.50f
+private const val WIDE_MEDIA_WIDTH = 0.50f
 
 /**
  * libmpv is process-wide. Destroy the hero instance and give the surface one frame to detach before
@@ -1379,6 +1464,33 @@ internal class HeroResumeState {
     var previewKey: String? = null
     var seconds: Double = -1.0
 }
+
+/**
+ * Keeps the first hero items in the order they arrived. The feed resolves sources and sections in
+ * several passes, so using [items] directly reorders the pager under the player, recreating the
+ * MPV surface and cutting the audio. New items are appended up to [MAX_STABLE_HERO_ITEMS].
+ */
+@Composable
+internal fun rememberStableHeroItems(
+    items: List<StandaloneFeedScreenModel.FeedItem>,
+    resetKey: Any?,
+): List<StandaloneFeedScreenModel.FeedItem> {
+    val stable = remember(resetKey) { mutableStateListOf<StandaloneFeedScreenModel.FeedItem>() }
+    LaunchedEffect(items, resetKey) {
+        if (stable.size >= MAX_STABLE_HERO_ITEMS) return@LaunchedEffect
+        val known = stable.mapTo(HashSet()) { StandaloneFeedScreenModel.heroKey(it) }
+        items.forEach { item ->
+            if (stable.size < MAX_STABLE_HERO_ITEMS &&
+                known.add(StandaloneFeedScreenModel.heroKey(item))
+            ) {
+                stable.add(item)
+            }
+        }
+    }
+    return stable
+}
+
+private const val MAX_STABLE_HERO_ITEMS = 6
 
 @Composable
 internal fun HeroCarousel(
@@ -1515,9 +1627,9 @@ internal fun HeroCarousel(
         // TV / tablet: title and metadata on the left over a gradient; compact keeps the bottom bar.
         val wide = maxWidth >= 600.dp
         val heroHeight = when {
-            presentation == HomeFeedStyle.NEKOYOMI && wide -> 360.dp
+            // The free half is 16:9 so the banner fits there without being cut.
+            wide -> (maxWidth * WIDE_TEXT_WIDTH) * 9f / 16f
             presentation == HomeFeedStyle.NEKOYOMI -> 260.dp
-            wide -> 280.dp
             else -> 210.dp
         }
         HorizontalPager(
@@ -1542,11 +1654,6 @@ internal fun HeroCarousel(
                 (item.isAnime || item.sourceKind == StandaloneFeedScreenModel.KIND_ANIME)
             val activePreview = preview?.takeIf { it.key == itemKey }
             val videoVisible = isPreviewPage && loadedKey == itemKey && !paused && !listScrolling
-            val coverAlpha by animateFloatAsState(
-                targetValue = if (videoVisible) 0f else 1f,
-                animationSpec = tween(400),
-                label = "hero-cover-alpha",
-            )
             val handOffToPlayer: () -> Unit = {
                 val position = controller.currentPositionMs()
                 val handedPreview = preview?.takeIf { it.key == itemKey }
@@ -1595,7 +1702,6 @@ internal fun HeroCarousel(
                         canPreparePreview = canPreparePreview,
                         previewSound = previewSound,
                         videoVisible = videoVisible,
-                        coverAlpha = coverAlpha,
                         controller = controller,
                         contentKey = itemKey,
                         resumeSeconds = activePreview?.let { shown ->
@@ -1618,101 +1724,47 @@ internal fun HeroCarousel(
                         },
                         onLongPress = handOffToPlayer,
                     )
-                } else if (wide) {
-                    // Cover on the left next to the player, which now sits fully on the right.
-                    HeroWideScrim()
-                    if (canPreparePreview) {
-                        HeroPreviewSurface(
-                            controller = controller,
-                            preview = activePreview,
-                            contentKey = itemKey,
-                            resumeSeconds = activePreview?.let { shown ->
-                                if (resumeState.previewKey == shown.key) {
-                                    resumeState.seconds.takeIf { it > 0 }
-                                } else {
-                                    null
-                                }
-                            },
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxWidth(WIDE_MEDIA_WIDTH)
-                                .fillMaxHeight(),
-                        )
-                        // SurfaceView can swallow taps; this Compose layer above it keeps the
-                        // player side usable (pause/resume and long-press hand-off).
+                } else {
+                    HeroVisual(
+                        item = item,
+                        preview = activePreview,
+                        canPreparePreview = canPreparePreview,
+                        videoVisible = videoVisible,
+                        loadedKey = loadedKey,
+                        controller = controller,
+                        contentKey = itemKey,
+                        resumeSeconds = activePreview?.let { shown ->
+                            if (resumeState.previewKey == shown.key) {
+                                resumeState.seconds.takeIf { it > 0 }
+                            } else {
+                                null
+                            }
+                        },
+                        wide = wide,
+                        onClick = { onClick(item) },
+                        onPause = {
+                            controller.pause()
+                            paused = true
+                        },
+                        onResume = {
+                            controller.resume()
+                            paused = false
+                        },
+                        onLongPress = handOffToPlayer,
+                    )
+                    if (wide && loadedKey == itemKey) {
                         Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxWidth(WIDE_MEDIA_WIDTH)
-                                .fillMaxHeight()
-                                .pointerInput(itemKey, videoVisible, loadedKey, paused) {
-                                    detectTapGestures(
-                                        onTap = {
-                                            when {
-                                                videoVisible -> {
-                                                    controller.pause()
-                                                    paused = true
-                                                }
-                                                loadedKey == itemKey -> {
-                                                    controller.resume()
-                                                    paused = false
-                                                }
-                                                else -> onClick(item)
-                                            }
-                                        },
-                                        onLongPress = { handOffToPlayer() },
-                                    )
-                                },
-                        )
-                    }
-                    AsyncImage(
-                        model = item.coverUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxWidth(WIDE_TEXT_WIDTH)
-                            .fillMaxHeight()
-                            .alpha(coverAlpha),
-                    )
-                    if (videoVisible) {
-                        // While the player is active the cover fills the left panel only (never the
-                        // video) with the appearance backdrop, fading towards the player.
-                        HeroCoverBackdrop(
-                            coverUrl = item.coverUrl,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(WIDE_TEXT_WIDTH),
-                        )
-                    }
-                    // Text sits over the cover; a bottom scrim keeps it readable on bright art.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(WIDE_TEXT_WIDTH)
-                            .fillMaxHeight()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.45f to Color.Transparent,
-                                    1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.88f),
-                                ),
-                            ),
-                    )
-                    if (presentation == HomeFeedStyle.NEKOYOMI) {
-                        NekoyomiHeroInfo(
-                            item = item,
-                            episodeLabel = preview?.takeIf { isPreviewPage }?.episodeLabel,
-                            videoVisible = videoVisible,
-                            previewSound = previewSound,
-                            onTitleClick = { onClick(item) },
-                            onWatchNow = handOffToPlayer,
-                            onPanel = true,
                             modifier = Modifier
                                 .fillMaxWidth(WIDE_TEXT_WIDTH)
                                 .fillMaxHeight()
-                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.45f to Color.Transparent,
+                                        1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.88f),
+                                    ),
+                                ),
                         )
-                    } else {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth(WIDE_TEXT_WIDTH)
@@ -1755,125 +1807,16 @@ internal fun HeroCarousel(
                                 )
                             }
                         }
-                    }
-                } else {
-                    if (canPreparePreview) {
-                        HeroPreviewSurface(
-                            controller = controller,
-                            preview = activePreview,
-                            contentKey = itemKey,
-                            resumeSeconds = activePreview?.let { shown ->
-                                if (resumeState.previewKey == shown.key) {
-                                    resumeState.seconds.takeIf { it > 0 }
-                                } else {
-                                    null
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        // The native surface consumes taps; keep the player area tappable.
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .fillMaxHeight(0.72f)
-                                .pointerInput(itemKey, videoVisible, loadedKey, paused) {
-                                    detectTapGestures(
-                                        onTap = {
-                                            when {
-                                                videoVisible -> {
-                                                    controller.pause()
-                                                    paused = true
-                                                }
-                                                loadedKey == itemKey -> {
-                                                    controller.resume()
-                                                    paused = false
-                                                }
-                                                else -> onClick(item)
-                                            }
-                                        },
-                                        onLongPress = { handOffToPlayer() },
-                                    )
-                                },
-                        )
-                    }
-                    AsyncImage(
-                        model = item.coverUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(coverAlpha),
-                    )
-                    if (presentation == HomeFeedStyle.NEKOYOMI) {
-                        NekoyomiHeroInfo(
+                    } else {
+                        HeroBottomOverlay(
                             item = item,
                             episodeLabel = preview?.takeIf { isPreviewPage }?.episodeLabel,
+                            presentation = presentation,
                             videoVisible = videoVisible,
                             previewSound = previewSound,
-                            onTitleClick = { onClick(item) },
+                            wide = wide,
+                            onClick = { onClick(item) },
                             onWatchNow = handOffToPlayer,
-                            onPanel = false,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.85f),
-                                        ),
-                                    ),
-                                )
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f))
-                                .padding(12.dp),
-                        ) {
-                            Text(
-                                text = item.title,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (isPreviewPage && preview != null) {
-                                Text(
-                                    text = preview.episodeLabel,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (item.rating.isNotBlank()) {
-                                Text(
-                                    text = "★ ${item.rating}",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
-                            Text(
-                                text = item.genres.take(3).joinToString(" • "),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    if (presentation == HomeFeedStyle.NEKOYOMI && item.rating.isNotBlank()) {
-                        NekoyomiRatingBadge(
-                            rating = item.rating,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 64.dp, end = 12.dp),
                         )
                     }
                 }
@@ -1889,7 +1832,6 @@ private fun NekoyomiHeroPage(
     canPreparePreview: Boolean,
     previewSound: Boolean,
     videoVisible: Boolean,
-    coverAlpha: Float,
     controller: HeroPreviewController,
     contentKey: String,
     resumeSeconds: Double?,
@@ -1901,100 +1843,34 @@ private fun NekoyomiHeroPage(
     onLongPress: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        // Inverted gradient: the cover sits on the left and the player on the right, so the scrim
-        // now grows towards the player instead of towards the cover.
+        HeroVisual(
+            item = item,
+            preview = preview,
+            canPreparePreview = canPreparePreview,
+            videoVisible = videoVisible,
+            loadedKey = loadedKey,
+            controller = controller,
+            contentKey = contentKey,
+            resumeSeconds = resumeSeconds,
+            wide = wide,
+            onClick = onClick,
+            onPause = onPause,
+            onResume = onResume,
+            onLongPress = onLongPress,
+        )
+
+        // Keep the bottom title readable on the artwork in both the compact and wide hero.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    if (wide) {
-                        Brush.horizontalGradient(
-                            0f to Color.Transparent,
-                            0.22f to Color.Transparent,
-                            0.58f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
-                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.35f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f),
-                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
-                        )
-                    },
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.55f to Color.Transparent,
+                        1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.9f),
+                    ),
                 ),
         )
-        if (canPreparePreview) {
-            HeroPreviewSurface(
-                controller = controller,
-                preview = preview,
-                contentKey = contentKey,
-                resumeSeconds = resumeSeconds,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxWidth(WIDE_MEDIA_WIDTH)
-                    .fillMaxHeight(),
-            )
-        }
-
-        val banner = item.bannerUrl
-        val coverModifier = Modifier
-            .align(Alignment.CenterStart)
-            .fillMaxWidth(WIDE_TEXT_WIDTH)
-            .fillMaxHeight()
-        if (banner.isNullOrBlank() && !videoVisible) {
-            // No wide artwork: keep the cover unzoomed over its own blurred backdrop.
-            HeroCoverBackdrop(
-                coverUrl = item.coverUrl,
-                modifier = coverModifier,
-            )
-            AsyncImage(
-                model = item.coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = coverModifier.alpha(coverAlpha),
-            )
-        } else {
-            AsyncImage(
-                model = banner ?: item.coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = coverModifier.alpha(coverAlpha),
-            )
-        }
-
-        if (wide) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.9f),
-                        ),
-                    ),
-            )
-        }
-
-        if (canPreparePreview) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(contentKey, videoVisible, loadedKey) {
-                        detectTapGestures(
-                            onTap = {
-                                when {
-                                    videoVisible -> onPause()
-                                    loadedKey == contentKey -> onResume()
-                                    else -> onClick()
-                                }
-                            },
-                            onLongPress = { onLongPress() },
-                        )
-                    },
-            )
-        }
-
         NekoyomiHeroInfo(
             item = item,
             episodeLabel = preview?.episodeLabel,
@@ -2013,6 +1889,202 @@ private fun NekoyomiHeroPage(
                     bottom = if (wide) 24.dp else 14.dp,
                 ),
         )
+    }
+}
+
+/**
+ * Full-width banner and the video preview as a card on the right. The banner is never resized or
+ * cropped to make room: the card overlays a small part and the rest of the artwork stays visible.
+ */
+@Composable
+private fun BoxScope.HeroVisual(
+    item: StandaloneFeedScreenModel.FeedItem,
+    preview: StandaloneFeedScreenModel.HeroPreview?,
+    canPreparePreview: Boolean,
+    videoVisible: Boolean,
+    loadedKey: String?,
+    controller: HeroPreviewController,
+    contentKey: String,
+    resumeSeconds: Double?,
+    wide: Boolean,
+    onClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    if (wide) {
+        // The player keeps its full-height half; the banner moves to the other half and is shown
+        // complete (Fit), never resized into a cropped copy.
+        if (canPreparePreview) {
+            HeroPreviewSurface(
+                controller = controller,
+                preview = preview,
+                contentKey = contentKey,
+                resumeSeconds = resumeSeconds,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxWidth(WIDE_MEDIA_WIDTH)
+                    .fillMaxHeight(),
+            )
+        }
+        // Before the first frame the cover keeps the whole hero; once the player has something to
+        // show, the cover docks into the left half and the player takes the right half. `loadedKey`
+        // survives a pause, so pausing does not send the cover back over the player.
+        val playerStarted = loadedKey == contentKey
+        val bannerWidth = if (playerStarted) WIDE_TEXT_WIDTH else 1f
+        val bannerModifier = Modifier
+            .align(Alignment.CenterStart)
+            .fillMaxWidth(bannerWidth)
+            .fillMaxHeight()
+        // AniList banners are very wide strips (about 4.75:1). Fit left thick empty bands above
+        // and below them beside the 16:9 player; Crop fills the full height of the free half.
+        AsyncImage(
+            model = heroBannerUrl(item, wide),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = bannerModifier,
+        )
+        HeroCoverGradient(
+            videoVisible = videoVisible,
+            modifier = bannerModifier,
+        )
+    } else {
+        AsyncImage(
+            model = heroBannerUrl(item, wide),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        HeroCoverGradient(
+            videoVisible = videoVisible,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (canPreparePreview) {
+            // There is no free half on a phone: once the preview starts, let the video use the
+            // whole hero instead of squeezing it into the right half between the cover and the
+            // title. The banner still covers it until the first frame is ready.
+            HeroPreviewSurface(
+                controller = controller,
+                preview = preview,
+                contentKey = contentKey,
+                resumeSeconds = resumeSeconds,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (!videoVisible) {
+            AsyncImage(
+                model = heroBannerUrl(item, wide),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            HeroCoverGradient(
+                videoVisible = false,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+    if (canPreparePreview) {
+        // SurfaceView can swallow taps; this layer keeps pause/resume and hand-off usable.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(contentKey, videoVisible, loadedKey) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            val onMediaSide = offset.x > size.width * 0.5f
+                            when {
+                                videoVisible && onMediaSide -> onPause()
+                                !videoVisible && loadedKey == contentKey && onMediaSide -> onResume()
+                                else -> onClick()
+                            }
+                        },
+                        onLongPress = { onLongPress() },
+                    )
+                },
+        )
+    }
+}
+
+/** Bottom information of the normal hero: used by the compact layout and the wide paused state. */
+@Composable
+private fun BoxScope.HeroBottomOverlay(
+    item: StandaloneFeedScreenModel.FeedItem,
+    episodeLabel: String?,
+    presentation: HomeFeedStyle,
+    videoVisible: Boolean,
+    previewSound: Boolean,
+    wide: Boolean,
+    onClick: () -> Unit,
+    onWatchNow: () -> Unit,
+) {
+    if (presentation == HomeFeedStyle.NEKOYOMI) {
+        NekoyomiHeroInfo(
+            item = item,
+            episodeLabel = episodeLabel,
+            videoVisible = videoVisible,
+            previewSound = previewSound,
+            onTitleClick = onClick,
+            onWatchNow = onWatchNow,
+            onPanel = false,
+            wide = wide,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.scrim.copy(alpha = 0.85f),
+                        ),
+                    ),
+                )
+                .padding(
+                    horizontal = if (wide) 24.dp else 16.dp,
+                    vertical = if (wide) 16.dp else 12.dp,
+                ),
+        )
+    } else {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f))
+                .padding(12.dp),
+        ) {
+            Text(
+                text = item.title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!episodeLabel.isNullOrBlank()) {
+                Text(
+                    text = episodeLabel,
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (item.rating.isNotBlank()) {
+                Text(
+                    text = "★ ${item.rating}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            if (item.genres.isNotEmpty()) {
+                Text(
+                    text = item.genres.take(3).joinToString(" • "),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
