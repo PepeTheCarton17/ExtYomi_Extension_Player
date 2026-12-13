@@ -11,6 +11,7 @@ android {
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll(
+            "-Xskip-metadata-version-check",
             "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
             "-opt-in=kotlinx.serialization.ExperimentalSerializationApi",
         )
