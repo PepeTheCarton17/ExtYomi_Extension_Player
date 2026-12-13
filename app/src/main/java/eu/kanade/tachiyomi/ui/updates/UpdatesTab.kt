@@ -52,10 +52,12 @@ data object UpdatesTab : Tab {
         val fromMore = NavTab.Updates.prefKey !in enabledTabs
         val animeScope = StandaloneScope.appliesTo(StandaloneScope.KIND_ANIME)
         val novelScope = StandaloneScope.appliesTo(StandaloneScope.KIND_NOVEL)
-        // Show a dedicated "Novels" updates feed (novels are excluded from the manga one) when the
-        // user actually uses novels, i.e. has the Novel tab enabled. A standalone app is scoped to
-        // one kind, so never offer the other kinds there.
-        val novelEnabled = !StandaloneScope.isActive && NavTab.Novel.prefKey in enabledTabs
+        // Show a dedicated "Novels" updates feed (novels are excluded from the manga one). It used
+        // to depend on the Novel tab being in the bottom bar, so users who hid that tab lost their
+        // novel updates entirely. It now follows the Home sections mode, which is the setting that
+        // actually controls whether novels appear here. A standalone app is scoped to one kind, so
+        // never offer the other kinds there.
+        val novelEnabled = !StandaloneScope.isActive
         val savedMode = remember { Injekt.get<UiPreferences>() }.homeTabsMode().get()
         val mode = when {
             animeScope -> HomeTabsMode.ANIME_ONLY

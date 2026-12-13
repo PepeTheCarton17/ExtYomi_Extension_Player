@@ -83,6 +83,15 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
     open val server: HttpServer? = null
 
     /**
+     * The local HTTP server the app starts when a video uses [Video.usesHttpServer].
+     *
+     * @since extensions-lib 17
+     */
+    open fun createHttpServer(): HttpServer? {
+        return server
+    }
+
+    /**
      * Generates a unique ID for the source based on the provided [name], [lang] and
      * [versionId]. It will use the first 16 characters (64 bits) of the MD5 of the string
      * `"${name.lowercase()}/$lang/$versionId"`.

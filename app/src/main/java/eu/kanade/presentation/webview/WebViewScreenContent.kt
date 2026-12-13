@@ -40,6 +40,7 @@ import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.util.system.getHtml
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
+import eu.kanade.tachiyomi.util.system.setUserAgent
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.MR
@@ -218,7 +219,7 @@ fun WebViewScreenContent(
                 }
 
                 headers["user-agent"]?.let {
-                    webView.settings.userAgentString = it
+                    webView.setUserAgent(it)
                 }
             },
             client = webClient,

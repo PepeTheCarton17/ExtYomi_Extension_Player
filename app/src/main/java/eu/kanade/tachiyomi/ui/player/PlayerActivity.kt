@@ -63,6 +63,7 @@ import com.hippo.unifile.UniFile
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SerializableHoster.Companion.serialize
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
@@ -126,6 +127,9 @@ class PlayerActivity : BaseActivity() {
 
     @Volatile
     private var currentPlaybackId = 0
+
+    /** Server an extension started for the video currently playing, stopped on the next video. */
+    private var httpServer: HttpServer? = null
     private val gesturePreferences: GesturePreferences by lazy { viewModel.gesturePreferences }
     private val playerPreferences: PlayerPreferences by lazy { viewModel.playerPreferences }
     private val audioPreferences: AudioPreferences = Injekt.get()
@@ -342,6 +346,8 @@ class PlayerActivity : BaseActivity() {
         MPVLib.removeLogObserver(playerObserver)
         MPVLib.removeObserver(playerObserver)
         player.destroy()
+        httpServer?.stop()
+        httpServer = null
         viewModel.stopHttpServer()
         // Only now is libmpv free for another surface, such as the Home hero preview.
         playerRunning = false
@@ -1036,6 +1042,10 @@ class PlayerActivity : BaseActivity() {
         if (player.isExiting) return
         if (video == null) return
 
+        // The server of the previous extension video is no longer needed.
+        httpServer?.stop()
+        httpServer = null
+
         currentPlaybackId = viewModel.onVideoHandedToPlayer()
         setHttpOptions(video)
 
@@ -1064,7 +1074,7 @@ class PlayerActivity : BaseActivity() {
         requestedStartPositionMs = null
         viewModel.onVideoStartSet(startPositionSeconds)
 
-        val videoOptions = video.mpvArgs.joinToString(",") { (option, value) ->
+        val videoOptions = (video.mpvArgs + extensionServerOptions(video)).joinToString(",") { (option, value) ->
             "$option=\"$value\""
         }
 
@@ -1087,15 +1097,34 @@ class PlayerActivity : BaseActivity() {
                 torrentLinkHandler(video.videoUrl, video.videoTitle, videoOptions, playbackId)
             }
         } else {
+            var playVideo = video
             var videoUrl = video.videoUrl
+            val httpSource = viewModel.currentSource.value as? AnimeHttpSource
+            if (video.usesHttpServer() && httpSource != null) {
+                val port = try {
+                    httpServer = httpSource.createHttpServer()
+                    httpServer?.start()
+                    httpServer?.listeningPort ?: 0
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Failed to start the extension's http server" }
+                    viewModel.onPlaybackError(
+                        currentPlaybackId,
+                        stringResource(AYMR.strings.http_server_start_failure),
+                    )
+                    return
+                }
+                playVideo = video.copyHttpServer(port)
+                videoUrl = playVideo.videoUrl
+                viewModel.updateVideo(playVideo)
+            }
             if (playerPreferences.videoCacheMaxMegabytes().get() > 0 && videoUrl.startsWith("http")) {
                 VideoCacheProxy.shared(applicationContext)
-                    ?.proxyUrl(videoUrl, viewModel.videoCacheKey(video))
+                    ?.proxyUrl(videoUrl, viewModel.videoCacheKey(playVideo))
                     ?.let { videoUrl = it }
             }
             viewModel.startStallWatchdog(currentPlaybackId)
             logcat(LogPriority.INFO) {
-                "Playback URL host=${videoUrl.toUri().host} proxied=${videoUrl != video.videoUrl}"
+                "Playback URL host=${videoUrl.toUri().host} proxied=${videoUrl != playVideo.videoUrl}"
             }
             MPVLib.command(
                 arrayOf(
@@ -1108,6 +1137,13 @@ class PlayerActivity : BaseActivity() {
             )
         }
     }
+
+    /**
+     * An extension's own server fetches (and often decrypts) every part before answering, so its
+     * first bytes can take longer than the player's usual timeout.
+     */
+    private fun extensionServerOptions(video: Video): List<Pair<String, String>> =
+        if (video.usesHttpServer()) listOf("network-timeout" to "30") else emptyList()
 
     /**
      * Called from the presenter if the initial load couldn't load the videos of the episode. In

@@ -161,6 +161,21 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   (`proxied=false`) and still fails with `Invalid NAL unit size`, so the corruption comes from the
   hoster/extension stream, not from the local cache proxy.
 
+## 0.3.42 — extension HTTP servers, WebView parity and novels
+
+- Extensions can use a local HTTP server again: `HttpServer.PLACEHOLDER_URL`,
+  `Video.usesHttpServer()`/`copyHttpServer()`, `Video.memo`, the ext-lib 16 constructors and
+  `AnimeHttpSource.createHttpServer()` are back. The player starts the extension's server, rewrites
+  `localhost:1`/`localhost:8080` to the real port before playing, and stops it on exit and on the
+  next video. The NanoHTTPD keep rule is back in `source-api/consumer-proguard.pro`, so R8 doesn't
+  strip local servers from extensions.
+- WebView parity with the upstream: `setUserAgent()` updates the `Sec-CH-UA` client hints
+  (`androidx.webkit`), popups are enabled, and the `origin` header is filtered before reaching the
+  WebView (a mismatched origin can kill the renderer).
+- Novels appear again in History and Updates. The novel feeds no longer depend on the Novel tab
+  being in the bottom bar; they follow the Home sections mode, which is the setting that actually
+  controls them.
+
 ## Pending verification
 
 - PR build check on GitHub Actions (spotless, assembleRelease, testReleaseUnitTest).

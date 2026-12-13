@@ -2204,6 +2204,11 @@ class PlayerViewModel @JvmOverloads constructor(
         return listOf(source.id, episode.url, hosterName.orEmpty(), video.videoTitle).joinToString("|")
     }
 
+    /** Replaces the current video after its localhost URLs were rewritten to the extension's server. */
+    fun updateVideo(video: Video) {
+        _currentVideo.update { _ -> video }
+    }
+
     /**
      * Moves the current playback to the downloaded file, keeping the current position. The player
      * reads its own time-pos, so no seek is needed when the same episode is already playing.

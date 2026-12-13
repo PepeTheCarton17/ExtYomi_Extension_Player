@@ -426,6 +426,7 @@
     <string name="pref_retry_failed_video_parts_summary">Si la conexión o el servidor fallan, espera y vuelve a descargar esa parte en vez de saltarla, para que el vídeo no avance de golpe ni se vea deformado.</string>
     <string name="player_video_stalled">Sin progreso de reproducción durante %d segundos</string>
     <string name="player_video_ended_early">El vídeo terminó antes de tiempo</string>
+    <string name="http_server_start_failure">No se pudo iniciar el servidor de vídeo de la extensión</string>
     <string name="player_hoster_switching">La reproducción falló, probando %s</string>
     <string name="pref_download_video_quality">Calidad de vídeo al descargar</string>
     <string name="pref_download_video_quality_summary">Resolución preferida para descargar episodios de anime</string>
