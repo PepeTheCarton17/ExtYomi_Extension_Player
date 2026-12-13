@@ -189,6 +189,16 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 
 - PR build check on GitHub Actions (spotless, assembleRelease, testReleaseUnitTest).
 - No local compilation allowed.
+## 0.3.43 — hero con audio y hero ancho invertido
+
+- El controlador del hero arranca con el sonido guardado (`homeHeroPreviewSound`) en vez de mudo;
+  el primer attach ya suena y no depende de que el `LaunchedEffect` llegue después.
+- En pantallas anchas (WSA/tablet), el reproductor del hero queda totalmente a la derecha y la
+  portada pasa al panel izquierdo, pegado al reproductor, tanto en el estilo clásico como en
+  Nekoyomi. El degradado horizontal se invierte para fundir la portada hacia el reproductor.
+- El texto del hero clásico se mantiene sobre la portada con un scrim inferior para legibilidad.
+- Solo se reutilizan tokens/componentes existentes; no se añaden colores ni tipografías nuevas.
+
 ## Verificado en WSA (0.3.42)
 
 - StreamWish/Voe HLS y MP4 directo reproducen con video y audio con mpv-android-lib 0.1.16 /

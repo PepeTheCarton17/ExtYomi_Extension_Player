@@ -1358,8 +1358,6 @@ internal fun feedRowTitle(row: StandaloneFeedScreenModel.FeedRow): String {
 
 /** Left panel width and media width of the wide hero; the title never crosses the middle. */
 private const val WIDE_TEXT_WIDTH = 0.46f
-private const val WIDE_PANEL_WIDTH = 0.50f
-private const val WIDE_PANEL_FADE = 0.52f
 private const val WIDE_MEDIA_WIDTH = 0.55f
 
 /**
@@ -1421,6 +1419,7 @@ internal fun HeroCarousel(
             storageManager = Injekt.get(),
             getTracks = Injekt.get(),
             trackerManager = Injekt.get(),
+            uiPreferences = Injekt.get(),
         ).apply {
             onLoaded = { key ->
                 loadedKey = key
@@ -1621,7 +1620,8 @@ internal fun HeroCarousel(
                         onLongPress = handOffToPlayer,
                     )
                 } else if (wide) {
-                    // The cover only occupies the right half; the panel covers the rest.
+                    // Cover on the left next to the player, which now sits fully on the right.
+                    HeroWideScrim()
                     if (canPreparePreview) {
                         HeroPreviewSurface(
                             controller = controller,
@@ -1671,13 +1671,11 @@ internal fun HeroCarousel(
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxWidth(WIDE_PANEL_WIDTH)
+                            .align(Alignment.CenterStart)
+                            .fillMaxWidth(WIDE_TEXT_WIDTH)
                             .fillMaxHeight()
                             .alpha(coverAlpha),
                     )
-                    // Left half is the app's own surface colour, dissolving into the media.
-                    HeroWideScrim()
                     if (videoVisible) {
                         // While the player is active the cover fills the left panel only (never the
                         // video) with the appearance backdrop, fading towards the player.
@@ -1688,6 +1686,19 @@ internal fun HeroCarousel(
                                 .fillMaxWidth(WIDE_TEXT_WIDTH),
                         )
                     }
+                    // Text sits over the cover; a bottom scrim keeps it readable on bright art.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(WIDE_TEXT_WIDTH)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.45f to Color.Transparent,
+                                    1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.88f),
+                                ),
+                            ),
+                    )
                     if (presentation == HomeFeedStyle.NEKOYOMI) {
                         NekoyomiHeroInfo(
                             item = item,
@@ -1891,51 +1902,18 @@ private fun NekoyomiHeroPage(
     onLongPress: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        if (canPreparePreview) {
-            HeroPreviewSurface(
-                controller = controller,
-                preview = preview,
-                contentKey = contentKey,
-                resumeSeconds = resumeSeconds,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        val banner = item.bannerUrl
-        if (banner.isNullOrBlank() && !videoVisible) {
-            // No wide artwork: keep the cover unzoomed over its own blurred backdrop.
-            HeroCoverBackdrop(
-                coverUrl = item.coverUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-            AsyncImage(
-                model = item.coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(coverAlpha),
-            )
-        } else {
-            AsyncImage(
-                model = banner ?: item.coverUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(coverAlpha),
-            )
-        }
-
+        // Inverted gradient: the cover sits on the left and the player on the right, so the scrim
+        // now grows towards the player instead of towards the cover.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     if (wide) {
                         Brush.horizontalGradient(
-                            0f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
-                            0.42f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
-                            0.78f to Color.Transparent,
+                            0f to Color.Transparent,
+                            0.22f to Color.Transparent,
+                            0.58f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                            1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
                         )
                     } else {
                         Brush.verticalGradient(
@@ -1946,6 +1924,45 @@ private fun NekoyomiHeroPage(
                     },
                 ),
         )
+        if (canPreparePreview) {
+            HeroPreviewSurface(
+                controller = controller,
+                preview = preview,
+                contentKey = contentKey,
+                resumeSeconds = resumeSeconds,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxWidth(WIDE_MEDIA_WIDTH)
+                    .fillMaxHeight(),
+            )
+        }
+
+        val banner = item.bannerUrl
+        val coverModifier = Modifier
+            .align(Alignment.CenterStart)
+            .fillMaxWidth(WIDE_TEXT_WIDTH)
+            .fillMaxHeight()
+        if (banner.isNullOrBlank() && !videoVisible) {
+            // No wide artwork: keep the cover unzoomed over its own blurred backdrop.
+            HeroCoverBackdrop(
+                coverUrl = item.coverUrl,
+                modifier = coverModifier,
+            )
+            AsyncImage(
+                model = item.coverUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = coverModifier.alpha(coverAlpha),
+            )
+        } else {
+            AsyncImage(
+                model = banner ?: item.coverUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = coverModifier.alpha(coverAlpha),
+            )
+        }
+
         if (wide) {
             Box(
                 modifier = Modifier
@@ -2179,29 +2196,31 @@ private fun HeroWideScrim() {
     }
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val solidEnd = size.width * 0.40f
-        val fadeEnd = size.width * WIDE_PANEL_FADE
+        // Inverted from the old layout: the cover is on the left and the player on the right, so
+        // the surface now fades in towards the player instead of away from it.
+        val fadeStart = size.width * 0.38f
+        val solidStart = size.width * WIDE_MEDIA_WIDTH
         drawRect(
             brush = Brush.horizontalGradient(
                 colorStops = arrayOf(
-                    0f to surface,
-                    (solidEnd / size.width).coerceAtLeast(0.01f) to surface,
-                    0.45f to surface,
-                    0.48f to surface.copy(alpha = 0.85f),
-                    0.50f to surface.copy(alpha = 0.55f),
-                    (fadeEnd / size.width).coerceAtMost(0.99f) to Color.Transparent,
+                    0f to Color.Transparent,
+                    (fadeStart / size.width).coerceAtLeast(0.01f) to Color.Transparent,
+                    0.48f to surface.copy(alpha = 0.55f),
+                    0.52f to surface.copy(alpha = 0.85f),
+                    (solidStart / size.width).coerceAtMost(0.99f) to surface,
+                    1f to surface,
                 ),
                 startX = 0f,
                 endX = size.width,
             ),
-            size = Size(fadeEnd, size.height),
+            size = size,
         )
-        val band = fadeEnd - solidEnd
+        val band = solidStart - fadeStart
         particles.forEach { (fractionX, fractionY, radiusDp) ->
             drawCircle(
-                color = surface.copy(alpha = (1f - fractionX) * 0.8f),
+                color = surface.copy(alpha = fractionX * 0.8f),
                 radius = radiusDp.dp.toPx(),
-                center = Offset(solidEnd + fractionX * band, fractionY * size.height),
+                center = Offset(fadeStart + fractionX * band, fractionY * size.height),
             )
         }
     }

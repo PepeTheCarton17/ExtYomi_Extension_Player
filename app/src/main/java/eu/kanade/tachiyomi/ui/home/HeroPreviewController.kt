@@ -8,6 +8,7 @@ import android.view.SurfaceHolder
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
+import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.TimeStamp
 import eu.kanade.tachiyomi.data.track.TrackerManager
@@ -30,9 +31,10 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.track.anime.interactor.GetAnimeTracks
 
 /**
- * Drives the muted MPV surface embedded in the Home hero. libmpv is a single process-wide engine,
+ * Drives the MPV surface embedded in the Home hero. libmpv is a single process-wide engine,
  * so this controller is only used while [eu.kanade.tachiyomi.ui.player.PlayerActivity] is not
- * running, and it always destroys its instance before the real player starts.
+ * running, and it always destroys its instance before the real player starts. Sound starts from
+ * the saved preference instead of muted, so the first attach is already audible.
  */
 class HeroPreviewController(
     private val context: Context,
@@ -44,6 +46,7 @@ class HeroPreviewController(
     private val storageManager: StorageManager,
     private val getTracks: GetAnimeTracks,
     private val trackerManager: TrackerManager,
+    private val uiPreferences: UiPreferences,
 ) {
     private var view: AniyomiMPVView? = null
 
@@ -61,7 +64,7 @@ class HeroPreviewController(
     @Volatile private var introCheckedFor: String? = null
 
     @Volatile private var revealedKey: String? = null
-    private var soundEnabled = false
+    private var soundEnabled = uiPreferences.homeHeroPreviewSound().get()
 
     // A load that never starts is reported at most once; each new load or release rearms it.
     @Volatile private var failedFor: String? = null
