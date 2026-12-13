@@ -165,6 +165,9 @@ object SettingsMainScreen : Screen() {
     }
 
     private fun Navigator.navigate(screen: VoyagerScreen, twoPane: Boolean) {
+        // Navigating to the screen already shown, or pushing it twice, gives AnimatedContent the
+        // same saveable-state key twice and crashes ("Key ... was used multiple times").
+        if (lastItem.key == screen.key) return
         if (twoPane) replaceAll(screen) else push(screen)
     }
 

@@ -150,6 +150,17 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   toast and clears the loading state instead of spinning forever.
 - Playback errors and whether the video went through the local proxy are logged for diagnosis.
 
+## 0.3.41 — settings crash and playback diagnostics (PR 8)
+
+- Settings category taps no longer push/replace the screen that is already shown. Replacing it
+  again gave AnimatedContent the same saveable-state key and crashed with
+  `Key ...:transition was used multiple times`.
+- Playback logs include the video title and playback id, the position/duration/track counts on
+  error, and the target video when switching servers.
+- WSA check with the video cache off: StreamWish/EarnVids HLS reaches mpv directly
+  (`proxied=false`) and still fails with `Invalid NAL unit size`, so the corruption comes from the
+  hoster/extension stream, not from the local cache proxy.
+
 ## Pending verification
 
 - PR build check on GitHub Actions (spotless, assembleRelease, testReleaseUnitTest).

@@ -1070,8 +1070,8 @@ class PlayerActivity : BaseActivity() {
 
         val videoUri = video.videoUrl.toUri()
         logcat(LogPriority.INFO) {
-            "Loading video host=${videoUri.host} scheme=${videoUri.scheme} " +
-                "options=${videoOptions.length}"
+            "Loading video id=$currentPlaybackId title='${video.videoTitle}' " +
+                "host=${videoUri.host} scheme=${videoUri.scheme} options=${videoOptions.length}"
         }
 
         if (torrentPreferences.torrServerEnable().get() &&

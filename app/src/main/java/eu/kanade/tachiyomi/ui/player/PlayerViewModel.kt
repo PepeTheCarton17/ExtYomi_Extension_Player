@@ -920,7 +920,11 @@ class PlayerViewModel @JvmOverloads constructor(
     fun onPlaybackError(playbackId: Int, message: String): Boolean {
         if (playbackId != this.playbackId) return false
         if (!failedPlaybackId.compareAndSet(-1, playbackId)) return failedPlaybackId.get() == playbackId
-        logcat(LogPriority.ERROR) { "Playback error (id=$playbackId): $message" }
+        logcat(LogPriority.ERROR) {
+            "Playback error (id=$playbackId): $message " +
+                "(pos=${pos.value}, duration=${duration.value}, audio=${audioTracks.value.size}, " +
+                "subs=${subtitleTracks.value.size})"
+        }
         stopStallWatchdog()
         activity.showToast(message)
 
@@ -967,6 +971,9 @@ class PlayerViewModel @JvmOverloads constructor(
                     activity.showToast(
                         activity.stringResource(AYMR.strings.player_hoster_switching, state.name),
                     )
+                    logcat(LogPriority.INFO) {
+                        "Switching to ${state.name}: ${state.videoList.getOrNull(candidate.second)?.videoTitle}"
+                    }
                     val loaded = try {
                         loadVideo(
                             currentSource.value,
