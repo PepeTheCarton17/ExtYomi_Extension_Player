@@ -33,6 +33,7 @@ import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.util.system.DeviceCapabilities
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.KeyMapping
+import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVLib
 import logcat.LogPriority
 import logcat.logcat
@@ -112,7 +113,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
     var secondarySid: Int by TrackDelegate("secondary-sid")
     var aid: Int by TrackDelegate("aid")
 
-    override fun initOptions(vo: String) {
+    fun initOptions(vo: String) {
         val isWsa = DeviceCapabilities.isWindowsSubsystemForAndroid
         if (isWsa && !decoderPreferences.wsaPlayerDefaultsApplied().get()) {
             // WSA's H.264 decoder cannot expose a DynamicANWBuffer to mpv. GPU-next renders well on
@@ -125,7 +126,6 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
         }
 
         setVo(if (decoderPreferences.gpuNext().get()) "gpu-next" else "gpu")
-        MPVLib.setPropertyBoolean("pause", true)
         MPVLib.setOptionString("profile", "fast")
         MPVLib.setOptionString(
             "hwdec",
@@ -153,9 +153,6 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
             MPVLib.setOptionString("tscale", "oversample")
         }
         MPVLib.setOptionString("msg-level", "all=" + if (networkPreferences.verboseLogging().get()) "v" else "warn")
-
-        MPVLib.setPropertyBoolean("keep-open", true)
-        MPVLib.setPropertyBoolean("input-default-bindings", true)
 
         MPVLib.setOptionString("ytdl", "no")
         MPVLib.setOptionString("tls-verify", "yes")
@@ -203,11 +200,41 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
         setupAudioOptions()
     }
 
-    override fun observeProperties() {
+    /**
+     * Creates the mpv instance for this surface. Replaces the old BaseMPVView.initialize from the
+     * static library: options are set before nativeInit, properties after it.
+     */
+    fun initialize(configDir: String, cacheDir: String, logLvl: String) {
+        val instance = MPV(context) { mpv ->
+            setMpv(mpv)
+            MPVLib.attach(mpv)
+            mpv.setOptionString("config", "yes")
+            mpv.setOptionString("config-dir", configDir)
+            mpv.setOptionString("gpu-shader-cache-dir", cacheDir)
+            mpv.setOptionString("icc-cache-dir", cacheDir)
+            initOptions("gpu")
+        }
+        instance.setOptionString("force-window", "no")
+        instance.setPropertyBoolean("pause", true)
+        instance.setPropertyBoolean("keep-open", true)
+        instance.setPropertyBoolean("input-default-bindings", true)
+        postInitOptions()
+        observeProperties()
+    }
+
+    fun destroy() {
+        MPVLib.detach()
+        mpv?.detachSurface()
+        mpv?.close()
+    }
+
+    fun observeProperties() {
         for ((name, format) in observedProps) MPVLib.observeProperty(name, format)
     }
 
-    override fun postInitOptions() {
+    fun postInitOptions() {
+        MPVLib.setPropertyBoolean("keep-open", true)
+        MPVLib.setPropertyBoolean("input-default-bindings", true)
         advancedPreferences.playerStatisticsPage().get().let {
             if (it != 0) {
                 MPVLib.command(arrayOf("script-binding", "stats/display-stats-toggle"))
@@ -221,7 +248,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
             return false
         }
 
-        var mapped = KeyMapping.map.get(event.keyCode)
+        var mapped = KeyMapping[event.keyCode]
         if (mapped == null) {
             // Fallback to produced glyph
             if (!event.isPrintingKey) {

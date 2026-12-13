@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.AssetManager
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
-import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPVLib
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -28,7 +27,7 @@ object MpvEnvironment {
 
     /** The surface that created the (single, process-wide) libmpv instance. */
     @Volatile
-    private var owner: BaseMPVView? = null
+    private var owner: AniyomiMPVView? = null
 
     /**
      * Writes the shared mpv configuration (user mpv.conf/input.conf, scripts, shaders and the bundled
@@ -62,7 +61,7 @@ object MpvEnvironment {
      */
     @Synchronized
     fun start(
-        view: BaseMPVView,
+        view: AniyomiMPVView,
         context: Context,
         configDir: UniFile,
         verboseLogging: Boolean,
@@ -95,14 +94,14 @@ object MpvEnvironment {
     }
 
     /** True while [view] is the surface that owns the current libmpv instance. */
-    fun isOwner(view: BaseMPVView): Boolean = owner === view
+    fun isOwner(view: AniyomiMPVView): Boolean = owner === view
 
     /**
      * Destroys libmpv only if [view] still owns it. A surface that was detached while another one
      * (the player) already created its own instance must never stop or destroy that one.
      */
     @Synchronized
-    fun releaseIfOwner(view: BaseMPVView) {
+    fun releaseIfOwner(view: AniyomiMPVView) {
         if (owner !== view) return
         // Destroy before clearing the owner: a concurrent start waits for this to finish and then
         // initializes a fresh instance, instead of initializing one that this call destroys.

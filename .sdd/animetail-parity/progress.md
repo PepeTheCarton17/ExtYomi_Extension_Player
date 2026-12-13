@@ -161,8 +161,12 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   (`proxied=false`) and still fails with `Invalid NAL unit size`, so the corruption comes from the
   hoster/extension stream, not from the local cache proxy.
 
-## 0.3.42 — extension HTTP servers, WebView parity and novels
+## 0.3.42 — extension HTTP servers, WebView, novels and FFmpeg 9
 
+- Player upgraded to `mpv-android-lib 0.1.16` + `ffmpeg-kit-next 1.0.0` (FFmpeg 9, `Lavc63.1.102`).
+  The new library removed the static `MPVLib` singleton, so `is.xyz.mpv.MPVLib` is now a small
+  compatibility facade over the instance API (`MPV`) and `AniyomiMPVView` creates/initializes it
+  (gpu-next, PiP, tracks, stats and the rest of the player stay on the same call sites).
 - Extensions can use a local HTTP server again: `HttpServer.PLACEHOLDER_URL`,
   `Video.usesHttpServer()`/`copyHttpServer()`, `Video.memo`, the ext-lib 16 constructors and
   `AnimeHttpSource.createHttpServer()` are back. The player starts the extension's server, rewrites
