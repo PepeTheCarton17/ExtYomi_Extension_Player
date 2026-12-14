@@ -222,6 +222,19 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.66 - Compartir imagenes
+
+- `ExternalShareActivity` acepta `image/*`: copia la imagen compartida (`content://`) a
+  `files/shared_images` antes de que termine el grant y la abre como capitulo de una pagina
+  de `ExtYomi imagenes`. Tambien acepta URLs de imagen compartidas como texto.
+- Si el resolutor no existe como paquete (se instalo en privado), el flujo de Ajustes/URL borra
+  la copia privada y refresca el gestor; al abrir Extensiones se instala como paquete con el
+  instalador del sistema. PRIVATE sigue intacto para las demas extensiones.
+- El boton de descarga existente de un episodio externo envia la URL al modulo URL; el modulo
+  arranca YTDLnis con `BACKGROUND`/`quick_download`, que descarga con su yt-dlp/FFmpeg y se
+  cierra sin dialogo. No hay UI nueva en ExtYomi ni se abre la UI de YTDLnis. Si YTDLnis no
+  esta o el handoff falla, se usa el descargador normal de ExtYomi.
+
 ## 0.3.65 - Instalacion real del resolutor
 
 - El indice del repo de anime se pedia con cache HTTP y seguia sirviendo 14.1.0; el APK
