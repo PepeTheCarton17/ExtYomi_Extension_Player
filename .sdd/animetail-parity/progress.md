@@ -237,6 +237,10 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   mas de 30 dias; los fallos se reintentan cada 6 h. Antes solo se actualizaba con el boton del
   modulo, por eso los enlaces fallaban por version antigua de yt-dlp.
 - El enlace de descarga del modulo apunta al APK universal de `resolver-repo` en `main`.
+- Verificado con los APK publicados: 0.3.61 declara UPDATE_PACKAGES_WITHOUT_USER_ACTION y
+  0.3.62 no. En WSA, tras borrar los datos del resolutor 14.1.1, el primer resolve actualiza
+  yt-dlp de `null` a `2026.12.12` y el servicio responde; el error de Vimeo es del sitio (pide
+  login), no del modulo.
 
 ## 0.3.60 - Descargar el video externo con YTDLnis
 
