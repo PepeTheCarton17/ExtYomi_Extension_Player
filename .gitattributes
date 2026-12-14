@@ -22,3 +22,10 @@
 *.woff binary
 *.pyc binary
 *.swp binary
+
+# Android APKs and signing material must not be line-ending normalized
+*.apk binary
+*.aab binary
+*.p12 binary
+*.jks binary
+*.keystore binary
