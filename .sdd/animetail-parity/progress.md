@@ -222,6 +222,28 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.76 - Resolucion rapida, calidades multiples y share con estado
+
+- URL Module 14.4.0 (1404000): la resolucion ya no encadena procesos Python. Mientras yt-dlp
+  trabaja se lanza gallery-dl de forma especulativa tras 1.5 s (se cancela si yt-dlp devuelve
+  video); si yt-dlp falla, gallery-dl, la pagina HTTP y el respaldo de playlist de yt-dlp corren
+  en paralelo. Los timeouts de pagina/playlist bajan y `OpenGraph` usa solo la cabecera HTML.
+- Cancelacion real: ExtYomi envia `MSG_CANCEL` con un id de peticion y el modulo mata el proceso
+  Python/yt-dlp en curso (`ResolveCancellation`), liberando el worker para reintentos.
+- Multiples calidades: el modulo lee el JSON crudo de yt-dlp y devuelve `qualities` con etiquetas
+  detectadas (`1080p`, `720p`, `480p`, ...) y una entrada `ONLY AUDIO:` con la mejor pista de
+  audio; el campo superior `url`/`audio` se conserva para clientes antiguos. ExtYomi las convierte
+  en videos del hoster externo (la 720p preferida se carga primero) y el selector de calidad del
+  reproductor permite cambiar entre resoluciones o solo audio.
+- Share: dialogo modal mientras se resuelve el enlace o se prepara el archivo, con Cancelar;
+  error con Reintentar/Cerrar. Tocar fuera o el boton Atras no descarta el lanzamiento pendiente.
+- Galeria: `ExternalShareActivity` abre un descriptor del `content://` mientras el permiso
+  temporal sigue vigente y `MainActivity` copia el video/imagen a cache/almacenamiento propio; se
+  acaba el "permiso denegado" al abrir el reproductor o al reabrir desde historial. El video
+  copiado genera una miniatura JPEG con `MediaMetadataRetriever` y la imagen compartida usa su
+  propio archivo como portada.
+- Solo compilacion y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.75 - Actualizador de la propia app restaurado
 
 - Los APK 0.3.72, 0.3.73 y 0.3.74 se compilaron a mano sin `-Penable-updater`, asi que

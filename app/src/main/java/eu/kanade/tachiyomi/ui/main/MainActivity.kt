@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -105,7 +106,10 @@ import eu.kanade.tachiyomi.ui.player.ExternalIntents
 import eu.kanade.tachiyomi.ui.player.PlayerActivity
 import eu.kanade.tachiyomi.ui.player.external.ExternalSharePlayback
 import eu.kanade.tachiyomi.ui.player.external.ExternalShareRelay
+import eu.kanade.tachiyomi.ui.player.external.ExternalShareStatusDialog
 import eu.kanade.tachiyomi.ui.player.external.ExternalShareTarget
+import eu.kanade.tachiyomi.ui.player.external.ExternalShareUiState
+import eu.kanade.tachiyomi.ui.player.external.PendingExternalShare
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
@@ -113,8 +117,11 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -131,6 +138,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -154,6 +162,12 @@ class MainActivity : BaseActivity() {
 
     private var navigator: Navigator? = null
 
+    private val externalShareState = MutableStateFlow<ExternalShareUiState>(ExternalShareUiState.Idle)
+    private var externalShareJob: Job? = null
+    private var externalShareToken = 0L
+    private var externalShareNavigator: Navigator? = null
+    private var lastExternalShare: PendingExternalShare? = null
+
     init {
         registerSecureActivity(this)
     }
@@ -176,155 +190,165 @@ class MainActivity : BaseActivity() {
 
         setComposeContent {
             val context = LocalContext.current
+            Box(modifier = Modifier.fillMaxSize()) {
+                var incognito by remember { mutableStateOf(getMangaIncognitoState.await(null)) }
+                var incognitoAnime by remember { mutableStateOf(getAnimeIncognitoState.await(null)) }
+                val downloadOnly by preferences.downloadedOnly().collectAsState()
+                val indexing by downloadCache.isInitializing.collectAsState()
+                val indexingAnime by animeDownloadCache.isInitializing.collectAsState()
 
-            var incognito by remember { mutableStateOf(getMangaIncognitoState.await(null)) }
-            var incognitoAnime by remember { mutableStateOf(getAnimeIncognitoState.await(null)) }
-            val downloadOnly by preferences.downloadedOnly().collectAsState()
-            val indexing by downloadCache.isInitializing.collectAsState()
-            val indexingAnime by animeDownloadCache.isInitializing.collectAsState()
-
-            val isSystemInDarkTheme = isSystemInDarkTheme()
-            val statusBarBackgroundColor = when {
-                indexing || indexingAnime -> IndexingBannerBackgroundColor
-                downloadOnly -> DownloadedOnlyBannerBackgroundColor
-                incognito || incognitoAnime -> IncognitoModeBannerBackgroundColor
-                else -> MaterialTheme.colorScheme.surface
-            }
-            LaunchedEffect(isSystemInDarkTheme, statusBarBackgroundColor) {
-                // Draw edge-to-edge and set system bars color to transparent
-                val lightStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
-                val darkStyle = SystemBarStyle.dark(Color.TRANSPARENT)
-                enableEdgeToEdge(
-                    statusBarStyle = if (statusBarBackgroundColor.luminance() > 0.5) lightStyle else darkStyle,
-                    navigationBarStyle = if (isSystemInDarkTheme) darkStyle else lightStyle,
-                )
-            }
-
-            Navigator(
-                screen = HomeScreen,
-                disposeBehavior = NavigatorDisposeBehavior(
-                    disposeNestedNavigators = false,
-                    disposeSteps = true,
-                ),
-            ) { navigator ->
-
-                LaunchedEffect(navigator) {
-                    this@MainActivity.navigator = navigator
-
-                    if (isLaunch) {
-                        // Set start screen
-                        handleIntentAction(intent, navigator)
-
-                        // Reset Incognito Mode on relaunch
-                        preferences.incognitoMode().set(false)
-                    }
+                val isSystemInDarkTheme = isSystemInDarkTheme()
+                val statusBarBackgroundColor = when {
+                    indexing || indexingAnime -> IndexingBannerBackgroundColor
+                    downloadOnly -> DownloadedOnlyBannerBackgroundColor
+                    incognito || incognitoAnime -> IncognitoModeBannerBackgroundColor
+                    else -> MaterialTheme.colorScheme.surface
                 }
-                LaunchedEffect(navigator.lastItem) {
-                    (navigator.lastItem as? BrowseMangaSourceScreen)?.sourceId
-                        .let(getMangaIncognitoState::subscribe)
-                        .collectLatest { incognito = it }
+                LaunchedEffect(isSystemInDarkTheme, statusBarBackgroundColor) {
+                    // Draw edge-to-edge and set system bars color to transparent
+                    val lightStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+                    val darkStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+                    enableEdgeToEdge(
+                        statusBarStyle = if (statusBarBackgroundColor.luminance() > 0.5) lightStyle else darkStyle,
+                        navigationBarStyle = if (isSystemInDarkTheme) darkStyle else lightStyle,
+                    )
                 }
 
-                LaunchedEffect(navigator.lastItem) {
-                    (navigator.lastItem as? BrowseAnimeSourceScreen)?.sourceId
-                        .let(getAnimeIncognitoState::subscribe)
-                        .collectLatest { incognitoAnime = it }
-                }
+                Navigator(
+                    screen = HomeScreen,
+                    disposeBehavior = NavigatorDisposeBehavior(
+                        disposeNestedNavigators = false,
+                        disposeSteps = true,
+                    ),
+                ) { navigator ->
 
-                val scaffoldInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)
-                // Provide one contextual back action to every screen. Pushed screens pop the root
-                // navigator; tab-level changes fall back to HomeScreen's real tab history.
-                CompositionLocalProvider(
-                    LocalNavigateUp provides {
-                        if (navigator.canPop) {
-                            navigator.pop()
-                        } else {
-                            HomeScreen.navigateUp()
+                    LaunchedEffect(navigator) {
+                        this@MainActivity.navigator = navigator
+                        externalShareNavigator = navigator
+
+                        if (isLaunch) {
+                            // Set start screen
+                            handleIntentAction(intent, navigator)
+
+                            // Reset Incognito Mode on relaunch
+                            preferences.incognitoMode().set(false)
                         }
-                    },
-                ) {
-                    Scaffold(
-                        topBar = {
-                            AppStateBanners(
-                                downloadedOnlyMode = downloadOnly,
-                                incognitoMode = incognito || incognitoAnime,
-                                indexing = indexing || indexingAnime,
-                                modifier = Modifier.windowInsetsPadding(scaffoldInsets),
+                    }
+                    LaunchedEffect(navigator.lastItem) {
+                        (navigator.lastItem as? BrowseMangaSourceScreen)?.sourceId
+                            .let(getMangaIncognitoState::subscribe)
+                            .collectLatest { incognito = it }
+                    }
+
+                    LaunchedEffect(navigator.lastItem) {
+                        (navigator.lastItem as? BrowseAnimeSourceScreen)?.sourceId
+                            .let(getAnimeIncognitoState::subscribe)
+                            .collectLatest { incognitoAnime = it }
+                    }
+
+                    val scaffoldInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)
+                    // Provide one contextual back action to every screen. Pushed screens pop the root
+                    // navigator; tab-level changes fall back to HomeScreen's real tab history.
+                    CompositionLocalProvider(
+                        LocalNavigateUp provides {
+                            if (navigator.canPop) {
+                                navigator.pop()
+                            } else {
+                                HomeScreen.navigateUp()
+                            }
+                        },
+                    ) {
+                        Scaffold(
+                            topBar = {
+                                AppStateBanners(
+                                    downloadedOnlyMode = downloadOnly,
+                                    incognitoMode = incognito || incognitoAnime,
+                                    indexing = indexing || indexingAnime,
+                                    modifier = Modifier.windowInsetsPadding(scaffoldInsets),
+                                )
+                            },
+                            contentWindowInsets = scaffoldInsets,
+                        ) { contentPadding ->
+                            // Consume insets already used by app state banners
+                            Box {
+                                // Shows current screen
+                                DefaultNavigatorScreenTransition(
+                                    navigator = navigator,
+                                    modifier = Modifier
+                                        .padding(contentPadding)
+                                        .consumeWindowInsets(contentPadding),
+                                )
+                                // Draw navigation bar scrim when needed
+                                if (remember { isNavigationBarNeedsScrim() }) {
+                                    Spacer(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                                            .alpha(0.8f)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Pop source-related screens when incognito mode is turned off
+                    LaunchedEffect(Unit) {
+                        preferences.incognitoMode().changes()
+                            .drop(1)
+                            .filter { !it }
+                            .onEach {
+                                val currentScreen = navigator.lastItem
+                                if ((
+                                        currentScreen is BrowseMangaSourceScreen ||
+                                            (currentScreen is MangaScreen && currentScreen.fromSource)
+                                        ) ||
+                                    (
+                                        currentScreen is BrowseAnimeSourceScreen ||
+                                            (currentScreen is AnimeScreen && currentScreen.fromSource)
+                                        )
+                                ) {
+                                    navigator.popUntilRoot()
+                                }
+                            }
+                            .launchIn(this)
+                    }
+
+                    HandleOnNewIntent(context = context, navigator = navigator)
+
+                    CheckForUpdates()
+                    ShowOnboarding()
+                }
+
+                var showChangelog by remember { mutableStateOf(didMigration && !BuildConfig.DEBUG) }
+                if (showChangelog) {
+                    AlertDialog(
+                        onDismissRequest = { showChangelog = false },
+                        title = {
+                            Text(
+                                text = stringResource(MR.strings.updated_version, BuildConfig.VERSION_NAME),
                             )
                         },
-                        contentWindowInsets = scaffoldInsets,
-                    ) { contentPadding ->
-                        // Consume insets already used by app state banners
-                        Box {
-                            // Shows current screen
-                            DefaultNavigatorScreenTransition(
-                                navigator = navigator,
-                                modifier = Modifier
-                                    .padding(contentPadding)
-                                    .consumeWindowInsets(contentPadding),
-                            )
-                            // Draw navigation bar scrim when needed
-                            if (remember { isNavigationBarNeedsScrim() }) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .windowInsetsBottomHeight(WindowInsets.navigationBars)
-                                        .alpha(0.8f)
-                                        .background(MaterialTheme.colorScheme.surfaceContainer),
-                                )
+                        dismissButton = {
+                            TextButton(onClick = { openInBrowser(RELEASE_URL) }) {
+                                Text(text = stringResource(MR.strings.whats_new))
                             }
-                        }
-                    }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showChangelog = false }) {
+                                Text(text = stringResource(MR.strings.action_ok))
+                            }
+                        },
+                    )
                 }
 
-                // Pop source-related screens when incognito mode is turned off
-                LaunchedEffect(Unit) {
-                    preferences.incognitoMode().changes()
-                        .drop(1)
-                        .filter { !it }
-                        .onEach {
-                            val currentScreen = navigator.lastItem
-                            if ((
-                                    currentScreen is BrowseMangaSourceScreen ||
-                                        (currentScreen is MangaScreen && currentScreen.fromSource)
-                                    ) ||
-                                (
-                                    currentScreen is BrowseAnimeSourceScreen ||
-                                        (currentScreen is AnimeScreen && currentScreen.fromSource)
-                                    )
-                            ) {
-                                navigator.popUntilRoot()
-                            }
-                        }
-                        .launchIn(this)
-                }
-
-                HandleOnNewIntent(context = context, navigator = navigator)
-
-                CheckForUpdates()
-                ShowOnboarding()
-            }
-
-            var showChangelog by remember { mutableStateOf(didMigration && !BuildConfig.DEBUG) }
-            if (showChangelog) {
-                AlertDialog(
-                    onDismissRequest = { showChangelog = false },
-                    title = {
-                        Text(
-                            text = stringResource(MR.strings.updated_version, BuildConfig.VERSION_NAME),
-                        )
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { openInBrowser(RELEASE_URL) }) {
-                            Text(text = stringResource(MR.strings.whats_new))
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showChangelog = false }) {
-                            Text(text = stringResource(MR.strings.action_ok))
-                        }
-                    },
+                val shareState by externalShareState.collectAsState()
+                ExternalShareStatusDialog(
+                    state = shareState,
+                    onCancel = ::cancelExternalShare,
+                    onRetry = ::retryExternalShare,
+                    onDismiss = ::dismissExternalShareError,
                 )
             }
         }
@@ -372,42 +396,132 @@ class MainActivity : BaseActivity() {
     /**
      * Opens the section that owns a shared item (anime, manga or novel), then starts its player or
      * reader. Resolution runs here, with MainActivity already visible, instead of in the
-     * transparent share activity where a slow URL looked like a black screen.
+     * transparent share activity where a slow URL looked like a black screen. A blocking dialog
+     * shows progress and only its explicit Cancel button aborts the pending launch.
      */
     private fun handleExternalShare(navigator: Navigator) {
-        val share = ExternalShareRelay.consume() ?: return
+        val pending = ExternalShareRelay.consume() ?: return
+        externalShareNavigator = navigator
         // Return to HomeScreen so the target section/tab is actually composed when requested.
         navigator.popUntilRoot()
-        lifecycleScope.launch {
-            val target = ExternalSharePlayback.prepare(this@MainActivity, share) ?: return@launch
-            when (target) {
-                is ExternalShareTarget.Anime -> {
-                    HomeScreen.openTab(HomeScreen.Tab.AnimeLib(target.animeId))
-                    delay(SHARE_TAB_SETTLE_MS)
-                    startPlayerActivity(
-                        context = this@MainActivity,
-                        animeId = target.animeId,
-                        episodeId = target.episodeId,
-                        extPlayer = false,
-                        position = target.positionMs,
-                    )
+        startExternalShare(pending)
+    }
+
+    private fun startExternalShare(pending: PendingExternalShare) {
+        externalShareToken++
+        val token = externalShareToken
+        externalShareJob?.cancel()
+        val previous = lastExternalShare
+        if (previous != null && previous !== pending) {
+            closeExternalShare(previous)
+        }
+        lastExternalShare = pending
+        val label = ExternalSharePlayback.describe(pending.intent)
+        externalShareState.value = ExternalShareUiState.Resolving(label)
+        externalShareJob = lifecycleScope.launch {
+            try {
+                val target = ExternalSharePlayback.prepare(
+                    context = this@MainActivity,
+                    share = pending.intent,
+                    streamFileDescriptor = pending.streamFileDescriptor,
+                    streamUri = pending.streamUri,
+                    displayName = pending.displayName,
+                    mimeType = pending.mimeType,
+                )
+                if (token != externalShareToken) return@launch
+                if (lastExternalShare === pending) {
+                    closeExternalShare(pending)
+                    lastExternalShare = null
                 }
-                is ExternalShareTarget.Manga -> {
-                    HomeScreen.openTab(HomeScreen.Tab.Library(target.mangaId))
-                    delay(SHARE_TAB_SETTLE_MS)
-                    startActivity(
-                        ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
-                    )
+                if (externalShareNavigator == null) {
+                    externalShareState.value = ExternalShareUiState.Idle
+                    return@launch
                 }
-                is ExternalShareTarget.Novel -> {
-                    HomeScreen.openTab(HomeScreen.Tab.NovelLib(target.mangaId))
-                    delay(SHARE_TAB_SETTLE_MS)
-                    startActivity(
-                        ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
-                    )
+                when (target) {
+                    is ExternalShareTarget.Anime -> {
+                        HomeScreen.openTab(HomeScreen.Tab.AnimeLib(target.animeId))
+                        delay(SHARE_TAB_SETTLE_MS)
+                        if (token != externalShareToken) return@launch
+                        externalShareState.value = ExternalShareUiState.Idle
+                        startPlayerActivity(
+                            context = this@MainActivity,
+                            animeId = target.animeId,
+                            episodeId = target.episodeId,
+                            extPlayer = false,
+                            position = target.positionMs,
+                        )
+                    }
+                    is ExternalShareTarget.Manga -> {
+                        HomeScreen.openTab(HomeScreen.Tab.Library(target.mangaId))
+                        delay(SHARE_TAB_SETTLE_MS)
+                        if (token != externalShareToken) return@launch
+                        externalShareState.value = ExternalShareUiState.Idle
+                        startActivity(
+                            ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
+                        )
+                    }
+                    is ExternalShareTarget.Novel -> {
+                        HomeScreen.openTab(HomeScreen.Tab.NovelLib(target.mangaId))
+                        delay(SHARE_TAB_SETTLE_MS)
+                        if (token != externalShareToken) return@launch
+                        externalShareState.value = ExternalShareUiState.Idle
+                        startActivity(
+                            ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (token == externalShareToken) {
+                    externalShareState.value = ExternalShareUiState.Idle
+                }
+                throw e
+            } catch (e: Throwable) {
+                if (token != externalShareToken) return@launch
+                val message = e.message?.takeIf { it.isNotBlank() }
+                    ?: this@MainActivity.stringResource(AYMR.strings.url_player_error)
+                externalShareState.value = ExternalShareUiState.Error(message, label)
+            } finally {
+                if (lastExternalShare !== pending) {
+                    closeExternalShare(pending)
                 }
             }
         }
+    }
+
+    private fun cancelExternalShare() {
+        externalShareToken++
+        externalShareJob?.cancel()
+        externalShareJob = null
+        val pending = lastExternalShare
+        lastExternalShare = null
+        closeExternalShare(pending)
+        externalShareState.value = ExternalShareUiState.Idle
+    }
+
+    private fun dismissExternalShareError() {
+        externalShareToken++
+        val pending = lastExternalShare
+        lastExternalShare = null
+        closeExternalShare(pending)
+        externalShareState.value = ExternalShareUiState.Idle
+    }
+
+    private fun retryExternalShare() {
+        val pending = lastExternalShare ?: return
+        startExternalShare(pending)
+    }
+
+    private fun closeExternalShare(pending: PendingExternalShare?) {
+        runCatching { pending?.streamFileDescriptor?.close() }
+    }
+
+    override fun onDestroy() {
+        externalShareToken++
+        externalShareJob?.cancel()
+        val pending = lastExternalShare
+        lastExternalShare = null
+        closeExternalShare(pending)
+        super.onDestroy()
     }
 
     @Composable

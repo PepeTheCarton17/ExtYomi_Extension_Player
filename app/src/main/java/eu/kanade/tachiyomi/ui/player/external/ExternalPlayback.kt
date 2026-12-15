@@ -1,11 +1,21 @@
 package eu.kanade.tachiyomi.ui.player.external
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.webkit.MimeTypeMap
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
+import eu.kanade.tachiyomi.ui.player.loader.HosterCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
@@ -18,6 +28,8 @@ import tachiyomi.domain.items.episode.model.Episode
 import tachiyomi.domain.items.episode.repository.EpisodeRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
+import java.io.FileInputStream
 
 /** A video URL (and optional metadata) shared to ExtYomi by another app. */
 data class ExternalPlaybackRequest(
@@ -31,6 +43,7 @@ data class ExternalPlaybackRequest(
     val returnResult: Boolean,
     val sourceUrl: String? = null,
     val thumbnail: String? = null,
+    val qualities: List<ExternalQuality> = emptyList(),
 )
 
 /** The normal-player ids created for a shared URL. */
@@ -111,6 +124,7 @@ object ExternalPlayback {
         audio: List<ExternalTrack> = emptyList(),
         sourceUrl: String? = null,
         thumbnail: String? = null,
+        qualities: List<ExternalQuality> = emptyList(),
     ): PreparedExternalPlayback? {
         val normalized = ExternalUrlRouter.normalize(url) ?: return null
         return prepare(
@@ -125,8 +139,89 @@ object ExternalPlayback {
                 returnResult = false,
                 sourceUrl = sourceUrl ?: normalized,
                 thumbnail = thumbnail,
+                qualities = qualities,
             ),
         )
+    }
+
+    /**
+     * Copies a shared content:// video (a temporary grant tied to the share activity) into
+     * ExtYomi's cache while the stream descriptor opened by the share receiver is still valid.
+     * Playback and history then no longer depend on a grant that Android revokes right away.
+     */
+    suspend fun copySharedContent(
+        context: Context,
+        uri: Uri,
+        fileDescriptor: ParcelFileDescriptor?,
+        mime: String?,
+        displayName: String?,
+    ): File? = withContext(Dispatchers.IO) {
+        val directory = File(context.cacheDir, "shared_videos").apply { mkdirs() }
+        val extension = displayName
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+            ?.takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+            ?: mime
+                ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                ?.takeIf { it.isNotBlank() }
+            ?: "mp4"
+        val file = File(directory, "shared_${System.currentTimeMillis()}.$extension")
+        val temp = File(directory, "${file.name}.part")
+        try {
+            val input = if (fileDescriptor != null) {
+                FileInputStream(fileDescriptor.fileDescriptor)
+            } else {
+                context.contentResolver.openInputStream(uri) ?: return@withContext null
+            }
+            input.use { source ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = source.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+            file
+        } catch (e: CancellationException) {
+            runCatching { temp.delete() }
+            runCatching { file.delete() }
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "External playback: could not copy shared content" }
+            runCatching { temp.delete() }
+            runCatching { file.delete() }
+            null
+        }
+    }
+
+    /** Saves a frame of a local video as a small JPEG cover for the history entry. */
+    suspend fun sharedVideoThumbnail(context: Context, videoFile: File): File? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(videoFile.absolutePath)
+            val bitmap = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+                ?: return@withContext null
+            val directory = File(context.filesDir, "shared_video_thumbs").apply { mkdirs() }
+            val thumbnail = File(directory, "thumb_${videoFile.nameWithoutExtension}.jpg")
+            thumbnail.outputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)
+            }
+            bitmap.recycle()
+            thumbnail
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "External playback: could not extract video thumbnail" }
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     /**
@@ -139,9 +234,7 @@ object ExternalPlayback {
             ?: request.url.substringAfterLast('/').substringBefore('?').ifBlank { "Video externo" }
         val title = request.title ?: fallbackTitle
         val now = System.currentTimeMillis()
-        val cover = request.thumbnail?.takeIf {
-            it.startsWith("http://") || it.startsWith("https://")
-        }
+        val cover = request.thumbnail?.takeIf { isCoverUri(it) }
         val defaultCover = "android.resource://${app.packageName}/mipmap/ic_default_source"
 
         store.put(
@@ -156,8 +249,13 @@ object ExternalPlayback {
                 sharedAt = now,
                 sourceUrl = request.sourceUrl,
                 thumbnail = cover,
+                qualities = request.qualities,
             ),
         )
+        // The quality list may have changed after a resolver update or re-share of the same URL.
+        runCatching {
+            HosterCache.shared().invalidateEpisode(ExternalVideoSource.ID, request.url)
+        }
 
         return try {
             val existingAnime = getAnimeByUrlAndSourceId.await(request.url, ExternalVideoSource.ID)
@@ -225,6 +323,15 @@ object ExternalPlayback {
             lower.startsWith("https://") ||
             lower.startsWith("content://") ||
             lower.startsWith("file://")
+    }
+
+    private fun isCoverUri(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("file://") ||
+            lower.startsWith("content://") ||
+            lower.startsWith("android.resource://")
     }
 
     private fun looksLikeDirectMedia(url: String): Boolean {

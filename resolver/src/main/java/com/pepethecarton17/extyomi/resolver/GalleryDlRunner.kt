@@ -17,7 +17,7 @@ object GalleryDlRunner {
     private const val TAG = "ExtYomiResolver"
     private const val ASSET_NAME = "gallery_dl.pyz"
     private const val MAX_HOPS = 3
-    private const val TIMEOUT_SECONDS = 60L
+    private const val TIMEOUT_SECONDS = 30L
 
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic", "heif")
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "weba")
@@ -35,19 +35,25 @@ object GalleryDlRunner {
      * Returns the gallery found for [url], following gallery-dl's redirect/queue messages (short
      * links such as vm/vt.tiktok.com first return the canonical post URL). Never downloads media.
      */
-    fun extract(context: Context, url: String, cookieFile: File?): GalleryMedia? {
+    fun extract(
+        context: Context,
+        url: String,
+        cookieFile: File?,
+        cancellation: ResolveCancellation? = null,
+    ): GalleryMedia? {
         val appContext = context.applicationContext
         val zip = ensureZipExtracted(appContext)
         var current = url
         val visited = mutableSetOf<String>()
         repeat(MAX_HOPS) {
+            cancellation?.throwIfCancelled()
             if (!visited.add(current)) return null
             val args = mutableListOf("-j", "--no-colors")
             if (cookieFile != null && cookieFile.isFile && cookieFile.length() > 0L) {
                 args += listOf("--cookies", cookieFile.absolutePath)
             }
             args += current
-            val result = PythonZipRunner.run(appContext, zip, args, TIMEOUT_SECONDS) ?: return null
+            val result = PythonZipRunner.run(appContext, zip, args, TIMEOUT_SECONDS, cancellation) ?: return null
             val messages = parseMessages(result.stdout)
             if (messages.isEmpty()) return null
             val nextUrl = messages.firstNotNullOfOrNull { message ->

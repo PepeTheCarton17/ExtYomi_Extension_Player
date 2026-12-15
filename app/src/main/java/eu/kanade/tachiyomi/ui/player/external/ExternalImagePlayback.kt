@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.player.external
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.source.manga.ExternalImageSource
@@ -21,6 +22,7 @@ import tachiyomi.domain.items.chapter.repository.ChapterRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.io.FileInputStream
 
 data class PreparedExternalImage(
     val mangaId: Long,
@@ -42,10 +44,19 @@ object ExternalImagePlayback {
 
     /**
      * Copies an image shared from the gallery (a temporary content:// grant) into app storage
-     * before the share activity finishes, then opens it like any other external image.
+     * using the descriptor opened by the share receiver while the grant was still valid, then
+     * opens it like any other external image. The local file is also used as the entry cover.
      */
-    suspend fun prepareShared(context: Context, uri: Uri, title: String? = null): PreparedExternalImage? {
-        val mime = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: "image/*"
+    suspend fun prepareShared(
+        context: Context,
+        uri: Uri,
+        title: String? = null,
+        mimeType: String? = null,
+        fileDescriptor: ParcelFileDescriptor? = null,
+    ): PreparedExternalImage? {
+        val mime = mimeType?.takeIf { it.isNotBlank() && it.contains('/') }
+            ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "image/*"
         if (!mime.startsWith("image/")) return null
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
             ?: uri.lastPathSegment?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 }
@@ -54,14 +65,20 @@ object ExternalImagePlayback {
         val file = File(directory, "shared_${System.currentTimeMillis()}.$extension")
         val copied = withContext(Dispatchers.IO) {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    file.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@runCatching false
+                val input = if (fileDescriptor != null) {
+                    FileInputStream(fileDescriptor.fileDescriptor)
+                } else {
+                    context.contentResolver.openInputStream(uri) ?: return@runCatching false
+                }
+                input.use { stream ->
+                    file.outputStream().use { output -> stream.copyTo(output) }
+                }
                 true
             }.getOrDefault(false)
         }
         if (!copied) return null
-        return prepare(file.toUri().toString(), title ?: file.name)
+        val fileUri = file.toUri().toString()
+        return prepareEntry(fileUri, title?.takeIf { it.isNotBlank() } ?: file.name, fileUri)
     }
 
     suspend fun prepare(url: String, title: String? = null): PreparedExternalImage? {
@@ -104,7 +121,13 @@ object ExternalImagePlayback {
         thumbnailUrl: String? = null,
     ): PreparedExternalImage? {
         val now = System.currentTimeMillis()
-        val cover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val cover = thumbnailUrl?.takeIf {
+            val lower = it.lowercase()
+            lower.startsWith("http://") ||
+                lower.startsWith("https://") ||
+                lower.startsWith("file://") ||
+                lower.startsWith("content://")
+        }
         val defaultCover = "android.resource://${app.packageName}/mipmap/ic_default_source"
         return try {
             val existingManga = getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)

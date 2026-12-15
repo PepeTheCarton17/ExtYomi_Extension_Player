@@ -21,10 +21,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.domain.extensionrepo.anime.interactor.CreateAnimeExtensionRepo
 import mihon.domain.extensionrepo.anime.interactor.DeleteAnimeExtensionRepo
+import org.json.JSONArray
 import org.json.JSONObject
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -37,6 +39,7 @@ data class ResolvedMedia(
     val audio: List<ExternalTrack> = emptyList(),
     val images: List<String> = emptyList(),
     val thumbnail: String? = null,
+    val qualities: List<ExternalQuality> = emptyList(),
 ) {
     val isGallery: Boolean get() = images.isNotEmpty()
 }
@@ -71,9 +74,11 @@ object ExternalResolverClient {
     private const val MSG_RESOLVE = 1
     private const val MSG_RESULT = 2
     private const val MSG_DOWNLOAD = 3
+    private const val MSG_CANCEL = 4
     private const val KEY_URL = "url"
     private const val KEY_JSON = "json"
     private const val KEY_FD = "fd"
+    private const val KEY_REQUEST_ID = "request_id"
     private const val TIMEOUT_MS = 90_000L
     private const val DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000L
 
@@ -115,8 +120,11 @@ object ExternalResolverClient {
     suspend fun resolve(context: Context, url: String): Result<ResolvedMedia> {
         if (!isInstalled(context)) return Result.failure(ResolverUnavailableException())
         val appContext = context.applicationContext
-        return withTimeoutOrNull(TIMEOUT_MS) { bindAndResolve(appContext, url) }
-            ?: Result.failure(ResolverTimeoutException())
+        return withTimeoutOrNull(TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                bindAndResolve(appContext, url)
+            }
+        } ?: Result.failure(ResolverTimeoutException())
     }
 
     /**
@@ -233,13 +241,23 @@ object ExternalResolverClient {
 
     private suspend fun bindAndResolve(context: Context, url: String): Result<ResolvedMedia> {
         return suspendCancellableCoroutine { continuation ->
+            val requestId = UUID.randomUUID().toString()
             val finished = AtomicBoolean(false)
             lateinit var connection: ServiceConnection
+            var serviceMessenger: Messenger? = null
 
             fun finish(result: Result<ResolvedMedia>) {
                 if (!finished.compareAndSet(false, true)) return
                 runCatching { context.unbindService(connection) }
                 if (continuation.isActive) continuation.resume(result)
+            }
+
+            fun sendCancel() {
+                val messenger = serviceMessenger ?: return
+                val cancel = Message.obtain(null, MSG_CANCEL).apply {
+                    data = Bundle().apply { putString(KEY_REQUEST_ID, requestId) }
+                }
+                runCatching { messenger.send(cancel) }
             }
 
             val reply = Messenger(
@@ -253,15 +271,21 @@ object ExternalResolverClient {
 
             connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                    if (finished.get()) return
                     if (service == null) {
                         finish(Result.failure(ResolverUnavailableException()))
                         return
                     }
+                    val messenger = Messenger(service)
+                    serviceMessenger = messenger
                     val request = Message.obtain(null, MSG_RESOLVE).apply {
-                        data = Bundle().apply { putString(KEY_URL, url) }
+                        data = Bundle().apply {
+                            putString(KEY_URL, url)
+                            putString(KEY_REQUEST_ID, requestId)
+                        }
                         replyTo = reply
                     }
-                    runCatching { Messenger(service).send(request) }
+                    runCatching { messenger.send(request) }
                         .onFailure { finish(Result.failure(it)) }
                 }
 
@@ -288,6 +312,7 @@ object ExternalResolverClient {
 
             continuation.invokeOnCancellation {
                 if (finished.compareAndSet(false, true)) {
+                    sendCancel()
                     runCatching { context.unbindService(connection) }
                 }
             }
@@ -305,7 +330,36 @@ object ExternalResolverClient {
                     json.optString("message").ifBlank { "No se pudo resolver el enlace" },
                 )
             }
+            val qualities = json.optJSONArray("qualities")?.let { array ->
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val qualityUrl = item.optString("url")
+                        if (qualityUrl.isBlank()) continue
+                        val height = item.optInt("height", 0).takeIf { it > 0 }
+                        val audioOnly = item.optBoolean("audio_only", false) ||
+                            item.optBoolean("audioOnly", false)
+                        val label = item.optString("label").takeIf { it.isNotBlank() }
+                            ?: height?.let { "${it}p" }
+                            ?: if (audioOnly) "ONLY AUDIO:" else "Video"
+                        add(
+                            ExternalQuality(
+                                label = label,
+                                url = qualityUrl,
+                                headers = parseHeaderMap(item.optJSONObject("headers"))
+                                    .map { ExternalHeader(it.key, it.value) },
+                                audio = parseAudioTracks(item.optJSONArray("audio")),
+                                audioOnly = audioOnly,
+                                preferred = item.optBoolean("preferred", false),
+                                height = height,
+                                ext = item.optString("ext").takeIf { it.isNotBlank() },
+                            ),
+                        )
+                    }
+                }
+            } ?: emptyList()
             val mediaUrl = json.optString("url").takeIf { it.isNotBlank() }
+                ?: qualities.firstOrNull()?.url
             val images = json.optJSONArray("images")?.let { array ->
                 buildList {
                     for (index in 0 until array.length()) {
@@ -317,24 +371,8 @@ object ExternalResolverClient {
             if (mediaUrl == null && images.isEmpty()) {
                 throw ResolverProtocolException("El módulo no devolvió una URL reproducible")
             }
-            val headers = json.optJSONObject("headers")?.let { objectHeaders ->
-                buildMap {
-                    objectHeaders.keys().forEach { key ->
-                        put(key, objectHeaders.optString(key))
-                    }
-                }
-            } ?: emptyMap()
-            val audio = json.optJSONArray("audio")?.let { array ->
-                buildList {
-                    for (index in 0 until array.length()) {
-                        val item = array.optJSONObject(index) ?: continue
-                        val audioUrl = item.optString("url")
-                        if (audioUrl.isNotBlank()) {
-                            add(ExternalTrack(audioUrl, item.optString("lang")))
-                        }
-                    }
-                }
-            } ?: emptyList()
+            val headers = parseHeaderMap(json.optJSONObject("headers"))
+            val audio = parseAudioTracks(json.optJSONArray("audio"))
             ResolvedMedia(
                 url = mediaUrl,
                 title = json.optString("title").takeIf { it.isNotBlank() },
@@ -343,7 +381,31 @@ object ExternalResolverClient {
                 audio = audio,
                 images = images,
                 thumbnail = json.optString("thumbnail").takeIf { it.isNotBlank() },
+                qualities = qualities,
             )
+        }
+    }
+
+    private fun parseHeaderMap(objectHeaders: JSONObject?): Map<String, String> {
+        if (objectHeaders == null) return emptyMap()
+        return buildMap {
+            objectHeaders.keys().forEach { key ->
+                val value = objectHeaders.optString(key)
+                if (value.isNotBlank()) put(key, value)
+            }
+        }
+    }
+
+    private fun parseAudioTracks(array: JSONArray?): List<ExternalTrack> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val audioUrl = item.optString("url")
+                if (audioUrl.isNotBlank()) {
+                    add(ExternalTrack(audioUrl, item.optString("lang")))
+                }
+            }
         }
     }
 }

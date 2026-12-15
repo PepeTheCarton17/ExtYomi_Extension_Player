@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.ui.player.external.ExternalHeader
 import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
 import okhttp3.Headers
 import okhttp3.Request
@@ -98,26 +99,45 @@ class ExternalVideoSource : AnimeHttpSource() {
     override suspend fun getVideoList(episode: SEpisode): List<Video> {
         if (episode.url.isBlank()) return emptyList()
         val info = store.get(episode.url)
-        val headers = runCatching {
-            info?.headers
+        fun headersOf(list: List<ExternalHeader>?): Headers? = runCatching {
+            list
                 ?.takeIf { it.isNotEmpty() }
-                ?.let { list ->
+                ?.let { entries ->
                     Headers.Builder().apply {
-                        list.forEach { add(it.name, it.value) }
+                        entries.forEach { add(it.name, it.value) }
                     }.build()
                 }
         }.getOrNull()
-        return listOf(
+        val headers = headersOf(info?.headers)
+        val defaultTitle = info?.title?.takeIf { it.isNotBlank() } ?: episode.name
+        val subtitleTracks = info?.subtitles.orEmpty().map { Track(it.url, it.lang) }
+        val qualities = info?.qualities.orEmpty().filter { it.url.isNotBlank() }
+        if (qualities.isEmpty()) {
+            return listOf(
+                Video(
+                    videoUrl = episode.url,
+                    videoTitle = defaultTitle,
+                    headers = headers,
+                    preferred = true,
+                    subtitleTracks = subtitleTracks,
+                    audioTracks = info?.audio.orEmpty().map { Track(it.url, it.lang) },
+                    initialized = true,
+                ),
+            )
+        }
+        val hasPreferred = qualities.any { it.preferred }
+        return qualities.mapIndexed { index, quality ->
             Video(
-                videoUrl = episode.url,
-                videoTitle = info?.title?.takeIf { it.isNotBlank() } ?: episode.name,
-                headers = headers,
-                preferred = true,
-                subtitleTracks = info?.subtitles.orEmpty().map { Track(it.url, it.lang) },
-                audioTracks = info?.audio.orEmpty().map { Track(it.url, it.lang) },
+                videoUrl = quality.url,
+                videoTitle = quality.label.ifBlank { defaultTitle },
+                resolution = quality.height,
+                headers = if (quality.headers.isNotEmpty()) headersOf(quality.headers) else headers,
+                preferred = if (hasPreferred) quality.preferred else index == 0,
+                subtitleTracks = if (quality.audioOnly) emptyList() else subtitleTracks,
+                audioTracks = quality.audio.map { Track(it.url, it.lang) },
                 initialized = true,
-            ),
-        )
+            )
+        }
     }
 
     // Unused catalogue endpoints required by AnimeHttpSource.

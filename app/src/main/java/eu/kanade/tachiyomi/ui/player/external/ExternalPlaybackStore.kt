@@ -20,6 +20,19 @@ data class ExternalTrack(
     val lang: String,
 )
 
+/** One quality offered by the resolver: a video stream or the ONLY AUDIO track. */
+@Serializable
+data class ExternalQuality(
+    val label: String,
+    val url: String,
+    val headers: List<ExternalHeader> = emptyList(),
+    val audio: List<ExternalTrack> = emptyList(),
+    val audioOnly: Boolean = false,
+    val preferred: Boolean = false,
+    val height: Int? = null,
+    val ext: String? = null,
+)
+
 /**
  * Everything an external app (Aniyomi and its forks) can tell us about the video it shares.
  * Keyed by the video URL, so the synthetic history entry resolves the same headers, subtitles and
@@ -39,6 +52,8 @@ data class ExternalPlaybackInfo(
     val sourceUrl: String? = null,
     /** Cover image resolved for this URL, used as the history entry thumbnail. */
     val thumbnail: String? = null,
+    /** Multiple video qualities and ONLY AUDIO returned by the resolver. */
+    val qualities: List<ExternalQuality> = emptyList(),
 )
 
 /**

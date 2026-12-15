@@ -24,7 +24,14 @@ object PythonZipRunner {
     fun ytDlpZip(context: Context): File =
         File(File(context.noBackupFilesDir, "youtubedl-android/yt-dlp"), "yt-dlp")
 
-    fun run(context: Context, zip: File, args: List<String>, timeoutSeconds: Long): Result? {
+    fun run(
+        context: Context,
+        zip: File,
+        args: List<String>,
+        timeoutSeconds: Long,
+        cancellation: ResolveCancellation? = null,
+    ): Result? {
+        cancellation?.throwIfCancelled()
         val appContext = context.applicationContext
         val noBackup = File(appContext.noBackupFilesDir, "youtubedl-android")
         val packages = File(noBackup, "packages")
@@ -66,6 +73,20 @@ object PythonZipRunner {
             Log.e(TAG, "python zipapp could not start", e)
             return null
         }
+        cancellation?.attachProcess(process)
+        try {
+            return runProcess(process, zip, timeoutSeconds, cancellation)
+        } finally {
+            cancellation?.detachProcess(process)
+        }
+    }
+
+    private fun runProcess(
+        process: Process,
+        zip: File,
+        timeoutSeconds: Long,
+        cancellation: ResolveCancellation?,
+    ): Result? {
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         val outThread = Thread {
@@ -98,12 +119,25 @@ object PythonZipRunner {
             isDaemon = true
             start()
         }
-        val finished = runCatching { process.waitFor(timeoutSeconds, TimeUnit.SECONDS) }.getOrDefault(false)
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        var finished = false
+        while (System.nanoTime() < deadlineNanos) {
+            if (cancellation?.isCancelled == true) {
+                runCatching { process.destroyForcibly() }
+                return null
+            }
+            val exited = runCatching { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (exited) {
+                finished = true
+                break
+            }
+        }
         if (!finished) {
             runCatching { process.destroyForcibly() }
             Log.w(TAG, "python zipapp timed out: ${zip.name}")
             return null
         }
+        if (cancellation?.isCancelled == true) return null
         runCatching { outThread.join(2_000) }
         runCatching { errThread.join(2_000) }
         val errorText = stderr.toString().trim()
