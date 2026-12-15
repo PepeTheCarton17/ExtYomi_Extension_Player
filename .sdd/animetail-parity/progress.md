@@ -222,6 +222,13 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.74 - Share tolerante a pantallas secundarias
+
+- `MainActivity` vuelve a la raiz con `navigator.popUntilRoot()` antes de pedir la seccion, y
+  `HomeScreen.openTab` usa un canal con buffer. Asi compartir funciona aunque el usuario este en
+  Ajustes u otra pantalla secundaria y no se queda esperando un collector inexistente.
+- Solo compilacion; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.73 - Compartir abre la app en su seccion y nuevas opciones de orden
 
 - `ExternalShareActivity` ya no resuelve ni abre reproductor/lector directamente. Guarda el intent

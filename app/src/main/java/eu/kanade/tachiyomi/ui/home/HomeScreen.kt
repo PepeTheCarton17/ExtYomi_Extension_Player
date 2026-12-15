@@ -117,7 +117,10 @@ private val FLOATING_NAV_BAR_MAX_WIDTH = 640.dp
 object HomeScreen : Screen() {
 
     private val librarySearchEvent = Channel<String>()
-    private val openTabEvent = Channel<Tab>()
+
+    // Buffered so a share can request a section while HomeScreen is below another root screen;
+    // the request is consumed as soon as HomeScreen is visible again.
+    private val openTabEvent = Channel<Tab>(Channel.BUFFERED)
     private val showBottomNavEvent = Channel<Boolean>()
     private val navigateUpEvent = Channel<Unit>(Channel.CONFLATED)
 

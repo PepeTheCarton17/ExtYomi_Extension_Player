@@ -376,6 +376,8 @@ class MainActivity : BaseActivity() {
      */
     private fun handleExternalShare(navigator: Navigator) {
         val share = ExternalShareRelay.consume() ?: return
+        // Return to HomeScreen so the target section/tab is actually composed when requested.
+        navigator.popUntilRoot()
         lifecycleScope.launch {
             val target = ExternalSharePlayback.prepare(this@MainActivity, share) ?: return@launch
             when (target) {
