@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.entries.anime.interactor.GetAnimeByUrlAndSourceId
 import tachiyomi.domain.entries.anime.model.Anime
+import tachiyomi.domain.entries.anime.model.AnimeUpdate
 import tachiyomi.domain.entries.anime.repository.AnimeRepository
 import tachiyomi.domain.items.episode.interactor.GetEpisodeByUrlAndAnimeId
 import tachiyomi.domain.items.episode.model.Episode
@@ -29,6 +30,7 @@ data class ExternalPlaybackRequest(
     val mime: String?,
     val returnResult: Boolean,
     val sourceUrl: String? = null,
+    val thumbnail: String? = null,
 )
 
 /** The normal-player ids created for a shared URL. */
@@ -108,6 +110,7 @@ object ExternalPlayback {
         headers: Map<String, String> = emptyMap(),
         audio: List<ExternalTrack> = emptyList(),
         sourceUrl: String? = null,
+        thumbnail: String? = null,
     ): PreparedExternalPlayback? {
         val normalized = ExternalUrlRouter.normalize(url) ?: return null
         return prepare(
@@ -121,6 +124,7 @@ object ExternalPlayback {
                 mime = null,
                 returnResult = false,
                 sourceUrl = sourceUrl ?: normalized,
+                thumbnail = thumbnail,
             ),
         )
     }
@@ -135,6 +139,10 @@ object ExternalPlayback {
             ?: request.url.substringAfterLast('/').substringBefore('?').ifBlank { "Video externo" }
         val title = request.title ?: fallbackTitle
         val now = System.currentTimeMillis()
+        val cover = request.thumbnail?.takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }
+        val defaultCover = "android.resource://${app.packageName}/mipmap/ic_default_source"
 
         store.put(
             ExternalPlaybackInfo(
@@ -147,30 +155,36 @@ object ExternalPlayback {
                 mime = request.mime,
                 sharedAt = now,
                 sourceUrl = request.sourceUrl,
+                thumbnail = cover,
             ),
         )
 
         return try {
-            val anime = getAnimeByUrlAndSourceId.await(request.url, ExternalVideoSource.ID)
-                ?: run {
-                    val created = Anime.create().copy(
-                        source = ExternalVideoSource.ID,
-                        url = request.url,
-                        title = title,
-                        favorite = false,
-                        dateAdded = now,
-                        lastUpdate = now,
-                        status = SAnime.UNKNOWN.toLong(),
-                        thumbnailUrl = "android.resource://${app.packageName}/mipmap/ic_default_source",
-                        initialized = true,
-                        lastModifiedAt = now,
-                        version = 1,
-                    )
-                    val id = animeRepository.insertAnime(created)
-                        ?: getAnimeByUrlAndSourceId.await(request.url, ExternalVideoSource.ID)?.id
-                        ?: return null
-                    created.copy(id = id)
-                }
+            val existingAnime = getAnimeByUrlAndSourceId.await(request.url, ExternalVideoSource.ID)
+            val anime = existingAnime ?: run {
+                val created = Anime.create().copy(
+                    source = ExternalVideoSource.ID,
+                    url = request.url,
+                    title = title,
+                    favorite = false,
+                    dateAdded = now,
+                    lastUpdate = now,
+                    status = SAnime.UNKNOWN.toLong(),
+                    thumbnailUrl = cover ?: defaultCover,
+                    initialized = true,
+                    lastModifiedAt = now,
+                    version = 1,
+                )
+                val id = animeRepository.insertAnime(created)
+                    ?: getAnimeByUrlAndSourceId.await(request.url, ExternalVideoSource.ID)?.id
+                    ?: return null
+                created.copy(id = id)
+            }
+            if (existingAnime != null && cover != null && existingAnime.thumbnailUrl != cover) {
+                animeRepository.updateAnime(
+                    AnimeUpdate(id = existingAnime.id, thumbnailUrl = cover),
+                )
+            }
 
             val episode = getEpisodeByUrlAndAnimeId.await(request.url, anime.id)
                 ?: run {

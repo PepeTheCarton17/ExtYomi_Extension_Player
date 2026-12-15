@@ -96,6 +96,7 @@ class ExternalShareActivity : ComponentActivity() {
                     headers = media.headers,
                     audio = media.audio,
                     sourceUrl = sharedUrl,
+                    thumbnail = media.thumbnail,
                 )
                 if (prepared != null) {
                     startActivity(

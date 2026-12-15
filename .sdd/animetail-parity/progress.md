@@ -222,6 +222,32 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.72 - Posts de imagen de IG/FB, descarga propia sin YTDLnis y miniaturas
+
+- URL Module 14.3.0 (1403000) anade al resolver: seguimiento de redirects/share links con
+  `HttpURLConnection` (UA crawler/navegador), reintento de gallery-dl sobre la URL canonica,
+  fallback `og:image`/`og:title`, y extraccion de carruseles mixtos con `yt-dlp
+  --ignore-no-formats-error`: las entradas sin formatos se devuelven como imagenes usando su
+  thumbnail y, si el video del carrusel expone una pista solo-audio, se envia en `audio`.
+  Verificado en WSA: `instagram.com/share/...` (imagen de carrusel) y
+  `facebook.com/share/p/...` (foto de grupo) abren el lector; antes daban Unsupported URL.
+- URL Module descarga por si mismo: incluye el paquete FFmpeg de youtubedl-android y el nuevo
+  `MSG_DOWNLOAD` acepta un `ParcelFileDescriptor`; yt-dlp descarga (720p, merge a MP4/WebM) en la
+  cache del modulo y copia el archivo al descriptor de ExtYomi. Sin `fd` conserva el handoff
+  legado a YTDLnis. ExtYomi crea el archivo temporal, lo importa desde `AnimeDownloader` en la
+  cola normal (progreso indeterminado, notificacion) y lo registra en `AnimeDownloadCache`.
+  Verificado en WSA sin YTDLnis instalado: "Me at the zoo" quedo descargado en
+  `ExtYomi/downloads/ExtYomi externo (OTHER)/Me at the zoo/...webm`.
+- Miniaturas: el resolver devuelve `thumbnail`; ExtYomi lo guarda en `ExternalPlaybackInfo` y lo
+  usa al crear/actualizar el anime externo (tambien en `getAnimeDetails`), y en galerias usa la
+  primera imagen como portada del manga. Verificado en WSA: Historial y pantalla de anime muestran
+  la portada real en vez del icono por defecto.
+- Limitacion IG: el post de ejemplo expone publicamente `has_audio: false`, un video sin pista de
+  audio y `seo_original_audio: null` (GraphQL/web/embed/Instaloader coinciden). Si la app de
+  Instagram reproduce musica para una sesion logueada, esa pista no esta en la respuesta publica;
+  harian falta cookies de sesion de Instagram. El soporte nuevo cubre el audio solo cuando el
+  carrusel si lo publica en sus formatos.
+
 ## 0.3.71 - Galerias imagen+audio con gallery-dl, lector multipagina y pausa de musica
 
 - URL Module 14.2.0 (versionCode 1402000) empaqueta gallery-dl 1.32.22 como zipapp Python

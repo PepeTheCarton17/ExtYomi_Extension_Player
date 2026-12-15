@@ -147,6 +147,7 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
                             headers = media.headers,
                             audio = media.audio,
                             sourceUrl = normalized,
+                            thumbnail = media.thumbnail,
                         )
                         if (prepared == null) {
                             error = genericError

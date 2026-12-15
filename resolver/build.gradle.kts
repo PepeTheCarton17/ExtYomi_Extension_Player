@@ -11,8 +11,8 @@ android {
 
     defaultConfig {
         applicationId = "com.pepethecarton17.extyomi.resolver"
-        versionCode = 1402000
-        versionName = "14.2.0"
+        versionCode = 1403000
+        versionName = "14.3.0"
     }
 
     signingConfigs {
@@ -46,6 +46,7 @@ android {
 
 dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     compileOnly(project(":source-api"))
     implementation("androidx.core:core-ktx:1.15.0")
 }

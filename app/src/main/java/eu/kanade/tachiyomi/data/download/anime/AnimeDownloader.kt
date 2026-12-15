@@ -24,6 +24,9 @@ import eu.kanade.tachiyomi.data.download.anime.model.AnimeDownload
 import eu.kanade.tachiyomi.data.library.anime.AnimeLibraryUpdateNotifier
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.torrent.service.TorrentServerService
+import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
+import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
+import eu.kanade.tachiyomi.ui.player.external.ExternalResolverClient
 import eu.kanade.tachiyomi.ui.player.loader.EpisodeLoader
 import eu.kanade.tachiyomi.ui.player.loader.HosterLoader
 import eu.kanade.tachiyomi.ui.player.utils.DownloadSegmentStamps.Companion.toSegmentType
@@ -71,6 +74,7 @@ import tachiyomi.i18n.aniyomi.AYMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
+import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToLong
@@ -378,6 +382,11 @@ class AnimeDownloader(
             return
         }
 
+        if (download.anime.source == ExternalVideoSource.ID && ExternalResolverClient.isInstalled(context)) {
+            downloadExternalEpisode(download, animeDir)
+            return
+        }
+
         val episodeDirname = provider.getEpisodeDirName(download.episode.name, download.episode.scanlator)
         val tmpDir = animeDir.createDirectory(episodeDirname + TMP_DIR_SUFFIX)!!
 
@@ -429,6 +438,58 @@ class AnimeDownloader(
                 download.anime.title,
                 download.anime.id,
             )
+        }
+    }
+
+    /**
+     * Downloads an external URL episode with URL Module's own yt-dlp/FFmpeg. The module writes
+     * into a file descriptor owned by ExtYomi, and the finished file is imported into the normal
+     * downloads directory/cache so the episode behaves like any other completed download.
+     */
+    private suspend fun downloadExternalEpisode(download: AnimeDownload, animeDir: UniFile) {
+        val tempDir = File(context.cacheDir, "external_downloads").apply { mkdirs() }
+        val tempFile = File(tempDir, "download_${download.episode.id}_${System.currentTimeMillis()}.part")
+        try {
+            download.status = AnimeDownload.State.DOWNLOADING
+            val store = Injekt.get<ExternalPlaybackStore>()
+            val pageUrl = store.get(download.episode.url)?.sourceUrl ?: download.episode.url
+            val result = ExternalResolverClient.download(context, pageUrl, tempFile)
+                ?: throw Exception("No se pudo descargar el video con URL Module")
+            if (!tempFile.isFile || tempFile.length() <= 0L) {
+                throw Exception("No se pudo descargar el video con URL Module")
+            }
+            val episodeDirName = provider.getEpisodeDirName(download.episode.name, download.episode.scanlator)
+            val episodeDir = animeDir.findFile(episodeDirName)
+                ?: animeDir.createDirectory(episodeDirName)
+                ?: throw Exception("No se pudo crear la carpeta de descarga")
+            val baseName = DiskUtil.buildValidFilename("${download.anime.title} - ${download.episode.name}")
+            val extension = result.ext
+                ?.lowercase()
+                ?.takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+                ?: tempFile.extension.lowercase()
+                    .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+                ?: "mp4"
+            val target = episodeDir.createFile("$baseName.$extension")
+                ?: throw Exception("No se pudo crear el archivo de descarga")
+            tempFile.inputStream().use { input ->
+                target.openOutputStream().use { output -> input.copyTo(output) }
+            }
+            DiskUtil.createNoMediaFile(episodeDir, context)
+            cache.addEpisode(episodeDirName, animeDir, download.anime)
+            download.status = AnimeDownload.State.DOWNLOADED
+            _downloadCompleted.tryEmit(download)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            logcat(LogPriority.ERROR, error)
+            download.status = AnimeDownload.State.ERROR
+            notifier.onError(
+                error.message,
+                download.episode.name,
+                download.anime.title,
+                download.anime.id,
+            )
+        } finally {
+            runCatching { tempFile.delete() }
         }
     }
 

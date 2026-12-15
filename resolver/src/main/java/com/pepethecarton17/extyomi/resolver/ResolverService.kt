@@ -2,25 +2,33 @@ package com.pepethecarton17.extyomi.resolver
 
 import android.app.Service
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.zip.GZIPInputStream
 
 /**
  * Bound service behind ExtYomi's generic URL resolver. yt-dlp handles video pages and gallery-dl
- * covers image/audio galleries; both are generic extractor backends, the service never contains
- * site names or per-site rules.
+ * covers image/audio galleries; a redirect/OpenGraph fallback handles share links that those
+ * extractors reject. The service never contains site names or per-site rules.
  */
 class ResolverService : Service() {
 
@@ -42,7 +50,8 @@ class ResolverService : Service() {
                 if (url.isBlank()) {
                     reply(replyTo, error("URL vacía"))
                 } else {
-                    worker.execute { download(replyTo, url) }
+                    val fd = message.data?.parcelableFileDescriptor(KEY_FD)
+                    worker.execute { download(replyTo, url, fd) }
                 }
             }
         }
@@ -58,12 +67,64 @@ class ResolverService : Service() {
     }
 
     /**
-     * Hands the URL to YTDLnis' share activity with its background/quick-download extras. YTDLnis
-     * skips its download card, queues the download with its own yt-dlp/FFmpeg and closes; the
-     * user never sees a YTDLnis dialog. There is no headless service/API in YTDLnis, this is the
-     * only supported no-UI entry.
+     * Downloads [url] with the module's own yt-dlp/FFmpeg and copies the finished file into the
+     * file descriptor supplied by ExtYomi, so no external downloader app is needed. If an older
+     * client did not send a descriptor, the previous YTDLnis headless handoff is kept as fallback.
      */
-    private fun download(replyTo: Messenger?, url: String) {
+    private fun download(replyTo: Messenger?, url: String, pfd: ParcelFileDescriptor?) {
+        if (pfd == null) {
+            handoffToYtdlnis(replyTo, url)
+            return
+        }
+        val workDir = File(cacheDir, "download-${System.currentTimeMillis()}").apply { mkdirs() }
+        val cookieFile = File(workDir, "cookies.txt")
+        try {
+            YoutubeDL.getInstance().init(applicationContext)
+            YtDlpMaintenance.ensureFresh(applicationContext)
+            val request = YoutubeDLRequest(url)
+            request.addOption("-f", "bv*+ba/b")
+            request.addOption("-S", "res:720")
+            request.addOption("--merge-output-format", "mp4")
+            request.addOption("--no-playlist")
+            request.addOption("--no-warnings")
+            request.addOption("--cookies", cookieFile.absolutePath)
+            request.addOption("-o", File(workDir, "video.%(ext)s").absolutePath)
+            YoutubeDL.getInstance().execute(request, "extyomi-dl-${System.nanoTime()}")
+            val media = workDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("video.") && !it.name.endsWith(".part") }
+                ?.maxByOrNull { it.length() }
+            if (media == null || media.length() <= 0L) {
+                reply(replyTo, error("No se pudo descargar el video"))
+                return
+            }
+            FileInputStream(media).use { input ->
+                FileOutputStream(pfd.fileDescriptor).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            }
+            val extension = media.extension.lowercase().takeIf { it.isNotBlank() } ?: "mp4"
+            reply(
+                replyTo,
+                JSONObject().apply {
+                    put("status", "ok")
+                    put("ext", extension)
+                },
+            )
+        } catch (e: Throwable) {
+            Log.e(TAG, "download failed", e)
+            reply(replyTo, error(errorMessage(e)))
+        } finally {
+            runCatching { pfd.close() }
+            runCatching { workDir.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Legacy handoff: sends the URL to YTDLnis' share activity with its background/quick-download
+     * extras. Kept only for clients that still call MSG_DOWNLOAD without an output descriptor.
+     */
+    private fun handoffToYtdlnis(replyTo: Messenger?, url: String) {
         try {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -112,12 +173,44 @@ class ResolverService : Service() {
                 reply(replyTo, json)
                 return
             }
+            // 1. gallery-dl on the original link.
             val gallery = runCatching {
                 GalleryDlRunner.extract(applicationContext, url, cookieFile)
             }.onFailure { Log.e(TAG, "gallery-dl resolve failed", it) }.getOrNull()
             if (gallery != null) {
                 reply(replyTo, galleryJson(gallery))
                 return
+            }
+            // 2. Share/short links (e.g. /share/...) often redirect to the canonical post URL
+            // that gallery-dl understands. Follow redirects and retry gallery-dl there.
+            val page = fetchPage(url, CRAWLER_UA) ?: fetchPage(url, BROWSER_UA)
+            if (page != null && page.finalUrl != url) {
+                val redirected = runCatching {
+                    GalleryDlRunner.extract(applicationContext, page.finalUrl, cookieFile)
+                }.getOrNull()
+                if (redirected != null) {
+                    reply(replyTo, galleryJson(redirected))
+                    return
+                }
+            }
+            // 3. Posts mixing image carousel entries with other media: yt-dlp can list the
+            // entries with --ignore-no-formats-error even when the standard call fails. Entries
+            // without any playable format are photos; their thumbnails are the full images.
+            val playlistGallery = runCatching {
+                ytDlpPlaylistImages(url, cookieFile)
+            }.onFailure { Log.e(TAG, "yt-dlp playlist image fallback failed", it) }.getOrNull()
+            if (playlistGallery != null) {
+                reply(replyTo, galleryJson(playlistGallery))
+                return
+            }
+            // 4. Generic OpenGraph metadata: single-image posts whose extractor only exposes
+            // og:image/og:title on the final page.
+            if (page != null) {
+                val openGraph = openGraphMedia(page.html, page.finalUrl)
+                if (openGraph != null) {
+                    reply(replyTo, openGraph)
+                    return
+                }
             }
             reply(replyTo, error(ytdlpError ?: "Error de resolución"))
         } catch (e: Throwable) {
@@ -146,8 +239,6 @@ class ResolverService : Service() {
         request.addOption("--cookies", cookieFile.absolutePath)
         request.addOption("--no-playlist")
         request.addOption("--quiet")
-        // The module does not bundle FFmpeg; the app's downloader handles merging. Do not
-        // surface the cosmetic ffmpeg-location warning as if it were the resolve error.
         request.addOption("--no-warnings")
         val info = YoutubeDL.getInstance().getInfo(request)
         val requestedFormats = info.requestedFormats.orEmpty().filter { !it.url.isNullOrBlank() }
@@ -184,6 +275,8 @@ class ResolverService : Service() {
             videoIsSilent && it.isNotBlank() && it != mediaUrl
         }
         val audioOnly = selectedVideo?.vcodec == "none"
+        val thumbnail = info.thumbnail?.takeIf { it.isNotBlank() }
+            ?: info.thumbnails?.lastOrNull { !it.url.isNullOrBlank() }?.url
         val json = JSONObject().apply {
             put("status", "ok")
             put("url", mediaUrl)
@@ -193,16 +286,11 @@ class ResolverService : Service() {
             if (headers.isNotEmpty()) {
                 put("headers", JSONObject(headers as Map<*, *>))
             }
+            if (!thumbnail.isNullOrBlank()) {
+                put("thumbnail", thumbnail)
+            }
             if (audioUrl != null) {
-                put(
-                    "audio",
-                    JSONArray().put(
-                        JSONObject().apply {
-                            put("url", audioUrl)
-                            put("lang", "Audio")
-                        },
-                    ),
-                )
+                put("audio", audioArray(listOf(audioUrl)))
             }
         }
         return json to audioOnly
@@ -220,6 +308,7 @@ class ResolverService : Service() {
                 put("type", "gallery")
                 put("title", title)
                 put("images", JSONArray(gallery.images))
+                put("thumbnail", gallery.images.first())
                 if (gallery.audio.isNotEmpty()) {
                     put("audio", audioArray(gallery.audio))
                 }
@@ -254,6 +343,219 @@ class ResolverService : Service() {
                 },
             )
         }
+    }
+
+    private data class Page(val finalUrl: String, val html: String)
+
+    /** GETs [url], following up to five HTTP redirects, and returns the final URL and HTML. */
+    private fun fetchPage(url: String, userAgent: String): Page? {
+        var current = url
+        repeat(MAX_REDIRECTS + 1) {
+            val conn = try {
+                (URL(current).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty(
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    )
+                    setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                    setRequestProperty("Accept-Encoding", "gzip")
+                }
+            } catch (e: Throwable) {
+                Log.d(TAG, "page fetch could not open $current", e)
+                return null
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: return null
+                    current = URL(URL(current), location).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) return null
+                val encoding = conn.contentEncoding.orEmpty().lowercase()
+                val stream = if (encoding.contains("gzip")) {
+                    GZIPInputStream(conn.inputStream)
+                } else {
+                    conn.inputStream
+                }
+                val body = stream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                    val sb = StringBuilder()
+                    val buffer = CharArray(8192)
+                    while (sb.length < MAX_HTML_CHARS) {
+                        val read = reader.read(buffer)
+                        if (read <= 0) break
+                        sb.append(buffer, 0, minOf(read, MAX_HTML_CHARS - sb.length))
+                    }
+                    sb.toString()
+                }
+                return Page(current, body)
+            } catch (e: Throwable) {
+                Log.d(TAG, "page fetch failed for $current", e)
+                return null
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun openGraphMedia(html: String, baseUrl: String): JSONObject? {
+        val meta = mutableMapOf<String, String>()
+        val tagRegex = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val attrRegex = Regex("""([a-zA-Z_:][\w:.-]*)\s*=\s*["']([^"']*)["']""")
+        for (match in tagRegex.findAll(html)) {
+            val attrs = attrRegex.findAll(match.value).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+            val key = (attrs["property"] ?: attrs["name"])?.lowercase() ?: continue
+            val content = attrs["content"] ?: continue
+            if (key !in meta) meta[key] = content
+        }
+        val image = listOf("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src")
+            .firstNotNullOfOrNull { key ->
+                meta[key]?.takeIf { it.isNotBlank() }?.let { decodeHtmlEntities(it) }
+            }
+            ?.let { absoluteUrl(baseUrl, it) }
+            ?: return null
+        val title = listOf("og:title", "twitter:title")
+            .firstNotNullOfOrNull { key -> meta[key]?.takeIf { it.isNotBlank() } }
+            ?.let { decodeHtmlEntities(it) }
+            ?: Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.getOrNull(1)?.trim()?.let { decodeHtmlEntities(it) }
+        return galleryJson(
+            GalleryDlRunner.GalleryMedia(
+                title = title?.trim()?.takeIf { it.isNotBlank() },
+                images = listOf(image),
+                videos = emptyList(),
+                audio = emptyList(),
+                ext = null,
+            ),
+        )
+    }
+
+    private fun absoluteUrl(baseUrl: String, raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return runCatching {
+            if (trimmed.startsWith("//")) {
+                URI(baseUrl).scheme + ":" + trimmed
+            } else {
+                URL(URL(baseUrl), trimmed).toString()
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeHtmlEntities(value: String): String = value
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+
+    /**
+     * Runs yt-dlp's JSON extraction with --ignore-no-formats-error. Playlists that mix photo
+     * entries (no formats, only thumbnails) with videos fail the normal extractor call, but this
+     * mode lists every entry; entries without playable formats are returned as gallery images.
+     */
+    private fun ytDlpPlaylistImages(
+        url: String,
+        cookieFile: File,
+    ): GalleryDlRunner.GalleryMedia? {
+        val args = mutableListOf(
+            "-J",
+            "--ignore-no-formats-error",
+            "--skip-download",
+            "--no-warnings",
+            "--cookies",
+            cookieFile.absolutePath,
+            url,
+        )
+        val result = PythonZipRunner.run(
+            applicationContext,
+            PythonZipRunner.ytDlpZip(applicationContext),
+            args,
+            PLAYLIST_TIMEOUT_SECONDS,
+        ) ?: return null
+        if (result.stdout.isBlank()) return null
+        val root = runCatching { JSONObject(result.stdout.trim()) }.getOrNull() ?: return null
+        val images = mutableListOf<String>()
+        val audio = mutableListOf<String>()
+        fun visit(entry: JSONObject) {
+            val entries = entry.optJSONArray("entries")
+            if (entries != null) {
+                for (index in 0 until entries.length()) {
+                    entries.optJSONObject(index)?.let(::visit)
+                }
+                return
+            }
+            val formats = entry.optJSONArray("formats")
+            val hasFormats = formats != null && formats.length() > 0
+            if (hasFormats || entry.optString("url").isNotBlank()) {
+                // Mixed carousels (photos + videos with sound): keep the video's audio-only track
+                // so the gallery reader can play it while showing the images.
+                if (formats != null) {
+                    var bestAudio: String? = null
+                    var bestScore = -1
+                    for (index in 0 until formats.length()) {
+                        val format = formats.optJSONObject(index) ?: continue
+                        val url = format.optString("url")
+                        val acodec = format.optString("acodec")
+                        val vcodec = format.optString("vcodec")
+                        if (
+                            url.startsWith("http") &&
+                            acodec.isNotBlank() &&
+                            acodec != "none" &&
+                            (vcodec.isBlank() || vcodec == "none")
+                        ) {
+                            val score = format.optInt("abr") + format.optInt("tbr")
+                            if (score >= bestScore) {
+                                bestScore = score
+                                bestAudio = url
+                            }
+                        }
+                    }
+                    bestAudio?.let { audio += it }
+                }
+                return
+            }
+            val imageUrl = pickImageFromEntry(entry) ?: return
+            images += imageUrl
+        }
+        visit(root)
+        if (images.isEmpty()) return null
+        val title = root.optString("title").takeIf { it.isNotBlank() }
+            ?: root.optJSONArray("entries")?.optJSONObject(0)?.optString("description")
+                ?.takeIf { it.isNotBlank() }
+        return GalleryDlRunner.GalleryMedia(
+            title = title,
+            images = images.distinct(),
+            videos = emptyList(),
+            audio = audio.distinct(),
+            ext = null,
+        )
+    }
+
+    private fun pickImageFromEntry(entry: JSONObject): String? {
+        entry.optString("thumbnail").takeIf { it.startsWith("http") }?.let { return it }
+        val thumbnails = entry.optJSONArray("thumbnails") ?: return null
+        var best: String? = null
+        var bestScore = -1
+        for (index in 0 until thumbnails.length()) {
+            val thumb = thumbnails.optJSONObject(index) ?: continue
+            val url = thumb.optString("url").takeIf { it.startsWith("http") } ?: continue
+            val width = thumb.optInt("width")
+            val height = thumb.optInt("height")
+            val score = (width * height).coerceAtLeast(index)
+            if (score >= bestScore) {
+                bestScore = score
+                best = url
+            }
+        }
+        return best
     }
 
     /**
@@ -299,6 +601,14 @@ class ResolverService : Service() {
         return cookies.takeIf { it.isNotEmpty() }?.joinToString("; ")
     }
 
+    private fun Bundle.parcelableFileDescriptor(key: String): ParcelFileDescriptor? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getParcelable(key, ParcelFileDescriptor::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            getParcelable(key)
+        }
+
     private fun error(message: String): JSONObject = JSONObject().apply {
         put("status", "error")
         put("message", message)
@@ -325,8 +635,16 @@ class ResolverService : Service() {
         const val MSG_DOWNLOAD = 3
         const val KEY_URL = "url"
         const val KEY_JSON = "json"
+        private const val KEY_FD = "fd"
         private const val YTDLNIS_PACKAGE = "com.deniscerri.ytdl"
         private const val YTDLNIS_SHARE_ACTIVITY = "$YTDLNIS_PACKAGE.receiver.ShareActivity"
         private const val TAG = "ExtYomiResolver"
+        private const val MAX_REDIRECTS = 5
+        private const val MAX_HTML_CHARS = 600_000
+        private const val PLAYLIST_TIMEOUT_SECONDS = 90L
+        private const val CRAWLER_UA = "facebookexternalhit/1.1"
+        private const val BROWSER_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }

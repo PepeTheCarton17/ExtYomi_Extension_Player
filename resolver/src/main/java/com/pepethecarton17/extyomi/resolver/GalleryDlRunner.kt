@@ -5,7 +5,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.net.URI
 
 /**
  * Runs the bundled gallery-dl zipapp with the Python runtime already shipped by youtubedl-android.
@@ -42,8 +42,13 @@ object GalleryDlRunner {
         val visited = mutableSetOf<String>()
         repeat(MAX_HOPS) {
             if (!visited.add(current)) return null
-            val output = runGalleryDl(appContext, zip, current, cookieFile) ?: return null
-            val messages = parseMessages(output)
+            val args = mutableListOf("-j", "--no-colors")
+            if (cookieFile != null && cookieFile.isFile && cookieFile.length() > 0L) {
+                args += listOf("--cookies", cookieFile.absolutePath)
+            }
+            args += current
+            val result = PythonZipRunner.run(appContext, zip, args, TIMEOUT_SECONDS) ?: return null
+            val messages = parseMessages(result.stdout)
             if (messages.isEmpty()) return null
             val nextUrl = messages.firstNotNullOfOrNull { message ->
                 if (message.code == CODE_QUEUE) message.url else null
@@ -69,102 +74,6 @@ object GalleryDlRunner {
         }
         marker.writeText(BuildConfig.VERSION_NAME)
         return zip
-    }
-
-    private fun runGalleryDl(context: Context, zip: File, url: String, cookieFile: File?): String? {
-        val noBackup = File(context.noBackupFilesDir, "youtubedl-android")
-        val packages = File(noBackup, "packages")
-        val pythonDir = File(packages, "python")
-        val ffmpegDir = File(packages, "ffmpeg")
-        val aria2cDir = File(packages, "aria2c")
-        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-        val python = File(nativeDir, "libpython.so")
-        if (!python.isFile) {
-            Log.w(TAG, "gallery-dl skipped: Python runtime is not initialized")
-            return null
-        }
-        val pythonHome = "${pythonDir.absolutePath}/usr"
-        val command = mutableListOf(
-            python.absolutePath,
-            zip.absolutePath,
-            "-j",
-            "--no-colors",
-        )
-        if (cookieFile != null && cookieFile.isFile && cookieFile.length() > 0L) {
-            command += listOf("--cookies", cookieFile.absolutePath)
-        }
-        command += url
-        val process = try {
-            ProcessBuilder(command).apply {
-                directory(context.filesDir)
-                redirectErrorStream(false)
-                environment().apply {
-                    put(
-                        "LD_LIBRARY_PATH",
-                        "${pythonDir.absolutePath}/usr/lib:${ffmpegDir.absolutePath}/usr/lib:" +
-                            "${aria2cDir.absolutePath}/usr/lib:" +
-                            (System.getenv("LD_LIBRARY_PATH") ?: ""),
-                    )
-                    put("SSL_CERT_FILE", "${pythonDir.absolutePath}/usr/etc/tls/cert.pem")
-                    put("PYTHONHOME", pythonHome)
-                    put("HOME", pythonHome)
-                    put("TMPDIR", context.cacheDir.absolutePath)
-                    put("PYTHONIOENCODING", "utf-8")
-                    put(
-                        "PATH",
-                        (System.getenv("PATH") ?: "") + File.pathSeparator + nativeDir.absolutePath,
-                    )
-                }
-            }.start()
-        } catch (e: Throwable) {
-            Log.e(TAG, "gallery-dl could not start", e)
-            return null
-        }
-        val stdout = StringBuilder()
-        val stderr = StringBuilder()
-        val outThread = Thread {
-            runCatching {
-                process.inputStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(4096)
-                    while (true) {
-                        val read = reader.read(buffer)
-                        if (read <= 0) break
-                        stdout.append(buffer, 0, read)
-                    }
-                }
-            }
-        }.apply {
-            isDaemon = true
-            start()
-        }
-        val errThread = Thread {
-            runCatching {
-                process.errorStream.bufferedReader().use { reader ->
-                    val buffer = CharArray(2048)
-                    while (true) {
-                        val read = reader.read(buffer)
-                        if (read <= 0) break
-                        stderr.append(buffer, 0, read)
-                    }
-                }
-            }
-        }.apply {
-            isDaemon = true
-            start()
-        }
-        val finished = runCatching { process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)
-        if (!finished) {
-            runCatching { process.destroyForcibly() }
-            Log.w(TAG, "gallery-dl timed out for $url")
-            return null
-        }
-        runCatching { outThread.join(2_000) }
-        runCatching { errThread.join(2_000) }
-        val errorText = stderr.toString().trim()
-        if (errorText.isNotEmpty()) {
-            Log.d(TAG, "gallery-dl stderr: ${errorText.takeLast(800)}")
-        }
-        return stdout.toString()
     }
 
     private data class Message(val code: Int, val url: String?, val meta: JSONObject?)
@@ -241,7 +150,7 @@ object GalleryDlRunner {
             val type = meta?.optString("type").orEmpty().lowercase()
             val rawExt = meta?.optString("extension").orEmpty().lowercase()
             val pathExt = runCatching {
-                java.net.URI(message.url).path.substringAfterLast('.', "").lowercase()
+                URI(message.url).path.substringAfterLast('.', "").lowercase()
             }.getOrDefault("").take(5)
             val extension = rawExt.ifBlank { pathExt }
             if (title.isNullOrBlank()) {
@@ -262,7 +171,10 @@ object GalleryDlRunner {
                 }
             }
         }
-        if (images.isEmpty() && videos.isEmpty() && audio.isEmpty()) return null
+        if (images.isEmpty() && videos.isEmpty() && audio.isEmpty()) {
+            Log.d(TAG, "gallery-dl returned no usable media")
+            return null
+        }
         return GalleryMedia(
             title = title?.trim()?.takeIf { it.isNotBlank() },
             images = images.distinct(),

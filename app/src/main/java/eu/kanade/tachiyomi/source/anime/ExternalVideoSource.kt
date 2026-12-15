@@ -14,6 +14,8 @@ import okhttp3.Headers
 import okhttp3.Request
 import okhttp3.Response
 import tachiyomi.domain.entries.anime.interactor.GetAnimeByUrlAndSourceId
+import tachiyomi.domain.entries.anime.model.AnimeUpdate
+import tachiyomi.domain.entries.anime.repository.AnimeRepository
 import tachiyomi.domain.items.episode.interactor.GetEpisodesByAnimeId
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -37,6 +39,7 @@ class ExternalVideoSource : AnimeHttpSource() {
 
     private val store: ExternalPlaybackStore by lazy { Injekt.get() }
     private val getAnimeByUrlAndSourceId: GetAnimeByUrlAndSourceId by lazy { Injekt.get() }
+    private val animeRepository: AnimeRepository by lazy { Injekt.get() }
     private val getEpisodesByAnimeId: GetEpisodesByAnimeId by lazy { Injekt.get() }
 
     override val name: String = NAME
@@ -57,6 +60,19 @@ class ExternalVideoSource : AnimeHttpSource() {
 
     override suspend fun getAnimeDetails(anime: SAnime): SAnime {
         val info = store.get(anime.url)
+        val cover = info?.thumbnail?.takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }
+        if (cover != null) {
+            val dbAnime = getAnimeByUrlAndSourceId.await(anime.url, ID)
+            if (dbAnime == null || dbAnime.thumbnailUrl != cover) {
+                dbAnime?.let {
+                    runCatching {
+                        animeRepository.updateAnime(AnimeUpdate(id = it.id, thumbnailUrl = cover))
+                    }
+                }
+            }
+        }
         return anime.apply {
             info?.title?.takeIf { it.isNotBlank() }?.let { title = it }
             initialized = true

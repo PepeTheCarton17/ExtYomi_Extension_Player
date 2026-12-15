@@ -40,7 +40,7 @@ class ResolverActivity : Activity() {
         root.addView(
             TextView(this).apply {
                 text =
-                    "Módulo de resolución externa (yt-dlp y gallery-dl). ExtYomi lo usa para enlaces que no son vídeo, imagen, audio o EPUB directos."
+                    "Módulo de resolución externa (yt-dlp, gallery-dl y FFmpeg). ExtYomi lo usa para enlaces que no son vídeo, imagen, audio o EPUB directos y para descargar los vídeos resueltos."
                 textSize = 15f
                 gravity = Gravity.CENTER
                 setPadding(0, dp(16), 0, dp(16))
@@ -72,7 +72,7 @@ class ResolverActivity : Activity() {
         root.addView(
             TextView(this).apply {
                 text =
-                    "Este módulo usa yt-dlp, gallery-dl y Python, y se distribuye bajo GPL-3.0. ExtYomi no incluye este código."
+                    "Este módulo usa yt-dlp, gallery-dl, FFmpeg y Python, y se distribuye bajo GPL-3.0. ExtYomi no incluye este código."
                 textSize = 12f
                 gravity = Gravity.CENTER
                 setPadding(0, dp(24), 0, 0)

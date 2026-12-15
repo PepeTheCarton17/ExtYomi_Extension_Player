@@ -13,6 +13,7 @@ import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.entries.manga.interactor.GetMangaByUrlAndSourceId
 import tachiyomi.domain.entries.manga.model.Manga
+import tachiyomi.domain.entries.manga.model.MangaUpdate
 import tachiyomi.domain.entries.manga.repository.MangaRepository
 import tachiyomi.domain.items.chapter.interactor.GetChapterByUrlAndMangaId
 import tachiyomi.domain.items.chapter.model.Chapter
@@ -94,32 +95,41 @@ object ExternalImagePlayback {
                 updatedAt = now,
             ),
         )
-        return prepareEntry(normalized, fallbackTitle)
+        return prepareEntry(normalized, fallbackTitle, images.firstOrNull())
     }
 
-    private suspend fun prepareEntry(normalized: String, entryTitle: String): PreparedExternalImage? {
+    private suspend fun prepareEntry(
+        normalized: String,
+        entryTitle: String,
+        thumbnailUrl: String? = null,
+    ): PreparedExternalImage? {
         val now = System.currentTimeMillis()
+        val cover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val defaultCover = "android.resource://${app.packageName}/mipmap/ic_default_source"
         return try {
-            val manga = getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)
-                ?: run {
-                    val created = Manga.create().copy(
-                        source = ExternalImageSource.ID,
-                        url = normalized,
-                        title = entryTitle,
-                        favorite = false,
-                        dateAdded = now,
-                        lastUpdate = now,
-                        status = SManga.UNKNOWN.toLong(),
-                        thumbnailUrl = "android.resource://${app.packageName}/mipmap/ic_default_source",
-                        initialized = true,
-                        lastModifiedAt = now,
-                        version = 1,
-                    )
-                    val id = mangaRepository.insertManga(created)
-                        ?: getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)?.id
-                        ?: return null
-                    created.copy(id = id)
-                }
+            val existingManga = getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)
+            val manga = existingManga ?: run {
+                val created = Manga.create().copy(
+                    source = ExternalImageSource.ID,
+                    url = normalized,
+                    title = entryTitle,
+                    favorite = false,
+                    dateAdded = now,
+                    lastUpdate = now,
+                    status = SManga.UNKNOWN.toLong(),
+                    thumbnailUrl = cover ?: defaultCover,
+                    initialized = true,
+                    lastModifiedAt = now,
+                    version = 1,
+                )
+                val id = mangaRepository.insertManga(created)
+                    ?: getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)?.id
+                    ?: return null
+                created.copy(id = id)
+            }
+            if (existingManga != null && cover != null && existingManga.thumbnailUrl != cover) {
+                mangaRepository.updateManga(MangaUpdate(id = existingManga.id, thumbnailUrl = cover))
+            }
 
             val chapter = getChapterByUrlAndMangaId.await(normalized, manga.id)
                 ?: run {

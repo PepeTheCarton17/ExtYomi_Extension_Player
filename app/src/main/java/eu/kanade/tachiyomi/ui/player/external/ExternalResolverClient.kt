@@ -12,15 +12,19 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.ParcelFileDescriptor
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.domain.extensionrepo.anime.interactor.CreateAnimeExtensionRepo
 import mihon.domain.extensionrepo.anime.interactor.DeleteAnimeExtensionRepo
 import org.json.JSONObject
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -32,9 +36,13 @@ data class ResolvedMedia(
     val ext: String?,
     val audio: List<ExternalTrack> = emptyList(),
     val images: List<String> = emptyList(),
+    val thumbnail: String? = null,
 ) {
     val isGallery: Boolean get() = images.isNotEmpty()
 }
+
+/** Result of a download performed by the resolver extension into ExtYomi's output file. */
+data class ExternalDownloadResult(val ext: String?)
 
 class ResolverUnavailableException :
     IllegalStateException("La extensión de resolución no está instalada")
@@ -65,8 +73,9 @@ object ExternalResolverClient {
     private const val MSG_DOWNLOAD = 3
     private const val KEY_URL = "url"
     private const val KEY_JSON = "json"
+    private const val KEY_FD = "fd"
     private const val TIMEOUT_MS = 90_000L
-    private const val DOWNLOAD_TIMEOUT_MS = 15_000L
+    private const val DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000L
 
     /** Installed extension version, or null when the extension is absent or not visible. */
     fun installedVersion(context: Context): String? = runCatching {
@@ -111,13 +120,17 @@ object ExternalResolverClient {
     }
 
     /**
-     * Sends a headless download request to the extension, which forwards it to YTDLnis with
-     * background/quick-download extras. No YTDLnis dialog is opened.
+     * Asks the extension to download [url] with its own yt-dlp/FFmpeg into [outputFile] (passed
+     * as a file descriptor, so no public storage or external app is involved). No dialog is shown.
      */
-    suspend fun download(context: Context, url: String): Boolean {
-        if (!isInstalled(context)) return false
+    suspend fun download(context: Context, url: String, outputFile: File): ExternalDownloadResult? {
+        if (!isInstalled(context)) return null
         val appContext = context.applicationContext
-        return withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) { bindAndDownload(appContext, url) } ?: false
+        return withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) {
+            withContext(Dispatchers.Main.immediate) {
+                bindAndDownload(appContext, url, outputFile)
+            }
+        }
     }
 
     /** Opens the extension's small maintenance screen (yt-dlp version, update, uninstall). */
@@ -129,15 +142,29 @@ object ExternalResolverClient {
         true
     }.getOrDefault(false)
 
-    private suspend fun bindAndDownload(context: Context, url: String): Boolean {
+    private suspend fun bindAndDownload(
+        context: Context,
+        url: String,
+        outputFile: File,
+    ): ExternalDownloadResult? {
+        outputFile.parentFile?.mkdirs()
+        val pfd = runCatching {
+            ParcelFileDescriptor.open(
+                outputFile,
+                ParcelFileDescriptor.MODE_CREATE or
+                    ParcelFileDescriptor.MODE_WRITE_ONLY or
+                    ParcelFileDescriptor.MODE_TRUNCATE,
+            )
+        }.getOrNull() ?: return null
         return suspendCancellableCoroutine { continuation ->
             val finished = AtomicBoolean(false)
             lateinit var connection: ServiceConnection
 
-            fun finish(ok: Boolean) {
+            fun finish(result: ExternalDownloadResult?) {
                 if (!finished.compareAndSet(false, true)) return
                 runCatching { context.unbindService(connection) }
-                if (continuation.isActive) continuation.resume(ok)
+                runCatching { pfd.close() }
+                if (continuation.isActive) continuation.resume(result)
             }
 
             val reply = Messenger(
@@ -146,7 +173,15 @@ object ExternalResolverClient {
                         val json = runCatching {
                             JSONObject(message.data?.getString(KEY_JSON).orEmpty())
                         }.getOrNull()
-                        finish(json?.optString("status") == "ok")
+                        if (json?.optString("status") == "ok") {
+                            finish(
+                                ExternalDownloadResult(
+                                    ext = json.optString("ext").takeIf { it.isNotBlank() },
+                                ),
+                            )
+                        } else {
+                            finish(null)
+                        }
                     }
                     true
                 },
@@ -155,23 +190,26 @@ object ExternalResolverClient {
             connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                     if (service == null) {
-                        finish(false)
+                        finish(null)
                         return
                     }
                     val request = Message.obtain(null, MSG_DOWNLOAD).apply {
-                        data = Bundle().apply { putString(KEY_URL, url) }
+                        data = Bundle().apply {
+                            putString(KEY_URL, url)
+                            putParcelable(KEY_FD, pfd)
+                        }
                         replyTo = reply
                     }
                     runCatching { Messenger(service).send(request) }
-                        .onFailure { finish(false) }
+                        .onFailure { finish(null) }
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
-                    finish(false)
+                    finish(null)
                 }
 
                 override fun onBindingDied(name: ComponentName?) {
-                    finish(false)
+                    finish(null)
                 }
             }
 
@@ -182,11 +220,12 @@ object ExternalResolverClient {
                     Context.BIND_AUTO_CREATE,
                 )
             }.getOrDefault(false)
-            if (!bound) finish(false)
+            if (!bound) finish(null)
 
             continuation.invokeOnCancellation {
                 if (finished.compareAndSet(false, true)) {
                     runCatching { context.unbindService(connection) }
+                    runCatching { pfd.close() }
                 }
             }
         }
@@ -303,6 +342,7 @@ object ExternalResolverClient {
                 ext = json.optString("ext").takeIf { it.isNotBlank() },
                 audio = audio,
                 images = images,
+                thumbnail = json.optString("thumbnail").takeIf { it.isNotBlank() },
             )
         }
     }
