@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.source.manga
 
+import android.app.Application
+import android.net.Uri
+import android.webkit.MimeTypeMap
 import eu.kanade.domain.items.chapter.model.toSChapter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -7,12 +10,20 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import tachiyomi.domain.entries.manga.interactor.GetMangaByUrlAndSourceId
 import tachiyomi.domain.items.chapter.interactor.GetChaptersByMangaId
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
+import java.io.IOException
+import java.net.URI
 
 /**
  * Pseudo-source behind image URLs opened from More > Play URL. A single image becomes a one-page
@@ -54,6 +65,45 @@ class ExternalImageSource : HttpSource() {
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         if (chapter.url.isBlank()) return emptyList()
         return listOf(Page(index = 0, url = chapter.url, imageUrl = chapter.url))
+    }
+
+    /**
+     * Shared images are copied into app storage and opened as file:// URIs while URL images stay
+     * remote. The reader's HTTP page loader uses OkHttp, which rejects file/content schemes, so
+     * local images are read directly here and wrapped in an in-memory response.
+     */
+    override suspend fun getImage(page: Page): Response {
+        val url = page.imageUrl ?: page.url
+        if (!url.startsWith("file://") && !url.startsWith("content://")) {
+            return super.getImage(page)
+        }
+        val app: Application = Injekt.get()
+        val bytes: ByteArray
+        val mime: String
+        if (url.startsWith("content://")) {
+            val uri = Uri.parse(url)
+            mime = app.contentResolver.getType(uri) ?: "image/*"
+            bytes = withContext(Dispatchers.IO) {
+                app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IOException("Cannot open shared image")
+            }
+        } else {
+            val file = File(URI(url))
+            mime = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.extension.lowercase())
+                ?: "image/*"
+            bytes = withContext(Dispatchers.IO) {
+                if (!file.isFile) throw IOException("Shared image is missing")
+                file.readBytes()
+            }
+        }
+        return Response.Builder()
+            .request(Request.Builder().url(baseUrl).build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(bytes.toResponseBody(mime.toMediaTypeOrNull()))
+            .build()
     }
 
     // Catalogue stubs required by HttpSource; this source is never listed or searched.

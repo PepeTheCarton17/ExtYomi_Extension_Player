@@ -29,11 +29,11 @@ class ExternalShareActivity : ComponentActivity() {
         }
 
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        val imageUrl = ExternalUrlRouter.normalize(sharedText)
-            ?.takeIf { ExternalUrlRouter.kind(it) == ExternalUrlKind.IMAGE }
-        if (imageUrl != null) {
+        val sharedUrl = firstUrl(sharedText)?.let { ExternalUrlRouter.normalize(it) }
+        val sharedKind = sharedUrl?.let { ExternalUrlRouter.kind(it) }
+        if (sharedKind == ExternalUrlKind.IMAGE && sharedUrl != null) {
             lifecycleScope.launch {
-                val prepared = ExternalImagePlayback.prepare(imageUrl)
+                val prepared = ExternalImagePlayback.prepare(sharedUrl)
                 if (prepared != null) {
                     startActivity(
                         ReaderActivity.newIntent(
@@ -44,6 +44,49 @@ class ExternalShareActivity : ComponentActivity() {
                     )
                 } else {
                     toast(AYMR.strings.external_player_media_not_supported)
+                }
+                finish()
+            }
+            return
+        }
+
+        if (sharedKind == ExternalUrlKind.UNSUPPORTED && sharedUrl != null) {
+            if (!ExternalResolverClient.isInstalled(applicationContext)) {
+                toast(AYMR.strings.url_player_unsupported)
+                finish()
+                return
+            }
+            lifecycleScope.launch {
+                val resolved = ExternalResolverClient.resolve(applicationContext, sharedUrl)
+                val media = resolved.getOrNull()
+                if (media == null) {
+                    val message = resolved.exceptionOrNull()?.message
+                    if (message.isNullOrBlank()) {
+                        toast(AYMR.strings.url_player_error)
+                    } else {
+                        toast(message)
+                    }
+                    finish()
+                    return@launch
+                }
+                val prepared = ExternalPlayback.prepareUrl(
+                    url = media.url,
+                    title = media.title,
+                    headers = media.headers,
+                    audio = media.audio,
+                    sourceUrl = sharedUrl,
+                )
+                if (prepared != null) {
+                    startActivity(
+                        PlayerActivity.newIntent(
+                            this@ExternalShareActivity,
+                            prepared.animeId,
+                            prepared.episodeId,
+                            position = prepared.positionMs,
+                        ),
+                    )
+                } else {
+                    toast(AYMR.strings.url_player_error)
                 }
                 finish()
             }
@@ -86,5 +129,12 @@ class ExternalShareActivity : ComponentActivity() {
             }
             finish()
         }
+    }
+
+    private fun firstUrl(text: String): String? =
+        URL_REGEX.find(text)?.value?.trimEnd(')', '.', ',', ';', ']', '}')
+
+    private companion object {
+        val URL_REGEX = Regex("""https?://[^\s<>"']+""")
     }
 }

@@ -43,9 +43,11 @@ object ExternalImagePlayback {
      * before the share activity finishes, then opens it like any other external image.
      */
     suspend fun prepareShared(context: Context, uri: Uri, title: String? = null): PreparedExternalImage? {
-        val mime = context.contentResolver.getType(uri) ?: return null
+        val mime = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: "image/*"
         if (!mime.startsWith("image/")) return null
-        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            ?: uri.lastPathSegment?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 }
+            ?: "jpg"
         val directory = File(context.filesDir, "shared_images").apply { mkdirs() }
         val file = File(directory, "shared_${System.currentTimeMillis()}.$extension")
         val copied = withContext(Dispatchers.IO) {

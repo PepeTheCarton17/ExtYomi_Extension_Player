@@ -29,6 +29,9 @@ interface DataSaver {
 
         suspend fun HttpSource.getImage(page: Page, dataSaver: DataSaver): Response {
             val imageUrl = page.imageUrl ?: return getImage(page)
+            if (imageUrl.startsWith("file://") || imageUrl.startsWith("content://")) {
+                return getImage(page)
+            }
             page.imageUrl = dataSaver.compress(imageUrl)
             return try {
                 getImage(page)
