@@ -259,12 +259,15 @@ object SettingsAppearanceScreen : SearchableSettings {
                         Preference.PreferenceItem.ListPreference(
                             preference = uiPreferences.homeTabsMode(),
                             entries = persistentMapOf(
-                                HomeTabsMode.ALL to stringResource(AYMR.strings.pref_home_tabs_all),
+                                HomeTabsMode.ALL to stringResource(AYMR.strings.pref_home_tabs_all_anime_first),
+                                HomeTabsMode.MANGA_FIRST to stringResource(AYMR.strings.pref_home_tabs_all_manga_first),
+                                HomeTabsMode.NOVEL_FIRST to stringResource(AYMR.strings.pref_home_tabs_all_novel_first),
                                 HomeTabsMode.ANIME_MANGA to stringResource(AYMR.strings.pref_home_tabs_anime_manga),
                                 HomeTabsMode.ANIME_NOVEL to stringResource(AYMR.strings.pref_home_tabs_anime_novel),
                                 HomeTabsMode.MANGA_NOVEL to stringResource(AYMR.strings.pref_home_tabs_manga_novel),
                                 HomeTabsMode.ANIME_ONLY to stringResource(AYMR.strings.pref_home_tabs_anime_only),
                                 HomeTabsMode.MANGA_ONLY to stringResource(AYMR.strings.pref_home_tabs_manga_only),
+                                HomeTabsMode.NOVEL_ONLY to stringResource(AYMR.strings.pref_home_tabs_novel_only),
                             ),
                             title = stringResource(AYMR.strings.pref_home_tabs_mode),
                             subtitle = stringResource(AYMR.strings.pref_home_tabs_mode_summary),

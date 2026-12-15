@@ -5,8 +5,14 @@ package eu.kanade.domain.ui.model
  * (Updates, History) and their default selection.
  */
 enum class HomeTabsMode {
-    /** All tabs. */
+    /** All tabs, anime selected first. */
     ALL,
+
+    /** All tabs, manga selected first. */
+    MANGA_FIRST,
+
+    /** All tabs, novels selected first. */
+    NOVEL_FIRST,
 
     /** Anime and manga tabs. */
     ANIME_MANGA,
@@ -23,29 +29,33 @@ enum class HomeTabsMode {
     /** Only the Manga tab. */
     MANGA_ONLY,
 
-    // Legacy values kept for preference deserialization compatibility.
+    /** Only the Novel tab. */
+    NOVEL_ONLY,
+
+    // Legacy value kept for preference deserialization compatibility.
     /** @deprecated Legacy alias for [ALL]. */
     ANIME_FIRST,
-
-    /** @deprecated Legacy alias for [ALL]. */
-    MANGA_FIRST,
     ;
 
     val showAnime: Boolean get() = when (this) {
-        MANGA_ONLY, MANGA_NOVEL -> false
+        MANGA_ONLY, MANGA_NOVEL, NOVEL_ONLY -> false
         else -> true
     }
 
     val showManga: Boolean get() = when (this) {
-        ANIME_ONLY, ANIME_NOVEL -> false
+        ANIME_ONLY, ANIME_NOVEL, NOVEL_ONLY -> false
         else -> true
     }
 
     val showNovel: Boolean get() = when (this) {
-        ALL, ANIME_NOVEL, MANGA_NOVEL, ANIME_FIRST, MANGA_FIRST -> true
+        ALL, MANGA_FIRST, NOVEL_FIRST, ANIME_NOVEL, MANGA_NOVEL, NOVEL_ONLY, ANIME_FIRST -> true
         else -> false
     }
 
     /** Index to select first in the resulting tab list. */
-    val defaultIndex: Int get() = if (this == MANGA_FIRST) 1 else 0
+    val defaultIndex: Int get() = when (this) {
+        MANGA_FIRST -> 1
+        NOVEL_FIRST -> 2
+        else -> 0
+    }
 }

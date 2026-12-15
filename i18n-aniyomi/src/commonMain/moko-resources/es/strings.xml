@@ -625,6 +625,10 @@
     <string name="pref_home_tabs_mode">Secciones Manga / Anime / Novelas</string>
     <string name="pref_home_tabs_mode_summary">Qué secciones se muestran en Actualizaciones e Historial</string>
     <string name="pref_home_tabs_all">Todas</string>
+    <string name="pref_home_tabs_all_anime_first">Todo (anime primero)</string>
+    <string name="pref_home_tabs_all_manga_first">Todo (manga primero)</string>
+    <string name="pref_home_tabs_all_novel_first">Todo (novelas primero)</string>
+    <string name="pref_home_tabs_novel_only">Solo novela</string>
     <string name="pref_home_tabs_anime_manga">Anime y manga</string>
     <string name="pref_home_tabs_anime_novel">Anime y novelas</string>
     <string name="pref_home_tabs_manga_novel">Manga y novelas</string>

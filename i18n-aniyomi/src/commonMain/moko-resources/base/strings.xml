@@ -94,6 +94,10 @@
     <string name="pref_home_tabs_mode">Manga / Anime / Novel sections</string>
     <string name="pref_home_tabs_mode_summary">Which sections show in Updates and History</string>
     <string name="pref_home_tabs_all">All</string>
+    <string name="pref_home_tabs_all_anime_first">All (anime first)</string>
+    <string name="pref_home_tabs_all_manga_first">All (manga first)</string>
+    <string name="pref_home_tabs_all_novel_first">All (novels first)</string>
+    <string name="pref_home_tabs_novel_only">Novels only</string>
     <string name="pref_home_tabs_anime_manga">Anime and manga</string>
     <string name="pref_home_tabs_anime_novel">Anime and novels</string>
     <string name="pref_home_tabs_manga_novel">Manga and novels</string>

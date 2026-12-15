@@ -476,6 +476,13 @@ object HomeScreen : Screen() {
                                     else -> MangaLibraryTab
                                 }
                             }
+                            is Tab.NovelLib -> {
+                                when {
+                                    StandaloneScope.isActive -> standaloneLibraryTab
+                                    unifiedLibraryActive -> UnifiedLibraryTab
+                                    else -> NovelLibraryTab
+                                }
+                            }
                             is Tab.Updates -> UpdatesTab
                             is Tab.History -> HistoriesTab
                             is Tab.Browse -> {
@@ -509,6 +516,15 @@ object HomeScreen : Screen() {
                             (
                                 !StandaloneScope.isActive ||
                                     StandaloneScope.appliesTo(StandaloneScope.KIND_MANGA) ||
+                                    StandaloneScope.appliesTo(StandaloneScope.KIND_NOVEL)
+                                )
+                        ) {
+                            navigator.push(MangaScreen(it.mangaIdToOpen))
+                        }
+                        if (it is Tab.NovelLib &&
+                            it.mangaIdToOpen != null &&
+                            (
+                                !StandaloneScope.isActive ||
                                     StandaloneScope.appliesTo(StandaloneScope.KIND_NOVEL)
                                 )
                         ) {
@@ -745,6 +761,7 @@ object HomeScreen : Screen() {
         data object Home : Tab
         data class AnimeLib(val animeIdToOpen: Long? = null) : Tab
         data class Library(val mangaIdToOpen: Long? = null) : Tab
+        data class NovelLib(val mangaIdToOpen: Long? = null) : Tab
         data object Updates : Tab
         data object History : Tab
         data class Browse(val toExtensions: Boolean = false, val anime: Boolean = false) : Tab

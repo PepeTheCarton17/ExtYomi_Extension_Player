@@ -103,6 +103,10 @@ import eu.kanade.tachiyomi.ui.more.NewUpdateScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
 import eu.kanade.tachiyomi.ui.player.ExternalIntents
 import eu.kanade.tachiyomi.ui.player.PlayerActivity
+import eu.kanade.tachiyomi.ui.player.external.ExternalSharePlayback
+import eu.kanade.tachiyomi.ui.player.external.ExternalShareRelay
+import eu.kanade.tachiyomi.ui.player.external.ExternalShareTarget
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -110,6 +114,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -364,6 +369,45 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    /**
+     * Opens the section that owns a shared item (anime, manga or novel), then starts its player or
+     * reader. Resolution runs here, with MainActivity already visible, instead of in the
+     * transparent share activity where a slow URL looked like a black screen.
+     */
+    private fun handleExternalShare(navigator: Navigator) {
+        val share = ExternalShareRelay.consume() ?: return
+        lifecycleScope.launch {
+            val target = ExternalSharePlayback.prepare(this@MainActivity, share) ?: return@launch
+            when (target) {
+                is ExternalShareTarget.Anime -> {
+                    HomeScreen.openTab(HomeScreen.Tab.AnimeLib(target.animeId))
+                    delay(SHARE_TAB_SETTLE_MS)
+                    startPlayerActivity(
+                        context = this@MainActivity,
+                        animeId = target.animeId,
+                        episodeId = target.episodeId,
+                        extPlayer = false,
+                        position = target.positionMs,
+                    )
+                }
+                is ExternalShareTarget.Manga -> {
+                    HomeScreen.openTab(HomeScreen.Tab.Library(target.mangaId))
+                    delay(SHARE_TAB_SETTLE_MS)
+                    startActivity(
+                        ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
+                    )
+                }
+                is ExternalShareTarget.Novel -> {
+                    HomeScreen.openTab(HomeScreen.Tab.NovelLib(target.mangaId))
+                    delay(SHARE_TAB_SETTLE_MS)
+                    startActivity(
+                        ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
+                    )
+                }
+            }
+        }
+    }
+
     @Composable
     private fun HandleOnNewIntent(context: Context, navigator: Navigator) {
         LaunchedEffect(Unit) {
@@ -469,6 +513,11 @@ class MainActivity : BaseActivity() {
     }
 
     private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
+        if (intent.action == ACTION_EXTERNAL_SHARE) {
+            handleExternalShare(navigator)
+            return true
+        }
+
         val notificationId = intent.getIntExtra("notificationId", -1)
         if (notificationId > -1) {
             NotificationReceiver.dismissNotification(
@@ -606,6 +655,7 @@ class MainActivity : BaseActivity() {
     }
 
     companion object {
+        const val ACTION_EXTERNAL_SHARE = "eu.kanade.tachiyomi.EXTERNAL_SHARE"
         const val INTENT_SEARCH = "eu.kanade.tachiyomi.SEARCH"
         const val INTENT_ANIMESEARCH = "eu.kanade.tachiyomi.ANIMESEARCH"
         const val INTENT_SEARCH_QUERY = "query"
@@ -672,6 +722,9 @@ class MainActivity : BaseActivity() {
 // Splash screen
 private const val SPLASH_MIN_DURATION = 500 // ms
 private const val SPLASH_MAX_DURATION = 5000 // ms
+
+/** Time to let the target library tab and entry settle before opening the shared media. */
+private const val SHARE_TAB_SETTLE_MS = 250L
 
 /** Time given to the hero's surface to leave the composition before releasing libmpv. */
 private const val MPV_HANDOFF_DELAY_MS = 400L

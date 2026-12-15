@@ -222,6 +222,19 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.73 - Compartir abre la app en su seccion y nuevas opciones de orden
+
+- `ExternalShareActivity` ya no resuelve ni abre reproductor/lector directamente. Guarda el intent
+  original en `ExternalShareRelay`, abre `MainActivity` y termina; la pantalla negra del share
+  transparente desaparece. `ExternalSharePlayback` resuelve dentro de la app y devuelve el tipo
+  (anime, manga o novela). `MainActivity` abre la seccion correcta (`Tab.AnimeLib`,
+  `Tab.Library` o el nuevo `Tab.NovelLib`) y luego lanza el reproductor o el lector; al volver
+  queda la pantalla del anime/manga/novela.
+- Apariencia > General > Secciones Manga / Anime / Novelas: "Todo" se separa en Todo (anime
+  primero), Todo (manga primero) y Todo (novelas primero); se anade Solo novela. Los tres usan
+  `defaultIndex` 0/1/2 y el orden real de tabs anime, manga, novela.
+- Sin pruebas en la app en esta ronda (indicacion del usuario); solo compilacion y APK.
+
 ## 0.3.72 - Posts de imagen de IG/FB, descarga propia sin YTDLnis y miniaturas
 
 - URL Module 14.3.0 (1403000) anade al resolver: seguimiento de redirects/share links con
