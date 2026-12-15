@@ -1,10 +1,16 @@
 package eu.kanade.tachiyomi.data.download.anime
 
 import android.content.Context
+import android.os.Environment
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.data.download.anime.model.AnimeDownload
+import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
+import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
+import eu.kanade.tachiyomi.ui.player.external.ExternalResolverClient
 import eu.kanade.tachiyomi.util.size
+import eu.kanade.tachiyomi.util.storage.DiskUtil
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.drop
@@ -17,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.anime.interactor.GetAnimeCategories
 import tachiyomi.domain.download.service.DownloadPreferences
@@ -30,6 +37,7 @@ import tachiyomi.source.local.io.ArchiveAnime
 import tachiyomi.source.local.io.anime.LocalAnimeSourceFileSystem
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 
 /**
  * This class is used to manage episode downloads in the application. It must be instantiated once
@@ -154,7 +162,121 @@ class AnimeDownloadManager(
         video: Video? = null,
     ) {
         val filteredEpisodes = getEpisodesToDownload(episodes)
+        if (anime.source == ExternalVideoSource.ID && ExternalResolverClient.isInstalled(context)) {
+            // External URL episodes: URL Module hands the page link to YTDLnis' headless download.
+            // ExtYomi cannot decode those CDNs itself, so it watches YTDLnis' public download
+            // folder and imports the finished file into its own downloads cache.
+            val store = Injekt.get<ExternalPlaybackStore>()
+            launchIO {
+                val fallback = mutableListOf<Episode>()
+                filteredEpisodes.forEach { episode ->
+                    val pageUrl = store.get(episode.url)?.sourceUrl ?: episode.url
+                    val before = externalDownloadSnapshot()
+                    val startedAt = System.currentTimeMillis()
+                    val handedOff = runCatching {
+                        ExternalResolverClient.download(context, pageUrl)
+                    }.getOrDefault(false)
+                    if (handedOff) {
+                        awaitExternalDownload(anime, episode, before, startedAt)
+                    } else {
+                        fallback += episode
+                    }
+                }
+                if (fallback.isNotEmpty()) {
+                    withUIContext {
+                        downloader.queueEpisodes(anime, fallback, autoStart, alt, video)
+                    }
+                }
+            }
+            return
+        }
         downloader.queueEpisodes(anime, filteredEpisodes, autoStart, alt, video)
+    }
+
+    private fun ytdlnisDownloadsDir(): File =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "YTDLnis")
+
+    private fun externalDownloadSnapshot(): Map<String, Long> =
+        externalMediaFiles().associate { it.absolutePath to it.length() }
+
+    private fun externalMediaFiles(): List<File> {
+        val dir = ytdlnisDownloadsDir()
+        if (!dir.isDirectory) return emptyList()
+        return runCatching {
+            dir.walkTopDown()
+                .maxDepth(3)
+                .filter {
+                    it.isFile &&
+                        !it.name.startsWith(".") &&
+                        !it.name.endsWith(".part", ignoreCase = true) &&
+                        it.extension.lowercase() in EXTERNAL_VIDEO_EXTENSIONS
+                }
+                .toList()
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun awaitExternalDownload(
+        anime: Anime,
+        episode: Episode,
+        before: Map<String, Long>,
+        startedAt: Long,
+    ) {
+        val deadline = startedAt + EXTERNAL_DOWNLOAD_TIMEOUT_MS
+        var candidate: File? = null
+        var lastSize = -1L
+        var stableSince = 0L
+        while (System.currentTimeMillis() < deadline) {
+            delay(2_000)
+            val newest = externalMediaFiles()
+                .filter { file ->
+                    val old = before[file.absolutePath]
+                    if (old == null) {
+                        file.lastModified() >= startedAt - 3_000
+                    } else {
+                        file.lastModified() >= startedAt && file.length() != old
+                    }
+                }
+                .maxByOrNull { it.lastModified() }
+                ?: continue
+            val now = System.currentTimeMillis()
+            if (candidate?.absolutePath == newest.absolutePath && newest.length() == lastSize) {
+                if (now - stableSince >= 4_000) {
+                    if (importExternalDownload(anime, episode, newest)) {
+                        runCatching { newest.delete() }
+                    }
+                    return
+                }
+            } else {
+                candidate = newest
+                lastSize = newest.length()
+                stableSince = now
+            }
+        }
+    }
+
+    private suspend fun importExternalDownload(
+        anime: Anime,
+        episode: Episode,
+        sourceFile: File,
+    ): Boolean {
+        val source = sourceManager.get(anime.source) ?: return false
+        val animeDir = runCatching { provider.getAnimeDir(anime.title, source) }.getOrNull() ?: return false
+        val episodeDirName = provider.getEpisodeDirName(episode.name, episode.scanlator)
+        val episodeDir = animeDir.findFile(episodeDirName) ?: animeDir.createDirectory(episodeDirName) ?: return false
+        val baseName = DiskUtil.buildValidFilename("${anime.title} - ${episode.name}")
+        val extension = sourceFile.extension.lowercase().ifBlank { "mkv" }
+        return try {
+            val target = episodeDir.createFile("$baseName.$extension") ?: return false
+            sourceFile.inputStream().use { input ->
+                target.openOutputStream().use { output -> input.copyTo(output) }
+            }
+            DiskUtil.createNoMediaFile(episodeDir, context)
+            cache.addEpisode(episodeDirName, animeDir, anime)
+            true
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "Failed to import URL Module download" }
+            false
+        }
     }
 
     /**
@@ -488,5 +610,8 @@ class AnimeDownloadManager(
     companion object {
         /** Starts the title of the video [buildVideo] makes for a downloaded episode. */
         const val DOWNLOADED_VIDEO_TITLE_PREFIX = "download: "
+
+        private const val EXTERNAL_DOWNLOAD_TIMEOUT_MS = 20 * 60 * 1000L
+        private val EXTERNAL_VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "3gp")
     }
 }
