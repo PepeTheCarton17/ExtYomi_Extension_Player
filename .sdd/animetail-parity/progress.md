@@ -222,6 +222,26 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.67 - URL Module sin instalador de la app, fotos y playback 14.1.5
+
+- Se restaura el instalador por defecto y `REQUEST_INSTALL_PACKAGES`/`REQUEST_DELETE_PACKAGES`.
+  El URL Module ya no lo instala el instalador de paquetes de ExtYomi (eso disparaba Play
+  Protect al convertirlo en extension): con Shizuku se instala por shell; si no, el APK se abre
+  en el navegador para instalarlo manualmente. El resto de extensiones sigue usando el
+  instalador elegido (Clasico, PackageInstaller, Shizuku o Private).
+- `ExternalShareActivity` usa `Theme.Translucent.NoTitleBar` en vez de `Theme.NoDisplay`: en
+  Android 15 una actividad sin UI debe llamar `finish()` antes de completar `onResume`, y la
+  copia de la imagen compartida es asincrona. Corrige el crash al compartir fotos; videos y
+  URLs ya terminaban en `onCreate`.
+- URL Module 14.1.5 usa la misma seleccion de formatos que el reproductor de YTDLnis
+  (`-S res:720,+proto:m3u8`): Facebook/Instagram devuelven el par DASH video+audio (sus MP4
+  progresivos dan HTTP 500) y ExtYomi anade el audio como pista externa (`audio-add`). Las
+  cookies de la sesion de yt-dlp se reenvian en el header `Cookie` para TikTok (sin ellas el
+  CDN da 403).
+- Verificado en WSA con 0.3.67 (151) y URL Module 14.1.5: compartir foto abre el lector sin
+  crash; TikTok reproduce con cookie; Facebook e Instagram reproducen con pista de audio
+  externa (Tracks loaded audio=2 / aid=1).
+
 ## 0.3.66 - Compartir imagenes
 
 - `ExternalShareActivity` acepta `image/*`: copia la imagen compartida (`content://`) a
