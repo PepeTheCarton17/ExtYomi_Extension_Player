@@ -244,6 +244,7 @@ class AppModule(val app: Application) : InjektModule {
 
         addSingletonFactory { ExternalIntents() }
         addSingletonFactory { eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore(app) }
+        addSingletonFactory { eu.kanade.tachiyomi.ui.player.external.ExternalGalleryStore(app) }
 
         addSingletonFactory { TorrentServerApi(get(), get()) }
         addSingletonFactory { TorrentServerUtils(get(), get()) }

@@ -69,8 +69,29 @@ class ExternalShareActivity : ComponentActivity() {
                     finish()
                     return@launch
                 }
+                if (media.isGallery) {
+                    val prepared = ExternalImagePlayback.prepareGallery(
+                        url = sharedUrl,
+                        title = media.title,
+                        images = media.images,
+                        audio = media.audio,
+                    )
+                    if (prepared != null) {
+                        startActivity(
+                            ReaderActivity.newIntent(
+                                this@ExternalShareActivity,
+                                prepared.mangaId,
+                                prepared.chapterId,
+                            ),
+                        )
+                    } else {
+                        toast(AYMR.strings.url_player_error)
+                    }
+                    finish()
+                    return@launch
+                }
                 val prepared = ExternalPlayback.prepareUrl(
-                    url = media.url,
+                    url = media.url ?: return@launch,
                     title = media.title,
                     headers = media.headers,
                     audio = media.audio,

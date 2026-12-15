@@ -18,8 +18,9 @@ import java.net.URI
 import java.util.concurrent.Executors
 
 /**
- * Bound service behind ExtYomi's generic URL resolver. yt-dlp is the only extractor here; the
- * service never contains site names or per-site rules.
+ * Bound service behind ExtYomi's generic URL resolver. yt-dlp handles video pages and gallery-dl
+ * covers image/audio galleries; both are generic extractor backends, the service never contains
+ * site names or per-site rules.
  */
 class ResolverService : Service() {
 
@@ -87,87 +88,171 @@ class ResolverService : Service() {
             YoutubeDL.getInstance().init(applicationContext)
             YtDlpMaintenance.ensureFresh(applicationContext)
             runCatching { cookieFile.delete() }
-            val request = YoutubeDLRequest(url)
-            // Same format selection as YTDLnis' in-app player: prefer HLS at up to 720p. On sites
-            // such as Facebook/Instagram yt-dlp returns a video-only + audio-only pair; the app
-            // adds the second URL as an external audio track. The progressive MP4s on Meta's CDN
-            // answer HTTP 500, so they must not be selected as the only stream.
-            request.addOption("-S", "res:720,+proto:m3u8")
-            request.addOption("--cookies", cookieFile.absolutePath)
-            request.addOption("--no-playlist")
-            request.addOption("--quiet")
-            // The module does not bundle FFmpeg; the app's downloader handles merging. Do not
-            // surface the cosmetic ffmpeg-location warning as if it were the resolve error.
-            request.addOption("--no-warnings")
-            val info = YoutubeDL.getInstance().getInfo(request)
-            val requestedFormats = info.requestedFormats.orEmpty().filter { !it.url.isNullOrBlank() }
-            val selectedVideo = requestedFormats.firstOrNull {
-                !it.vcodec.isNullOrBlank() && it.vcodec != "none"
-            } ?: requestedFormats.firstOrNull()
-            val selectedAudio = requestedFormats.firstOrNull {
-                (it.vcodec.isNullOrBlank() || it.vcodec == "none") &&
-                    !it.acodec.isNullOrBlank() &&
-                    it.acodec != "none"
-            } ?: requestedFormats.drop(1).firstOrNull {
-                it.vcodec.isNullOrBlank() || it.vcodec == "none"
+            var ytdlpError: String? = null
+            val ytdlpResponse = runCatching {
+                resolveWithYtDlp(url, cookieFile)
+            }.getOrElse { e ->
+                Log.e(TAG, "yt-dlp resolve failed", e)
+                ytdlpError = errorMessage(e)
+                null
             }
-            val combined = info.formats.orEmpty().lastOrNull {
-                !it.url.isNullOrBlank() && it.vcodec != "none" && it.acodec != "none"
-            }
-            val mediaUrl = selectedVideo?.url?.takeIf { it.isNotBlank() }
-                ?: info.url?.takeIf { it.isNotBlank() }
-                ?: combined?.url
-                ?: info.formats.orEmpty().lastOrNull { !it.url.isNullOrBlank() }?.url
-            if (mediaUrl.isNullOrBlank()) {
-                reply(replyTo, error("yt-dlp no devolvió una URL reproducible"))
+            if (ytdlpResponse != null) {
+                val (json, audioOnly) = ytdlpResponse
+                if (audioOnly) {
+                    // A slideshow/photo post can make yt-dlp return only its music track. If
+                    // gallery-dl finds the pictures, prefer the gallery with the audio attached.
+                    val gallery = runCatching {
+                        GalleryDlRunner.extract(applicationContext, url, cookieFile)
+                    }.getOrNull()
+                    if (gallery != null && gallery.images.isNotEmpty()) {
+                        reply(replyTo, galleryJson(gallery))
+                        return
+                    }
+                }
+                reply(replyTo, json)
                 return
             }
-            val headers = LinkedHashMap<String, String>()
-            (selectedVideo?.httpHeaders?.takeIf { it.isNotEmpty() } ?: info.httpHeaders)
-                ?.forEach { (key, value) -> headers[key] = value }
-            cookieHeaderFor(cookieFile, mediaUrl)?.let { cookie ->
-                if (headers.keys.none { it.equals("Cookie", ignoreCase = true) }) {
-                    headers["Cookie"] = cookie
-                }
+            val gallery = runCatching {
+                GalleryDlRunner.extract(applicationContext, url, cookieFile)
+            }.onFailure { Log.e(TAG, "gallery-dl resolve failed", it) }.getOrNull()
+            if (gallery != null) {
+                reply(replyTo, galleryJson(gallery))
+                return
             }
-            val videoIsSilent = selectedVideo?.acodec.isNullOrBlank() || selectedVideo?.acodec == "none"
-            val audioUrl = selectedAudio?.url?.takeIf {
-                videoIsSilent && it.isNotBlank() && it != mediaUrl
-            }
-            val json = JSONObject().apply {
-                put("status", "ok")
-                put("url", mediaUrl)
-                put("title", info.title ?: info.fulltitle ?: "")
-                put("ext", selectedVideo?.ext ?: info.ext ?: "")
-                put("duration", info.duration)
-                if (headers.isNotEmpty()) {
-                    put("headers", JSONObject(headers as Map<*, *>))
-                }
-                if (audioUrl != null) {
-                    put(
-                        "audio",
-                        JSONArray().put(
-                            JSONObject().apply {
-                                put("url", audioUrl)
-                                put("lang", "Audio")
-                            },
-                        ),
-                    )
-                }
-            }
-            reply(replyTo, json)
+            reply(replyTo, error(ytdlpError ?: "Error de resolución"))
         } catch (e: Throwable) {
             Log.e(TAG, "resolve failed", e)
-            val message = e.message
-                ?.lineSequence()
-                ?.filterNot { it.startsWith("WARNING: ffmpeg-location", ignoreCase = true) }
-                ?.joinToString("\n")
-                ?.trim()
-                .orEmpty()
-                .ifBlank { "Error de resolución" }
-            reply(replyTo, error(message))
+            reply(replyTo, error(errorMessage(e)))
         } finally {
             runCatching { cookieFile.delete() }
+        }
+    }
+
+    private fun errorMessage(e: Throwable): String = e.message
+        ?.lineSequence()
+        ?.filterNot { it.startsWith("WARNING: ffmpeg-location", ignoreCase = true) }
+        ?.joinToString("\n")
+        ?.trim()
+        .orEmpty()
+        .ifBlank { "Error de resolución" }
+
+    private fun resolveWithYtDlp(url: String, cookieFile: File): Pair<JSONObject, Boolean> {
+        val request = YoutubeDLRequest(url)
+        // Same format selection as YTDLnis' in-app player: prefer HLS at up to 720p. On sites
+        // such as Facebook/Instagram yt-dlp returns a video-only + audio-only pair; the app
+        // adds the second URL as an external audio track. The progressive MP4s on Meta's CDN
+        // answer HTTP 500, so they must not be selected as the only stream.
+        request.addOption("-S", "res:720,+proto:m3u8")
+        request.addOption("--cookies", cookieFile.absolutePath)
+        request.addOption("--no-playlist")
+        request.addOption("--quiet")
+        // The module does not bundle FFmpeg; the app's downloader handles merging. Do not
+        // surface the cosmetic ffmpeg-location warning as if it were the resolve error.
+        request.addOption("--no-warnings")
+        val info = YoutubeDL.getInstance().getInfo(request)
+        val requestedFormats = info.requestedFormats.orEmpty().filter { !it.url.isNullOrBlank() }
+        val selectedVideo = requestedFormats.firstOrNull {
+            !it.vcodec.isNullOrBlank() && it.vcodec != "none"
+        } ?: requestedFormats.firstOrNull()
+        val selectedAudio = requestedFormats.firstOrNull {
+            (it.vcodec.isNullOrBlank() || it.vcodec == "none") &&
+                !it.acodec.isNullOrBlank() &&
+                it.acodec != "none"
+        } ?: requestedFormats.drop(1).firstOrNull {
+            it.vcodec.isNullOrBlank() || it.vcodec == "none"
+        }
+        val combined = info.formats.orEmpty().lastOrNull {
+            !it.url.isNullOrBlank() && it.vcodec != "none" && it.acodec != "none"
+        }
+        val mediaUrl = selectedVideo?.url?.takeIf { it.isNotBlank() }
+            ?: info.url?.takeIf { it.isNotBlank() }
+            ?: combined?.url
+            ?: info.formats.orEmpty().lastOrNull { !it.url.isNullOrBlank() }?.url
+        if (mediaUrl.isNullOrBlank()) {
+            throw IllegalStateException("yt-dlp no devolvió una URL reproducible")
+        }
+        val headers = LinkedHashMap<String, String>()
+        (selectedVideo?.httpHeaders?.takeIf { it.isNotEmpty() } ?: info.httpHeaders)
+            ?.forEach { (key, value) -> headers[key] = value }
+        cookieHeaderFor(cookieFile, mediaUrl)?.let { cookie ->
+            if (headers.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+                headers["Cookie"] = cookie
+            }
+        }
+        val videoIsSilent = selectedVideo?.acodec.isNullOrBlank() || selectedVideo?.acodec == "none"
+        val audioUrl = selectedAudio?.url?.takeIf {
+            videoIsSilent && it.isNotBlank() && it != mediaUrl
+        }
+        val audioOnly = selectedVideo?.vcodec == "none"
+        val json = JSONObject().apply {
+            put("status", "ok")
+            put("url", mediaUrl)
+            put("title", info.title ?: info.fulltitle ?: "")
+            put("ext", selectedVideo?.ext ?: info.ext ?: "")
+            put("duration", info.duration)
+            if (headers.isNotEmpty()) {
+                put("headers", JSONObject(headers as Map<*, *>))
+            }
+            if (audioUrl != null) {
+                put(
+                    "audio",
+                    JSONArray().put(
+                        JSONObject().apply {
+                            put("url", audioUrl)
+                            put("lang", "Audio")
+                        },
+                    ),
+                )
+            }
+        }
+        return json to audioOnly
+    }
+
+    /**
+     * Response for gallery-dl results. Image galleries carry a list of images plus optional audio
+     * tracks; video-only/audio-only results keep the normal single-URL video protocol.
+     */
+    private fun galleryJson(gallery: GalleryDlRunner.GalleryMedia): JSONObject {
+        val title = gallery.title.orEmpty()
+        if (gallery.images.isNotEmpty()) {
+            return JSONObject().apply {
+                put("status", "ok")
+                put("type", "gallery")
+                put("title", title)
+                put("images", JSONArray(gallery.images))
+                if (gallery.audio.isNotEmpty()) {
+                    put("audio", audioArray(gallery.audio))
+                }
+            }
+        }
+        if (gallery.videos.isNotEmpty()) {
+            return JSONObject().apply {
+                put("status", "ok")
+                put("url", gallery.videos.first())
+                put("title", title)
+                put("ext", gallery.ext ?: "mp4")
+            }
+        }
+        val audioUrl = gallery.audio.first()
+        val extension = runCatching {
+            URI(audioUrl).path.substringAfterLast('.', "").lowercase()
+        }.getOrDefault("").takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+        return JSONObject().apply {
+            put("status", "ok")
+            put("url", audioUrl)
+            put("title", title)
+            put("ext", extension ?: "mp3")
+        }
+    }
+
+    private fun audioArray(audio: List<String>): JSONArray = JSONArray().apply {
+        audio.forEach { url ->
+            put(
+                JSONObject().apply {
+                    put("url", url)
+                    put("lang", "Audio")
+                },
+            )
         }
     }
 

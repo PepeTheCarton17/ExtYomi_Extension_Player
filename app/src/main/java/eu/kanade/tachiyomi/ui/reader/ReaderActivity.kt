@@ -67,6 +67,7 @@ import eu.kanade.tachiyomi.novelplugin.source.NovelPluginSource
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import eu.kanade.tachiyomi.ui.player.external.ExternalGalleryStore
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
@@ -126,6 +127,7 @@ class ReaderActivity : BaseActivity() {
 
     private val readerPreferences = Injekt.get<ReaderPreferences>()
     private val preferences = Injekt.get<BasePreferences>()
+    private val externalGalleryStore = Injekt.get<ExternalGalleryStore>()
 
     lateinit var binding: ReaderActivityBinding
 
@@ -162,6 +164,14 @@ class ReaderActivity : BaseActivity() {
 
     /** Whether the TTS install prompt is open. */
     private var ttsInstallDialogVisible by mutableStateOf(false)
+
+    /** Music URL attached to the current external image gallery, if any. */
+    private var galleryAudioUrl by mutableStateOf<String?>(null)
+
+    /** Last known music playback state, used by the reader top bar. */
+    private var galleryAudioPlaying by mutableStateOf(false)
+
+    private val galleryAudioPlayer by lazy { ExternalGalleryAudioPlayer(this) }
 
     /**
      * Called when the activity is created. Initializes the presenter and configuration.
@@ -244,6 +254,15 @@ class ReaderActivity : BaseActivity() {
             .onEach(::setChapters)
             .launchIn(lifecycleScope)
 
+        galleryAudioPlayer.onPlayingChanged = { playing ->
+            galleryAudioPlaying = playing
+        }
+        viewModel.state
+            .map { it.currentChapter?.chapter?.url }
+            .distinctUntilChanged()
+            .onEach(::updateGalleryAudio)
+            .launchIn(lifecycleScope)
+
         viewModel.eventFlow
             .onEach { event ->
                 when (event) {
@@ -277,6 +296,7 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer, configuration and any view.
      */
     override fun onDestroy() {
+        galleryAudioPlayer.release()
         NovelTranslationRuntime.controller.close()
         super.onDestroy()
         viewModel.state.value.viewer?.destroy()
@@ -286,6 +306,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        galleryAudioPlayer.pauseForBackground()
         viewModel.flushReadTimer()
         super.onPause()
     }
@@ -296,6 +317,7 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        galleryAudioPlayer.resumeAfterBackground()
         viewModel.restartReadTimer()
         setMenuVisibility(viewModel.state.value.menuVisible)
     }
@@ -451,6 +473,8 @@ class ReaderActivity : BaseActivity() {
                 onClickTopAppBar = ::openMangaScreen,
                 bookmarked = state.bookmarked,
                 onToggleBookmarked = viewModel::toggleChapterBookmark,
+                onGalleryAudioToggle = ::toggleGalleryAudio.takeIf { galleryAudioUrl != null },
+                galleryAudioPlaying = galleryAudioPlaying,
                 onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource || isJsNovelSource },
                 onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
                 onShare = ::shareChapter.takeIf { isHttpSource },
@@ -768,6 +792,24 @@ class ReaderActivity : BaseActivity() {
     /** Receives the real playback state from [TextViewer] so the top-bar icon never goes stale. */
     fun onNovelTtsPlaybackChanged(playing: Boolean) {
         ttsPlaying = playing
+    }
+
+    /** Starts/stops the music attached to the external gallery chapter that is now current. */
+    private fun updateGalleryAudio(chapterUrl: String?) {
+        val audioUrl = chapterUrl?.let { externalGalleryStore.get(it)?.audio?.firstOrNull()?.url }
+        if (audioUrl == galleryAudioUrl) return
+        galleryAudioUrl = audioUrl
+        galleryAudioPlaying = false
+        if (audioUrl != null) {
+            galleryAudioPlayer.play(audioUrl)
+        } else {
+            galleryAudioPlayer.release()
+        }
+    }
+
+    private fun toggleGalleryAudio() {
+        val url = galleryAudioUrl ?: return
+        galleryAudioPlayer.toggle(url)
     }
 
     /**

@@ -218,6 +218,7 @@ object ExternalPlayback {
         if (lower.startsWith("content://") || lower.startsWith("file://")) return true
         val path = url.toHttpUrlOrNull()?.encodedPath?.lowercase() ?: lower
         return VIDEO_EXTENSIONS.any { path.endsWith(".$it") } ||
+            AUDIO_EXTENSIONS.any { path.endsWith(".$it") } ||
             path.contains(".m3u8") ||
             path.contains(".mpd")
     }
@@ -301,5 +302,9 @@ object ExternalPlayback {
 
     private val VIDEO_EXTENSIONS = setOf(
         "mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "m2ts", "mpd", "m3u8",
+    )
+
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "weba", "wma",
     )
 }

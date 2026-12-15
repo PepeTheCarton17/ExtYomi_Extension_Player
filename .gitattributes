@@ -23,6 +23,9 @@
 *.pyc binary
 *.swp binary
 
+# Bundled Python zipapps (gallery-dl) must stay byte-identical
+*.pyz binary
+
 # Android APKs and signing material must not be line-ending normalized
 *.apk binary
 *.aab binary

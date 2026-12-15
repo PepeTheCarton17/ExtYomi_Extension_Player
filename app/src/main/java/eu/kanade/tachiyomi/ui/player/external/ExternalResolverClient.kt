@@ -24,14 +24,17 @@ import uy.kohesive.injekt.api.get
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
-/** A playable URL returned by the optional resolver extension. */
+/** A playable URL or image gallery returned by the optional resolver extension. */
 data class ResolvedMedia(
-    val url: String,
+    val url: String?,
     val title: String?,
     val headers: Map<String, String>,
     val ext: String?,
     val audio: List<ExternalTrack> = emptyList(),
-)
+    val images: List<String> = emptyList(),
+) {
+    val isGallery: Boolean get() = images.isNotEmpty()
+}
 
 class ResolverUnavailableException :
     IllegalStateException("La extensión de resolución no está instalada")
@@ -263,8 +266,16 @@ object ExternalResolverClient {
                     json.optString("message").ifBlank { "No se pudo resolver el enlace" },
                 )
             }
-            val mediaUrl = json.optString("url")
-            if (mediaUrl.isBlank()) {
+            val mediaUrl = json.optString("url").takeIf { it.isNotBlank() }
+            val images = json.optJSONArray("images")?.let { array ->
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val imageUrl = array.optString(index)
+                        if (imageUrl.isNotBlank()) add(imageUrl)
+                    }
+                }
+            } ?: emptyList()
+            if (mediaUrl == null && images.isEmpty()) {
                 throw ResolverProtocolException("El módulo no devolvió una URL reproducible")
             }
             val headers = json.optJSONObject("headers")?.let { objectHeaders ->
@@ -291,6 +302,7 @@ object ExternalResolverClient {
                 headers = headers,
                 ext = json.optString("ext").takeIf { it.isNotBlank() },
                 audio = audio,
+                images = images,
             )
         }
     }

@@ -72,7 +72,7 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
                     )
                 }
             }
-            ExternalUrlKind.VIDEO -> {
+            ExternalUrlKind.VIDEO, ExternalUrlKind.AUDIO -> {
                 loading = true
                 error = null
                 scope.launch {
@@ -124,8 +124,25 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
                             error = resolved.exceptionOrNull()?.message ?: genericError
                             return@launch
                         }
+                        if (media.isGallery) {
+                            val prepared = ExternalImagePlayback.prepareGallery(
+                                url = normalized,
+                                title = media.title,
+                                images = media.images,
+                                audio = media.audio,
+                            )
+                            if (prepared == null) {
+                                error = genericError
+                                return@launch
+                            }
+                            onDismiss()
+                            context.startActivity(
+                                ReaderActivity.newIntent(context, prepared.mangaId, prepared.chapterId),
+                            )
+                            return@launch
+                        }
                         val prepared = ExternalPlayback.prepareUrl(
-                            url = media.url,
+                            url = media.url ?: return@launch,
                             title = media.title,
                             headers = media.headers,
                             audio = media.audio,

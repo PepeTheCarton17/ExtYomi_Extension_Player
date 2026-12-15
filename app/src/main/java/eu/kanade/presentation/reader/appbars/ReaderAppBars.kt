@@ -76,6 +76,9 @@ fun ReaderAppBars(
     autoScrollActive: Boolean,
     onClickAutoScroll: () -> Unit,
 
+    onGalleryAudioToggle: (() -> Unit)? = null,
+    galleryAudioPlaying: Boolean = false,
+
     onTts: (() -> Unit)? = null,
     ttsInstalled: Boolean = false,
     ttsActive: Boolean = false,
@@ -129,6 +132,25 @@ fun ReaderAppBars(
                                         onClick = onToggleBookmarked,
                                     ),
                                 )
+                                if (onGalleryAudioToggle != null) {
+                                    add(
+                                        AppBar.Action(
+                                            title = stringResource(
+                                                if (galleryAudioPlaying) {
+                                                    AYMR.strings.external_gallery_audio_pause
+                                                } else {
+                                                    AYMR.strings.external_gallery_audio_play
+                                                },
+                                            ),
+                                            icon = if (galleryAudioPlaying) {
+                                                Icons.Outlined.Pause
+                                            } else {
+                                                Icons.Outlined.PlayArrow
+                                            },
+                                            onClick = onGalleryAudioToggle,
+                                        ),
+                                    )
+                                }
                                 if (viewer is TextViewer && onTts != null) {
                                     if (ttsInstalled) {
                                         add(

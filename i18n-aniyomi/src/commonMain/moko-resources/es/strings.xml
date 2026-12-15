@@ -52,6 +52,8 @@
     <string name="pref_pip_replace_with_previous">Sustituir la opción saltar 10 segundos por episodio anterior</string>
     <string name="pref_category_external_player">Reproductor externo</string>
     <string name="external_player_unsupported_link">Este enlace necesita el módulo de reproducción externa, que aún no está instalado. Por ahora comparte una URL directa de vídeo.</string>
+    <string name="external_gallery_audio_pause">Pausar música</string>
+    <string name="external_gallery_audio_play">Reproducir música</string>
     <string name="external_player_media_not_supported">Abre las imágenes y los EPUB desde Más &gt; Reproducir URL.</string>
     <string name="url_player_title">Reproducir URL</string>
     <string name="url_player_hint">Pega una URL de vídeo o imagen</string>

@@ -4,6 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class ExternalUrlKind {
     VIDEO,
+    AUDIO,
     IMAGE,
     EPUB,
     UNSUPPORTED,
@@ -22,6 +23,10 @@ object ExternalUrlRouter {
 
     private val VIDEO_EXTENSIONS = setOf(
         "mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "m2ts", "mpd", "m3u8",
+    )
+
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "weba", "wma",
     )
 
     fun normalize(input: String): String? {
@@ -46,6 +51,7 @@ object ExternalUrlRouter {
         return when {
             path.endsWith(".epub") -> ExternalUrlKind.EPUB
             IMAGE_EXTENSIONS.any { path.endsWith(".$it") } -> ExternalUrlKind.IMAGE
+            AUDIO_EXTENSIONS.any { path.endsWith(".$it") } -> ExternalUrlKind.AUDIO
             VIDEO_EXTENSIONS.any { path.endsWith(".$it") } ||
                 path.contains(".m3u8") ||
                 path.contains(".mpd") -> ExternalUrlKind.VIDEO

@@ -37,6 +37,7 @@ object ExternalImagePlayback {
     private val mangaRepository: MangaRepository by lazy { Injekt.get() }
     private val getChapterByUrlAndMangaId: GetChapterByUrlAndMangaId by lazy { Injekt.get() }
     private val chapterRepository: ChapterRepository by lazy { Injekt.get() }
+    private val galleryStore: ExternalGalleryStore by lazy { Injekt.get() }
 
     /**
      * Copies an image shared from the gallery (a temporary content:// grant) into app storage
@@ -66,9 +67,38 @@ object ExternalImagePlayback {
         val normalized = ExternalUrlRouter.normalize(url) ?: return null
         if (ExternalUrlRouter.kind(normalized) != ExternalUrlKind.IMAGE) return null
         val fallbackTitle = normalized.substringAfterLast('/').substringBefore('?').ifBlank { "Imagen" }
-        val entryTitle = title?.takeIf { it.isNotBlank() } ?: fallbackTitle
-        val now = System.currentTimeMillis()
+        return prepareEntry(normalized, title?.takeIf { it.isNotBlank() } ?: fallbackTitle)
+    }
 
+    /**
+     * Creates the hidden manga/chapter for a resolved image gallery, storing its images and
+     * optional music track for [ExternalImageSource] and the reader audio control.
+     */
+    suspend fun prepareGallery(
+        url: String,
+        title: String? = null,
+        images: List<String>,
+        audio: List<ExternalTrack> = emptyList(),
+    ): PreparedExternalImage? {
+        if (images.isEmpty()) return null
+        val normalized = ExternalUrlRouter.normalize(url) ?: return null
+        val fallbackTitle = title?.takeIf { it.isNotBlank() }
+            ?: normalized.substringAfterLast('/').substringBefore('?').ifBlank { "Galería" }
+        val now = System.currentTimeMillis()
+        galleryStore.put(
+            ExternalGalleryInfo(
+                url = normalized,
+                title = fallbackTitle,
+                images = images,
+                audio = audio,
+                updatedAt = now,
+            ),
+        )
+        return prepareEntry(normalized, fallbackTitle)
+    }
+
+    private suspend fun prepareEntry(normalized: String, entryTitle: String): PreparedExternalImage? {
+        val now = System.currentTimeMillis()
         return try {
             val manga = getMangaByUrlAndSourceId.await(normalized, ExternalImageSource.ID)
                 ?: run {

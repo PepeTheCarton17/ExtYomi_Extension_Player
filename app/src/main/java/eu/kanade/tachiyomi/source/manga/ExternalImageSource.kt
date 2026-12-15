@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.player.external.ExternalGalleryStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -39,6 +40,7 @@ class ExternalImageSource : HttpSource() {
 
     private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId by lazy { Injekt.get() }
     private val getChaptersByMangaId: GetChaptersByMangaId by lazy { Injekt.get() }
+    private val galleryStore: ExternalGalleryStore by lazy { Injekt.get() }
 
     override val name: String = NAME
     override val lang: String = "other"
@@ -64,6 +66,12 @@ class ExternalImageSource : HttpSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         if (chapter.url.isBlank()) return emptyList()
+        val gallery = galleryStore.get(chapter.url)
+        if (gallery != null && gallery.images.isNotEmpty()) {
+            return gallery.images.mapIndexed { index, url ->
+                Page(index = index, url = url, imageUrl = url)
+            }
+        }
         return listOf(Page(index = 0, url = chapter.url, imageUrl = chapter.url))
     }
 
