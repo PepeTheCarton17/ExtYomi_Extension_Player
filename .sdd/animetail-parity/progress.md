@@ -222,6 +222,18 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.75 - Actualizador de la propia app restaurado
+
+- Los APK 0.3.72, 0.3.73 y 0.3.74 se compilaron a mano sin `-Penable-updater`, asi que
+  `UPDATER_ENABLED` quedo en false y la app dejo de buscar/instalar actualizaciones. 0.3.75 se
+  compila con `-Penable-updater` y vuelve el flujo normal (descarga + instalador del sistema).
+- Los releases del URL Module (`resolver-v*`) ahora se marcan `--prerelease` desde
+  `resolver.yml` y se editaron los ya publicados. Antes podian convertirse en el "latest" de
+  GitHub y el actualizador de ExtYomi habria descargado el APK del modulo en vez del de la app.
+- Cambiar applicationId/firma no se puede saltar desde el actualizador: Android rechaza instalar
+  un APK con otro paquete o firma. Hace falta una instalacion manual unica de la nueva identidad
+  (`preview2`); a partir de ahi el actualizador interno funciona con los APK firmados iguales.
+
 ## 0.3.74 - Share tolerante a pantallas secundarias
 
 - `MainActivity` vuelve a la raiz con `navigator.popUntilRoot()` antes de pedir la seccion, y

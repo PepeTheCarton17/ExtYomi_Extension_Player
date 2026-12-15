@@ -57,7 +57,11 @@ jobs:
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/extyomi-resolver-universal-release.apk" --clobber
+            # The module release must never become GitHub's "latest" release: the in-app
+            # updater asks for /releases/latest and would otherwise download this APK instead
+            # of the ExtYomi preview APK.
+            gh release edit "$GITHUB_REF_NAME" --prerelease
           else
             gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/extyomi-resolver-universal-release.apk" \
-              --title "ExtYomi Resolver ${GITHUB_REF_NAME#resolver-}" --generate-notes
+              --title "ExtYomi Resolver ${GITHUB_REF_NAME#resolver-}" --prerelease --generate-notes
           fi
