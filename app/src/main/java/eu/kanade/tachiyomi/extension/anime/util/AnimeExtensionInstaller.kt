@@ -15,14 +15,16 @@ import eu.kanade.tachiyomi.extension.InstallStep
 import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import eu.kanade.tachiyomi.extension.anime.installer.InstallerAnime
 import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
+import eu.kanade.tachiyomi.ui.player.external.ExternalResolverClient
 import eu.kanade.tachiyomi.util.storage.getUriCompat
-import eu.kanade.tachiyomi.util.system.hasMiuiPackageInstaller
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onCompletion
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.transformWhile
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.aniyomi.AYMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -71,6 +74,19 @@ internal class AnimeExtensionInstaller(private val context: Context) {
      */
     fun downloadAndInstall(url: String, extension: AnimeExtension): Flow<InstallStep> {
         val pkgName = extension.pkgName
+
+        // The URL Module is never installed through ExtYomi's package installer: doing that from
+        // inside the app is what made Play Protect flag it as installing third-party apps. Shizuku
+        // installs it as shell; otherwise the browser downloads the APK for a manual install.
+        if (
+            pkgName == RESOLVER_PACKAGE &&
+            extensionInstaller.get() != BasePreferences.ExtensionInstaller.SHIZUKU
+        ) {
+            if (ExternalResolverClient.openModuleDownload(context, url)) {
+                context.toast(AYMR.strings.ext_resolver_browser_install)
+                return flowOf(InstallStep.Idle)
+            }
+        }
 
         val oldDownload = activeDownloads[pkgName]
         if (oldDownload != null) {
@@ -158,21 +174,20 @@ internal class AnimeExtensionInstaller(private val context: Context) {
      */
     fun installApk(downloadId: Long, uri: Uri, pkgName: String? = null) {
         val preferred = extensionInstaller.get()
-        // The resolver extension exposes a bound service; a private extension is not a package and
-        // can never provide it. Force the system installer for that package only.
-        val installer = if (
-            preferred == BasePreferences.ExtensionInstaller.PRIVATE &&
-            pkgName == RESOLVER_PACKAGE
+        // The resolver exposes a bound service, so it cannot be loaded as a private .ext file.
+        // Installing it with ExtYomi's package installer is avoided on purpose; use Shizuku or
+        // the browser, never the app's installer.
+        if (
+            pkgName == RESOLVER_PACKAGE &&
+            preferred != BasePreferences.ExtensionInstaller.SHIZUKU
         ) {
-            if (context.hasMiuiPackageInstaller) {
-                BasePreferences.ExtensionInstaller.LEGACY
-            } else {
-                BasePreferences.ExtensionInstaller.PACKAGEINSTALLER
+            if (ExternalResolverClient.openModuleDownload(context)) {
+                context.toast(AYMR.strings.ext_resolver_browser_install)
             }
-        } else {
-            preferred
+            Injekt.get<AnimeExtensionManager>().updateInstallStep(downloadId, InstallStep.Idle)
+            return
         }
-        when (installer) {
+        when (preferred) {
             BasePreferences.ExtensionInstaller.PRIVATE -> {
                 val extensionManager = Injekt.get<AnimeExtensionManager>()
                 val tempFile = File(context.cacheDir, "temp_$downloadId")
@@ -204,7 +219,7 @@ internal class AnimeExtensionInstaller(private val context: Context) {
             }
             else -> {
                 val intent =
-                    AnimeExtensionInstallService.getIntent(context, downloadId, uri, installer)
+                    AnimeExtensionInstallService.getIntent(context, downloadId, uri, preferred)
                 ContextCompat.startForegroundService(context, intent)
             }
         }
