@@ -222,6 +222,22 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.69 - Compartir URL, fotos locales y descarga externa nativa
+
+- `ExternalShareActivity` resuelve enlaces de pagina compartidos con `ExternalResolverClient`
+  (antes solo aceptaba media directa y decia que faltaba el modulo aunque estuviera instalado).
+  Convierte el resultado en la misma entrada oculta de historial y abre el reproductor.
+- Las imagenes compartidas se copian a `files/shared_images` y se abren como `file://`; el lector
+  usaba `HttpPageLoader` y OkHttp rechaza `file://`. `ExternalImageSource.getImage` lee el archivo
+  local (o `content://`) y devuelve la respuesta en memoria; `DataSaver` no comprime URIs locales;
+  `prepareShared` tolera MIME nulo. Verificado con captura: la imagen compartida se muestra.
+- La descarga de episodios externos vuelve al descargador nativo de ExtYomi (se elimina el
+  handoff a YTDLnis en `AnimeDownloadManager.downloadEpisodes`): se registra en la cola de
+  descargas, usa `Video.headers` (Cookie/Referer), `audioTracks` y FFmpeg para muxear; ya no
+  depende de pasar una URL directa a YTDLnis ni deja la descarga fuera de ExtYomi.
+- Nuevo APK 0.3.69 (153) firmado con la clave nueva `preview2`; probado en WSA: compartir URL
+  de TikTok resuelve con URL Module 14.1.6 y reproduce; compartir foto la muestra en el lector.
+
 ## 0.3.68 - Nueva identidad (firma + preview2) y URL Module 14.1.6
 
 - Play Protect mantenia marcado el paquete/firma anterior; se genera una clave nueva y se
