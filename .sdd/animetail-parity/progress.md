@@ -222,6 +222,21 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.70 - Descarga externa de vuelta en URL Module/YTDLnis con importacion
+
+- Se revierte el descargador nativo para episodios externos: esos CDN no los maneja bien
+  ExtYomi. `AnimeDownloadManager.downloadEpisodes` vuelve a mandar el enlace al URL Module, pero
+  ahora usa `ExternalPlaybackInfo.sourceUrl` (la pagina original) en vez de la URL CDN resuelta,
+  que era la que hacia fallar a YTDLnis.
+- Tras el handoff, ExtYomi vigila la carpeta publica de YTDLnis (`Download/YTDLnis`) y, cuando
+  aparece el archivo final estable, lo copia a su carpeta de descargas, crea el `.nomedia`, lo
+  registra en `AnimeDownloadCache` y borra el original. Asi el episodio queda como descargado en
+  ExtYomi. Limitacion: si el usuario cambio la carpeta de YTDLnis, la importacion no encuentra
+  el archivo (la descarga en YTDLnis si ocurre).
+- Enlaces de fotos/audio (p. ej. TikTok `/photo/...`) siguen sin soporte porque yt-dlp devuelve
+  Unsupported URL. Se evalua un modulo de imagenes aparte (gallery-dl) y audio en el lector de
+  manga; no implementado en esta version.
+
 ## 0.3.69 - Compartir URL, fotos locales y descarga externa nativa
 
 - `ExternalShareActivity` resuelve enlaces de pagina compartidos con `ExternalResolverClient`
