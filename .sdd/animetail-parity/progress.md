@@ -222,6 +222,23 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.68 - Nueva identidad (firma + preview2) y URL Module 14.1.6
+
+- Play Protect mantenia marcado el paquete/firma anterior; se genera una clave nueva y se
+  actualizan los secrets `KEYSTORE_*` del repo Preview. El preview pasa a
+  `applicationIdSuffix = ".preview2"` (`com.pepethecarton17.extyomi.preview2`) y versionCode 152.
+  La clave nueva esta en `C:\Users\1784f\.extyomi\extyomi-preview-2026.p12` con su credencial
+  local; fingerprint SHA-256 `b79a51a79bad4ac6194842babb9feb93a8db5e1a64327e3974e0986e2e4bf954`.
+- URL Module 14.1.6 (1401008) se firma con la clave nueva, usa `@mipmap/ic_local_source` (icono
+  de fuente local de ExtYomi) y vuelve al sistema normal de instalacion de extensiones: se
+  elimina el bypass a navegador/Shizuku y el forzado deja de ser especial. `Module_Extension`
+  actualiza `repo.json` al fingerprint nuevo; hay que desinstalar el 14.1.5 viejo (firma
+  distinta) antes de instalar el 14.1.6.
+- `ResolverActivity.openExtYomi` reconoce `com.pepethecarton17.extyomi.preview2`.
+- Verificado en WSA con 0.3.68 (preview2) + URL Module 14.1.6: el servicio enlaza con la firma
+  nueva, TikTok resuelve y reproduce, compartir foto abre el lector sin crash, y el APK del
+  modulo muestra icono propio (`application-icon`).
+
 ## 0.3.67 - URL Module sin instalador de la app, fotos y playback 14.1.5
 
 - Se restaura el instalador por defecto y `REQUEST_INSTALL_PACKAGES`/`REQUEST_DELETE_PACKAGES`.
