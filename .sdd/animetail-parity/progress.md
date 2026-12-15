@@ -222,6 +222,32 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.71 - Galerias imagen+audio con gallery-dl, lector multipagina y pausa de musica
+
+- URL Module 14.2.0 (versionCode 1402000) empaqueta gallery-dl 1.32.22 como zipapp Python
+  (`resolver/src/main/assets/gallery_dl.pyz`, GPL-2.0) y lo ejecuta con el Python que ya trae
+  youtubedl-android. No hay reglas por sitio: si yt-dlp falla (o solo devuelve la pista de audio
+  de un slideshow) se invoca gallery-dl, que resuelve imagenes y audio; los enlaces cortos que
+  gallery-dl devuelve como mensaje queue se siguen hasta 3 saltos. Protocolo nuevo:
+  `{"status":"ok","type":"gallery","title":...,"images":[...],"audio":[...]}`.
+- ExtYomi (`ResolvedMedia.images`, `ExternalGalleryStore`, `ExternalImageSource.getPageList`)
+  guarda la galeria por URL de pagina original y crea un manga/capitulo oculto con una
+  pagina por imagen. Se abre en el lector normal: se verifico en WSA el post de fotos de TikTok
+  con 8 imagenes navegables.
+- `ExternalGalleryAudioPlayer` reproduce en bucle la musica de la galeria mientras el capitulo
+  esta abierto; pausa al perder foco de audio o ir a segundo plano y reanuda al volver. El lector
+  muestra el mismo boton Play/Pause del AppBar (reutilizado del TTS) con textos "Pausar musica" /
+  "Reproducir musica"; verificado en WSA (pausa abandona foco, reanudar lo vuelve a pedir).
+- Enlaces directos de audio (`.mp3`, `.m4a`, `.ogg`, `.opus`, `.flac`, `.wav`, etc.) se reconocen
+  como `ExternalUrlKind.AUDIO` y se abren en el reproductor normal.
+- `.gitattributes` marca `*.pyz binary`: la primera version del tag `resolver-v14.2.0` salio con
+  el zipapp normalizado a LF; se rehizo el tag sobre el commit corregido y el APK oficial se
+  verifico (asset 1305069 bytes, `gallery_dl --version` = 1.32.22).
+- Verificado en WSA con 0.3.71 (155) + URL Module 14.2.0: compartir
+  `https://vt.tiktok.com/ZSGU47G8h/` abre ReaderActivity, muestra la imagen 1 de 8, avanza a la
+  imagen 2, y el boton de musica alterna Pausar/Reproducir con foco de audio. El modulo anterior
+  14.1.6 no entiende `type=gallery` (muestra error), por lo que hay que actualizarlo.
+
 ## 0.3.70 - Descarga externa de vuelta en URL Module/YTDLnis con importacion
 
 - Se revierte el descargador nativo para episodios externos: esos CDN no los maneja bien
