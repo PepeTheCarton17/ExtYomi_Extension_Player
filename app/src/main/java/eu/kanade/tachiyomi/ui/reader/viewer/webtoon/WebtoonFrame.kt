@@ -45,6 +45,13 @@ class WebtoonFrame(context: Context) : FrameLayout(context) {
     private val recycler: WebtoonRecyclerView?
         get() = getChildAt(0) as? WebtoonRecyclerView
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) {
+            recycler?.onViewportSizeChanged(w, h)
+        }
+    }
+
     /**
      * Dispatches a touch event to the detectors.
      */

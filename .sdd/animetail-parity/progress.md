@@ -222,6 +222,22 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.77 - Banda negra al hacer zoom en el lector webtoon
+
+- El `translationY` de `WebtoonRecyclerView` se usaba a la vez para el paneo/zoom y para el
+  desplazamiento subpixel del autoscroll. Al hacer zoom hacia fuera (`scale < 1`) el recycler
+  necesita una altura mayor (`originalHeight / scale`) y un `translationY` negativo para quedar
+  pegado arriba; cualquier arrastre o frame de autoscroll lo sobrescribia con 0 y dejaba una banda
+  negra solida en la parte superior (y a veces inferior). Ahora el offset de zoom y el del
+  autoscroll se guardan por separado y se combinan en `applyTranslation()`.
+- El cambio de altura por zoom se centraliza en `setScaleRate()` (tambien durante las animaciones)
+  y la animacion de zoom recalcula la traslacion con la escala actual, evitando saltos al salir o
+  entrar de `scale < 1`; `zoomOutDisabled` y el doble toque dejan de dejar alturas incoherentes.
+- `WebtoonFrame` avisa cambios reales del viewport (rotacion, pantalla completa, barras del
+  sistema) para actualizar `originalHeight` y recolocar el zoom, en vez de conservar la primera
+  altura medida.
+- Solo compilacion y APK; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.76 - Resolucion rapida, calidades multiples y share con estado
 
 - URL Module 14.4.0 (1404000): la resolucion ya no encadena procesos Python. Mientras yt-dlp

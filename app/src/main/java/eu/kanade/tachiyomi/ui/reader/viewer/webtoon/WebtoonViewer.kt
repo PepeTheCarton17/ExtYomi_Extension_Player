@@ -106,7 +106,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
                         // so swiping to reposition doesn't stop it.
                         RecyclerView.SCROLL_STATE_DRAGGING -> {
                             autoScrollJob?.cancel()
-                            recycler.translationY = 0f
+                            recycler.setAutoScrollOffset(0f)
                         }
                         RecyclerView.SCROLL_STATE_IDLE -> {
                             if (autoScrollEnabled && autoScrollJob?.isActive != true) {
@@ -374,9 +374,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
                 if (dy != 0 && recycler.scrollState != RecyclerView.SCROLL_STATE_SETTLING) {
                     recycler.scrollBy(0, dy)
                 }
-                if (!recycler.isZoomingNow) {
-                    recycler.translationY = -remainder
-                }
+                recycler.setAutoScrollOffset(-remainder)
             }
         }
     }
@@ -385,7 +383,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         autoScrollEnabled = false
         autoScrollJob?.cancel()
         autoScrollJob = null
-        recycler.translationY = 0f
+        recycler.setAutoScrollOffset(0f)
     }
 
     /**

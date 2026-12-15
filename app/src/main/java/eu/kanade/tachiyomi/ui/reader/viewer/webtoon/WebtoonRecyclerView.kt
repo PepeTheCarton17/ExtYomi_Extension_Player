@@ -24,9 +24,6 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 ) : RecyclerView(context, attrs, defStyle) {
 
     private var isZooming = false
-
-    /** Whether the user is currently pinch-zooming; autoscroll must not offset the view then. */
-    val isZoomingNow: Boolean get() = isZooming
     private var atLastPosition = false
     private var atFirstPosition = false
     private var halfWidth = 0
@@ -37,11 +34,19 @@ class WebtoonRecyclerView @JvmOverloads constructor(
     private var firstVisibleItemPosition = 0
     private var lastVisibleItemPosition = 0
     private var currentScale = DEFAULT_RATE
+
+    // Zoom pan and the sub-pixel auto-scroll shift are kept apart. Both end up in translationY,
+    // but auto-scroll must never overwrite the pan/offset needed while zoomed (which used to
+    // leave a solid black band at the top when zoomed out or while auto-scrolling).
+    private var zoomOffsetX = 0f
+    private var zoomOffsetY = 0f
+    private var autoScrollOffset = 0f
+
     var zoomOutDisabled = false
         set(value) {
             field = value
             if (value && currentScale < DEFAULT_RATE) {
-                zoom(currentScale, DEFAULT_RATE, x, 0f, y, 0f)
+                zoom(currentScale, DEFAULT_RATE, zoomOffsetX, 0f, zoomOffsetY, 0f)
             }
         }
     private val minRate
@@ -56,13 +61,52 @@ class WebtoonRecyclerView @JvmOverloads constructor(
     var longTapListener: ((MotionEvent) -> Boolean)? = null
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        halfWidth = MeasureSpec.getSize(widthSpec) / 2
-        halfHeight = MeasureSpec.getSize(heightSpec) / 2
-        if (!heightSet) {
-            originalHeight = MeasureSpec.getSize(heightSpec)
+        val width = MeasureSpec.getSize(widthSpec)
+        val height = MeasureSpec.getSize(heightSpec)
+        halfWidth = width / 2
+        halfHeight = height / 2
+        if ((!heightSet || currentScale == DEFAULT_RATE) && height > 0) {
+            originalHeight = height
             heightSet = true
         }
         super.onMeasure(widthSpec, heightSpec)
+    }
+
+    /**
+     * Called by the frame when the viewport changes (rotation, fullscreen/system bar changes).
+     * `originalHeight` must follow the real viewport instead of the artificial taller layout used
+     * while zoomed out, otherwise the zoom offset would leave a black band at the top or bottom.
+     */
+    fun onViewportSizeChanged(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        halfWidth = width / 2
+        originalHeight = height
+        heightSet = true
+        if (currentScale != DEFAULT_RATE) {
+            setScaleRate(currentScale)
+            zoomOffsetX = getPositionX(zoomOffsetX)
+            zoomOffsetY = getPositionY(zoomOffsetY)
+            applyTranslation()
+        } else {
+            halfHeight = height / 2
+            val lpHeight = layoutParams?.height ?: 0
+            if (lpHeight > 0 && lpHeight != height) {
+                layoutParams.height = height
+                requestLayout()
+            }
+            applyTranslation()
+        }
+    }
+
+    /** Applies the fractional auto-scroll offset without touching the current zoom pan. */
+    fun setAutoScrollOffset(offset: Float) {
+        autoScrollOffset = offset
+        applyTranslation()
+    }
+
+    private fun applyTranslation() {
+        translationX = zoomOffsetX
+        translationY = zoomOffsetY + autoScrollOffset
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -112,25 +156,27 @@ class WebtoonRecyclerView @JvmOverloads constructor(
         toY: Float,
     ) {
         isZooming = true
-        val animatorSet = AnimatorSet()
-        val translationXAnimator = ValueAnimator.ofFloat(fromX, toX)
-        translationXAnimator.addUpdateListener { animation -> x = animation.animatedValue as Float }
-
-        val translationYAnimator = ValueAnimator.ofFloat(fromY, toY)
-        translationYAnimator.addUpdateListener { animation -> y = animation.animatedValue as Float }
-
-        val scaleAnimator = ValueAnimator.ofFloat(fromRate, toRate)
-        scaleAnimator.addUpdateListener { animation ->
-            currentScale = animation.animatedValue as Float
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.addUpdateListener { animation ->
+            val fraction = animation.animatedValue as Float
+            currentScale = fromRate + (toRate - fromRate) * fraction
             setScaleRate(currentScale)
+            val targetX = fromX + (toX - fromX) * fraction
+            val targetY = fromY + (toY - fromY) * fraction
+            zoomOffsetX = getPositionX(targetX)
+            zoomOffsetY = getPositionY(targetY)
+            applyTranslation()
         }
-        animatorSet.playTogether(translationXAnimator, translationYAnimator, scaleAnimator)
-        animatorSet.duration = ANIMATOR_DURATION_TIME.toLong()
-        animatorSet.interpolator = DecelerateInterpolator()
-        animatorSet.start()
-        animatorSet.doOnEnd {
+        animator.duration = ANIMATOR_DURATION_TIME.toLong()
+        animator.interpolator = DecelerateInterpolator()
+        animator.start()
+        animator.doOnEnd {
             isZooming = false
             currentScale = toRate
+            setScaleRate(currentScale)
+            zoomOffsetX = getPositionX(toX)
+            zoomOffsetY = getPositionY(toY)
+            applyTranslation()
         }
     }
 
@@ -142,23 +188,25 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
         if (velocityX != 0) {
             val dx = distanceTimeFactor * velocityX / 2
-            val newX = getPositionX(x + dx)
-            val translationXAnimator = ValueAnimator.ofFloat(x, newX)
+            val newX = getPositionX(zoomOffsetX + dx)
+            val translationXAnimator = ValueAnimator.ofFloat(zoomOffsetX, newX)
             translationXAnimator.addUpdateListener { animation ->
-                x = getPositionX(
+                zoomOffsetX = getPositionX(
                     animation.animatedValue as Float,
                 )
+                applyTranslation()
             }
             animatorSet.play(translationXAnimator)
         }
         if (velocityY != 0 && (atFirstPosition || atLastPosition)) {
             val dy = distanceTimeFactor * velocityY / 2
-            val newY = getPositionY(y + dy)
-            val translationYAnimator = ValueAnimator.ofFloat(y, newY)
+            val newY = getPositionY(zoomOffsetY + dy)
+            val translationYAnimator = ValueAnimator.ofFloat(zoomOffsetY, newY)
             translationYAnimator.addUpdateListener { animation ->
-                y = getPositionY(
+                zoomOffsetY = getPositionY(
                     animation.animatedValue as Float,
                 )
+                applyTranslation()
             }
             animatorSet.play(translationYAnimator)
         }
@@ -172,16 +220,32 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
     private fun zoomScrollBy(dx: Int, dy: Int) {
         if (dx != 0) {
-            x = getPositionX(x + dx)
+            zoomOffsetX = getPositionX(zoomOffsetX + dx)
         }
         if (dy != 0) {
-            y = getPositionY(y + dy)
+            zoomOffsetY = getPositionY(zoomOffsetY + dy)
+        }
+        if (dx != 0 || dy != 0) {
+            applyTranslation()
         }
     }
 
     private fun setScaleRate(rate: Float) {
         scaleX = rate
         scaleY = rate
+        if (originalHeight <= 0) return
+        val targetHeight = if (rate < 1f) {
+            (originalHeight / rate).toInt()
+        } else {
+            originalHeight
+        }
+        if (targetHeight <= 0) return
+        halfHeight = targetHeight / 2
+        val lp = layoutParams ?: return
+        if (lp.height != targetHeight) {
+            lp.height = targetHeight
+            requestLayout()
+        }
     }
 
     fun onScale(scaleFactor: Float) {
@@ -193,22 +257,14 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
         setScaleRate(currentScale)
 
-        layoutParams.height = if (currentScale < 1) {
-            (originalHeight / currentScale).toInt()
-        } else {
-            originalHeight
-        }
-        halfHeight = layoutParams.height / 2
-
         if (currentScale != DEFAULT_RATE) {
-            x = getPositionX(x)
-            y = getPositionY(y)
+            zoomOffsetX = getPositionX(zoomOffsetX)
+            zoomOffsetY = getPositionY(zoomOffsetY)
         } else {
-            x = 0f
-            y = 0f
+            zoomOffsetX = 0f
+            zoomOffsetY = 0f
         }
-
-        requestLayout()
+        applyTranslation()
     }
 
     fun onScaleBegin() {
@@ -219,7 +275,7 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
     fun onScaleEnd() {
         if (scaleX < minRate) {
-            zoom(currentScale, minRate, x, 0f, y, 0f)
+            zoom(currentScale, minRate, zoomOffsetX, 0f, zoomOffsetY, 0f)
         }
     }
 
@@ -237,11 +293,8 @@ class WebtoonRecyclerView @JvmOverloads constructor(
 
         fun onDoubleTapConfirmed(ev: MotionEvent) {
             if (!isZooming && doubleTapZoom) {
-                if (scaleX != DEFAULT_RATE) {
-                    zoom(currentScale, DEFAULT_RATE, x, 0f, y, 0f)
-                    layoutParams.height = originalHeight
-                    halfHeight = layoutParams.height / 2
-                    requestLayout()
+                if (currentScale != DEFAULT_RATE) {
+                    zoom(currentScale, DEFAULT_RATE, zoomOffsetX, 0f, zoomOffsetY, 0f)
                 } else {
                     val toScale = 2f
                     val toX = (halfWidth - ev.x) * (toScale - 1)
