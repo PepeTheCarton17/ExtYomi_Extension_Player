@@ -267,7 +267,7 @@ object ExternalPlayback {
                     missing += index to Episode.create().copy(
                         animeId = anime.id,
                         url = item.url,
-                        name = itemTitle ?: "${baseTitle} ${index + 1}",
+                        name = itemTitle ?: "$baseTitle ${index + 1}",
                         dateFetch = now,
                         dateUpload = now,
                         episodeNumber = (index + 1).toDouble(),

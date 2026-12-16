@@ -55,10 +55,11 @@ class MangaExtensionRepoRestorer(
             signingKeyFingerprint = backupRepo.signingKeyFingerprint,
         )
         val rowsToDelete = dbRepos.filter { repo ->
-            repo.baseUrl != canonicalBase && (
-                ExtensionRepoUrl.normalize(repo.baseUrl) == canonicalBase ||
-                    repo.signingKeyFingerprint == backupRepo.signingKeyFingerprint
-            )
+            repo.baseUrl != canonicalBase &&
+                (
+                    ExtensionRepoUrl.normalize(repo.baseUrl) == canonicalBase ||
+                        repo.signingKeyFingerprint == backupRepo.signingKeyFingerprint
+                    )
         }
         rowsToDelete.forEach { repository.deleteRepo(it.baseUrl) }
         repository.upsertRepo(canonicalRepo)

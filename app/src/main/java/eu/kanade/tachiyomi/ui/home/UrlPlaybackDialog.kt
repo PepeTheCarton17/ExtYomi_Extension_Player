@@ -269,13 +269,15 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
                         onClick = {
                             mixedChoice = null
                             onDismiss()
-                            MainActivity.startPlayerActivity(
-                                context = context,
-                                animeId = choice.playlist.animeId,
-                                episodeId = choice.playlist.episodeId,
-                                extPlayer = false,
-                                position = choice.playlist.positionMs,
-                            )
+                            scope.launch {
+                                MainActivity.startPlayerActivity(
+                                    context = context,
+                                    animeId = choice.playlist.animeId,
+                                    episodeId = choice.playlist.episodeId,
+                                    extPlayer = false,
+                                    position = choice.playlist.positionMs,
+                                )
+                            }
                         },
                     ) {
                         Text(stringResource(AYMR.strings.external_share_open_video))
