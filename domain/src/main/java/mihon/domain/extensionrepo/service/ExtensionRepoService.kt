@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 
@@ -19,13 +20,15 @@ class ExtensionRepoService(
     suspend fun fetchRepoDetails(
         repo: String,
     ): ExtensionRepo? {
+        val baseUrl = ExtensionRepoUrl.normalize(repo)
+        if (baseUrl.isBlank()) return null
         return withIOContext {
             try {
                 with(json) {
-                    client.newCall(GET("$repo/repo.json"))
+                    client.newCall(GET("$baseUrl/repo.json"))
                         .awaitSuccess()
                         .parseAs<ExtensionRepoMetaDto>()
-                        .toExtensionRepo(baseUrl = repo)
+                        .toExtensionRepo(baseUrl = baseUrl)
                 }
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to fetch repo details" }

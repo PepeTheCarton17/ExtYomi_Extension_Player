@@ -519,6 +519,13 @@
     <string name="unknown_author">Autor desconocido</string>
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
+    <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_78_1">Nuevo historial de cambios: después de cada actualización, la aplicación muestra las novedades en tu idioma.</string>
+    <string name="changelog_0_3_78_2">Biblioteca: al seleccionar uno o varios elementos, las acciones disponibles aparecen ahora automáticamente como una lista vertical cuando el modo lista está activado, sin el botón \"Más\".</string>
+    <string name="changelog_0_3_78_3">Ajustes &gt; Explorar: el contador de repositorios de extensiones de novela ahora incluye todos los formatos de repositorio de novela compatibles.</string>
+    <string name="changelog_0_3_78_4">Repositorios: al copiar y al hacer copias de seguridad o restaurar se conservan exactamente la URL y el formato del repositorio (index.min.json, index.json, index.pb); además se reparan los repositorios antiguos duplicados o mal formados y se verifican los repositorios .pb antes de añadirlos.</string>
+    <string name="changelog_0_3_78_5">Enlaces de novela y X: mejoras en el módulo de URL para publicaciones con varios vídeos, publicaciones con imágenes y vídeo, y publicaciones de X/Twitter con restricción de edad. Si una publicación tiene imágenes y vídeo, puedes elegir entre abrir las imágenes o reproducir el vídeo.</string>
+    <string name="changelog_0_3_77_1">Corregida la banda negra en la parte superior e inferior del lector de webtoon al hacer zoom y desplazarse automáticamente.</string>
     <string name="download_insufficient_space">No se pudo descargar ningún capítulo, queda muy poco espacio</string>
     <string name="action_global_search_query">Buscar por «%1$s» en todas las fuentes</string>
     <string name="pref_category_reading_mode">Modo de lectura</string>

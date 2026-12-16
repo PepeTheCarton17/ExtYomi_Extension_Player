@@ -23,6 +23,10 @@ sealed interface ExternalShareUiState {
     data object Idle : ExternalShareUiState
     data class Resolving(val label: String? = null) : ExternalShareUiState
     data class Error(val message: String, val label: String? = null) : ExternalShareUiState
+    data class Choose(
+        val label: String?,
+        val mixed: ExternalShareTarget.Mixed,
+    ) : ExternalShareUiState
 }
 
 /**
@@ -36,9 +40,43 @@ fun ExternalShareStatusDialog(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenImages: () -> Unit = {},
+    onOpenVideo: () -> Unit = {},
 ) {
     when (state) {
         ExternalShareUiState.Idle -> Unit
+        is ExternalShareUiState.Choose -> {
+            val label = state.label?.takeIf { it.isNotBlank() }
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text(stringResource(AYMR.strings.external_share_mixed_title)) },
+                text = {
+                    if (label != null) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
+                        TextButton(onClick = onOpenImages) {
+                            Text(stringResource(AYMR.strings.external_share_open_images))
+                        }
+                        TextButton(onClick = onOpenVideo) {
+                            Text(stringResource(AYMR.strings.external_share_open_video))
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
         is ExternalShareUiState.Resolving -> AlertDialog(
             onDismissRequest = {},
             title = { Text(stringResource(AYMR.strings.external_share_resolving_title)) },

@@ -33,10 +33,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -85,7 +82,6 @@ import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
-import eu.kanade.tachiyomi.data.updater.RELEASE_URL
 import eu.kanade.tachiyomi.extension.anime.api.AnimeExtensionApi
 import eu.kanade.tachiyomi.extension.manga.api.MangaExtensionApi
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -113,7 +109,6 @@ import eu.kanade.tachiyomi.ui.player.external.PendingExternalShare
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
-import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
@@ -133,11 +128,12 @@ import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import mihon.core.migration.Migrator
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.release.interactor.GetApplicationRelease
-import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
@@ -149,6 +145,7 @@ class MainActivity : BaseActivity() {
 
     private val libraryPreferences: LibraryPreferences by injectLazy()
     private val preferences: BasePreferences by injectLazy()
+    private val preferenceStore: PreferenceStore by injectLazy()
 
     private val animeDownloadCache: AnimeDownloadCache by injectLazy()
     private val downloadCache: MangaDownloadCache by injectLazy()
@@ -180,7 +177,7 @@ class MainActivity : BaseActivity() {
 
         super.onCreate(savedInstanceState)
 
-        val didMigration = Migrator.awaitAndRelease()
+        Migrator.awaitAndRelease()
 
         // Do not let the launcher create a new activity http://stackoverflow.com/questions/16283079
         if (!isTaskRoot) {
@@ -321,24 +318,26 @@ class MainActivity : BaseActivity() {
                     ShowOnboarding()
                 }
 
-                var showChangelog by remember { mutableStateOf(didMigration && !BuildConfig.DEBUG) }
+                val lastShownChangelogPreference = remember {
+                    preferenceStore.getInt(
+                        Preference.appStateKey("last_shown_changelog_version_code"),
+                        0,
+                    )
+                }
+                val initialChangelogVersion = remember { lastShownChangelogPreference.get() }
+                var showChangelog by remember {
+                    mutableStateOf(
+                        !BuildConfig.DEBUG &&
+                            initialChangelogVersion < BuildConfig.VERSION_CODE &&
+                            AppChangelog.changesSince(initialChangelogVersion).isNotEmpty(),
+                    )
+                }
                 if (showChangelog) {
-                    AlertDialog(
-                        onDismissRequest = { showChangelog = false },
-                        title = {
-                            Text(
-                                text = stringResource(MR.strings.updated_version, BuildConfig.VERSION_NAME),
-                            )
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { openInBrowser(RELEASE_URL) }) {
-                                Text(text = stringResource(MR.strings.whats_new))
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { showChangelog = false }) {
-                                Text(text = stringResource(MR.strings.action_ok))
-                            }
+                    AppChangelogDialog(
+                        entries = AppChangelog.changesSince(initialChangelogVersion),
+                        onDismiss = {
+                            lastShownChangelogPreference.set(BuildConfig.VERSION_CODE)
+                            showChangelog = false
                         },
                     )
                 }
@@ -349,6 +348,8 @@ class MainActivity : BaseActivity() {
                     onCancel = ::cancelExternalShare,
                     onRetry = ::retryExternalShare,
                     onDismiss = ::dismissExternalShareError,
+                    onOpenImages = { openMixedExternalShare(openImages = true) },
+                    onOpenVideo = { openMixedExternalShare(openImages = false) },
                 )
             }
         }
@@ -437,39 +438,11 @@ class MainActivity : BaseActivity() {
                     externalShareState.value = ExternalShareUiState.Idle
                     return@launch
                 }
-                when (target) {
-                    is ExternalShareTarget.Anime -> {
-                        HomeScreen.openTab(HomeScreen.Tab.AnimeLib(target.animeId))
-                        delay(SHARE_TAB_SETTLE_MS)
-                        if (token != externalShareToken) return@launch
-                        externalShareState.value = ExternalShareUiState.Idle
-                        startPlayerActivity(
-                            context = this@MainActivity,
-                            animeId = target.animeId,
-                            episodeId = target.episodeId,
-                            extPlayer = false,
-                            position = target.positionMs,
-                        )
-                    }
-                    is ExternalShareTarget.Manga -> {
-                        HomeScreen.openTab(HomeScreen.Tab.Library(target.mangaId))
-                        delay(SHARE_TAB_SETTLE_MS)
-                        if (token != externalShareToken) return@launch
-                        externalShareState.value = ExternalShareUiState.Idle
-                        startActivity(
-                            ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
-                        )
-                    }
-                    is ExternalShareTarget.Novel -> {
-                        HomeScreen.openTab(HomeScreen.Tab.NovelLib(target.mangaId))
-                        delay(SHARE_TAB_SETTLE_MS)
-                        if (token != externalShareToken) return@launch
-                        externalShareState.value = ExternalShareUiState.Idle
-                        startActivity(
-                            ReaderActivity.newIntent(this@MainActivity, target.mangaId, target.chapterId),
-                        )
-                    }
+                if (target is ExternalShareTarget.Mixed) {
+                    externalShareState.value = ExternalShareUiState.Choose(label, target)
+                    return@launch
                 }
+                openExternalShareTarget(target, token)
             } catch (e: CancellationException) {
                 if (token == externalShareToken) {
                     externalShareState.value = ExternalShareUiState.Idle
@@ -483,6 +456,70 @@ class MainActivity : BaseActivity() {
             } finally {
                 if (lastExternalShare !== pending) {
                     closeExternalShare(pending)
+                }
+            }
+        }
+    }
+
+    private suspend fun openExternalShareTarget(target: ExternalShareTarget, token: Long) {
+        when (target) {
+            is ExternalShareTarget.Anime -> {
+                HomeScreen.openTab(HomeScreen.Tab.AnimeLib(target.animeId))
+                delay(SHARE_TAB_SETTLE_MS)
+                if (token != externalShareToken) return
+                externalShareState.value = ExternalShareUiState.Idle
+                startPlayerActivity(
+                    context = this,
+                    animeId = target.animeId,
+                    episodeId = target.episodeId,
+                    extPlayer = false,
+                    position = target.positionMs,
+                )
+            }
+            is ExternalShareTarget.Manga -> {
+                HomeScreen.openTab(HomeScreen.Tab.Library(target.mangaId))
+                delay(SHARE_TAB_SETTLE_MS)
+                if (token != externalShareToken) return
+                externalShareState.value = ExternalShareUiState.Idle
+                startActivity(
+                    ReaderActivity.newIntent(this, target.mangaId, target.chapterId),
+                )
+            }
+            is ExternalShareTarget.Novel -> {
+                HomeScreen.openTab(HomeScreen.Tab.NovelLib(target.mangaId))
+                delay(SHARE_TAB_SETTLE_MS)
+                if (token != externalShareToken) return
+                externalShareState.value = ExternalShareUiState.Idle
+                startActivity(
+                    ReaderActivity.newIntent(this, target.mangaId, target.chapterId),
+                )
+            }
+            is ExternalShareTarget.Mixed -> Unit
+        }
+    }
+
+    private fun openMixedExternalShare(openImages: Boolean) {
+        val state = externalShareState.value as? ExternalShareUiState.Choose ?: return
+        val target = state.mixed
+        val chosen = if (openImages) {
+            ExternalShareTarget.Manga(target.mangaId, target.chapterId)
+        } else {
+            ExternalShareTarget.Anime(target.animeId, target.episodeId, null)
+        }
+        externalShareToken++
+        val token = externalShareToken
+        externalShareState.value = ExternalShareUiState.Idle
+        if (externalShareNavigator == null) return
+        lifecycleScope.launch {
+            try {
+                openExternalShareTarget(chosen, token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (token == externalShareToken) {
+                    val message = e.message?.takeIf { it.isNotBlank() }
+                        ?: this@MainActivity.stringResource(AYMR.strings.url_player_error)
+                    externalShareState.value = ExternalShareUiState.Error(message, state.label)
                 }
             }
         }

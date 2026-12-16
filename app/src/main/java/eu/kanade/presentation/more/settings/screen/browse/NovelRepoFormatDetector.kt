@@ -1,5 +1,6 @@
 package eu.kanade.presentation.more.settings.screen.browse
 
+import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.novelplugin.NovelNetworkPolicy
@@ -36,8 +37,9 @@ internal data class DetectedNovelRepo(
  * Detects what kind of novel repository a URL points at.
  *
  * The formats overlap heavily (all of them publish a JSON index), so the decision is based on the
- * shape of the first entry rather than on the file name alone. URL suffixes are used as a fallback
- * for protobuf indexes and for repos whose index cannot be fetched without following redirects.
+ * shape of the first entry rather than on the file name alone. Protobuf indexes are only accepted
+ * once fetched and verified as binary; URL suffixes are a fallback for JavaScript repos whose index
+ * cannot be fetched without following redirects.
  */
 internal object NovelRepoFormatDetector {
 
@@ -112,7 +114,9 @@ internal object NovelRepoFormatDetector {
         val uri = runCatching { URI(url) }.getOrNull() ?: return NovelRepoKind.UNKNOWN
         if (uri.scheme?.lowercase() !in setOf("http", "https")) return NovelRepoKind.UNKNOWN
         if (uri.userInfo != null) return NovelRepoKind.UNKNOWN
-        if (url.endsWith(".pb", ignoreCase = true)) return NovelRepoKind.APK
+        if (url.substringBefore('#').substringBefore('?').trimEnd('/').endsWith(".pb", ignoreCase = true)) {
+            return fetchProtoBufKind(client, url)
+        }
 
         val body = client.newCall(GET(url)).awaitSuccess().use { response ->
             response.peekBody(MAX_INDEX_BYTES).string()
@@ -151,18 +155,47 @@ internal object NovelRepoFormatDetector {
         }
     }
 
+    private suspend fun fetchProtoBufKind(
+        client: OkHttpClient,
+        url: String,
+    ): NovelRepoKind {
+        return try {
+            client.newCall(GET(url)).awaitSuccess().use { response ->
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if ("html" in contentType || "json" in contentType) {
+                    return@use NovelRepoKind.UNKNOWN
+                }
+                val bytes = response.peekBody(MAX_INDEX_BYTES)
+                    .source()
+                    .decompressIfGzipped()
+                    .use { it.readByteArray() }
+                if (looksLikeProtoBuf(bytes)) NovelRepoKind.APK else NovelRepoKind.UNKNOWN
+            }
+        } catch (e: Exception) {
+            NovelRepoKind.UNKNOWN
+        }
+    }
+
+    private fun looksLikeProtoBuf(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        val prefix = bytes.copyOfRange(0, minOf(bytes.size, 256))
+            .decodeToString()
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        if (prefix.isEmpty()) return false
+        return prefix.first() != '<' && prefix.first() != '{' && prefix.first() != '['
+    }
+
     private fun kindFromUrl(url: String): NovelRepoKind {
         val lower = url.lowercase()
         return when {
-            // Protobuf indexes are binary, so the suffix is the only cheap signal.
-            lower.endsWith(".pb") -> NovelRepoKind.APK
             // A JS index is safe to accept even if this particular fetch failed: the manager will
             // show the repository error and retry on refresh.
             "novel_index.json" in lower -> NovelRepoKind.MANGAYOMI
             "js-index" in lower -> NovelRepoKind.IREADER
             "plugins.min.json" in lower || ".dist/" in lower -> NovelRepoKind.LNREADER_JS
-            // Do not add an APK repo whose JSON index could not be fetched; that would create a
-            // dead entry in the extension list with no useful error.
+            // Do not add an APK repo whose index could not be fetched; that would create a
+            // dead entry in the extension list with no useful error. Protobuf indexes are only
+            // accepted after fetchProtoBufKind verifies the body looks binary.
             else -> NovelRepoKind.UNKNOWN
         }
     }

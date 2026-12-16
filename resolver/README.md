@@ -9,22 +9,38 @@ gallery-dl, Python or FFmpeg code; it only binds to this module's exported servi
 - Action: `com.pepethecarton17.extyomi.resolver.RESOLVE`
 - Protocol: `Messenger`; send `MSG_RESOLVE` (1) with the URL in the `url` extra and a
   `replyTo` messenger. The reply is `MSG_RESULT` (2) with a JSON string in the `json` extra:
-  - Video: `{"status":"ok","url":"...","title":"...","ext":"mp4","duration":0,"headers":{...},"audio":[{"url":"...","lang":"Audio"}]}`
-  - Gallery (images + optional music): `{"status":"ok","type":"gallery","title":"...","images":["..."],"audio":[{"url":"...","lang":"Audio"}]}`
+  - Video: `{"status":"ok","url":"...","title":"...","ext":"mp4","duration":0,"headers":{...},"audio":[{"url":"...","lang":"Audio"}]}` (optional `thumbnail` and `qualities`).
+  - Multi-video playlist: `{"status":"ok","type":"playlist","title":"...","items":[ITEM,...]}` where each `ITEM` has the video fields without `status` (`url`, `title`, `ext`, `duration`, optional `headers`/`thumbnail`/`audio`/`qualities`). The first item's `url`, `ext`, `headers`, `audio`, `thumbnail` and `qualities` are also copied to the playlist root for older clients.
+  - Gallery: `{"status":"ok","type":"gallery","title":"...","images":["..."],"videos":[ITEM,...],"audio":[{"url":"...","lang":"Audio"}],"thumbnail":"..."}`. `images` is always present; `videos` (ITEM objects, same shape as playlist items) and `audio` are optional.
   - Error: `{"status":"error","message":"..."}`.
 
   `audio` on a video is optional and is only sent when yt-dlp returns a video-only +
-  audio-only pair; ExtYomi adds it as an external audio track.
+  audio-only pair; ExtYomi adds it as an external audio track. `qualities` is optional and only
+  sent when more than one quality is available.
 - `thumbnail` is optional and carries a cover image URL for resolved videos and galleries.
-- yt-dlp handles video pages. When yt-dlp rejects a URL (or only returns the music track of a
-  photo slideshow), the module runs gallery-dl inside the same Python runtime (bundled as the
+- yt-dlp handles video pages. All JSON objects emitted by `--dump-json` are parsed: multiple
+  per-entry objects and playlist objects with an `entries` array both flatten into video items,
+  producing a playlist response when there is more than one video and the single-video response
+  when there is one. When yt-dlp rejects a URL (or only returns the music track of a photo
+  slideshow), the module runs gallery-dl inside the same Python runtime (bundled as the
   `gallery_dl.pyz` asset) to extract image/audio galleries. Short links that gallery-dl reports
   as queue/redirect messages are followed once.
+- X/Twitter (x.com and twitter.com, including www/mobile subdomains) gets extra fallbacks: if the
+  first yt-dlp attempt fails (age-restricted/sensitive/auth/no video), it is retried with
+  `--extractor-args twitter:api=syndication` using the same cookies and cancellation. If that also
+  fails, the module queries the public embed metadata endpoint `api.vxtwitter.com` for the status
+  id, which still exposes media of many age-restricted/sensitive posts (and never downloads
+  media). When yt-dlp succeeds with videos, the same metadata check detects mixed image+video
+  posts and returns a gallery with `images` plus the yt-dlp videos as `videos` ITEMs; if the
+  metadata endpoint is unavailable, gallery-dl is used as the merge fallback. If no images are
+  found, the yt-dlp single/playlist result is returned unchanged.
 - Share/redirect links are also followed with a generic HTTP GET (crawler/browser user agent);
   gallery-dl is retried on the canonical URL, then OpenGraph `og:image`/`og:title` is used as a
   single-image fallback. Posts mixing image-carousel entries with videos are handled by running
   yt-dlp with `--ignore-no-formats-error`: entries without playable formats become gallery images
-  from their thumbnail URL. Resolve never downloads media.
+  from their thumbnail URL while video entries are kept as gallery `videos`. Gallery results with
+  videos but no images return the single-video/playlist shape instead of a gallery. Resolve never
+  downloads media.
 - `MSG_DOWNLOAD` (3) with the URL in `url` and an optional `ParcelFileDescriptor` in `fd`:
   downloads with yt-dlp + bundled FFmpeg (video+audio up to 720p, merged to MP4) into the module
   cache and copies the file into the descriptor; replies `{"status":"ok","ext":"mp4"}` or an

@@ -2,6 +2,7 @@ package eu.kanade.domain.source.service
 
 import eu.kanade.domain.source.interactor.SetMigrateSorting
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getAndSet
@@ -89,14 +90,27 @@ class SourcePreferences(
     )
 
     fun rememberRepoSourceUrl(baseUrl: String, sourceUrl: String) {
-        repoSourceUrls().getAndSet { it + (baseUrl to sourceUrl) }
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        if (key.isEmpty()) return
+        repoSourceUrls().getAndSet { it + (key to sourceUrl.trim()) }
     }
 
-    fun repoSourceUrl(baseUrl: String): String? = repoSourceUrls().get()[baseUrl]
+    fun repoSourceUrl(baseUrl: String): String? {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        val urls = repoSourceUrls().get()
+        return urls[key] ?: urls[baseUrl] ?: urls[baseUrl.trim()]
+    }
 
     /** Records the index a repo actually served, without overwriting the URL the user pasted. */
     fun rememberRepoSourceUrlIfAbsent(baseUrl: String, sourceUrl: String) {
         if (repoSourceUrl(baseUrl) == null) rememberRepoSourceUrl(baseUrl, sourceUrl)
+    }
+
+    /** Raw map snapshot for migrations that need to canonicalize keys and dedupe collisions. */
+    fun snapshotRepoSourceUrls(): Map<String, String> = repoSourceUrls().get()
+
+    fun replaceRepoSourceUrls(urls: Map<String, String>) {
+        repoSourceUrls().set(urls)
     }
 
     // Per-source hoster priority overrides. The value is the comma separated keyword list, the
@@ -146,7 +160,9 @@ class SourcePreferences(
     }
 
     fun forgetRepoSourceUrl(baseUrl: String) {
-        repoSourceUrls().getAndSet { it - baseUrl }
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        val trimmed = baseUrl.trim()
+        repoSourceUrls().getAndSet { it - key - trimmed - baseUrl }
     }
 
     private fun encodeUrlPart(value: String): String = URLEncoder.encode(value, "UTF-8")

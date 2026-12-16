@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mihon.domain.extensionrepo.anime.repository.AnimeExtensionRepoRepository
 import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -23,12 +24,7 @@ internal object DeviceSyncRepoLock {
 }
 
 /** Same normalization the repo screens use, so a pasted index URL and its base are one URL. */
-internal fun normalizeRepoUrl(url: String): String = url.trim()
-    .trimEnd('/')
-    .removeSuffix("/index.min.json")
-    .removeSuffix("/index.json")
-    .removeSuffix("/index.pb")
-    .trimEnd('/')
+internal fun normalizeRepoUrl(url: String): String = ExtensionRepoUrl.normalize(url)
 
 /** The two events of one local edit. Both travel even when one of the URL lists is empty. */
 internal data class DeviceSyncRepoChange(

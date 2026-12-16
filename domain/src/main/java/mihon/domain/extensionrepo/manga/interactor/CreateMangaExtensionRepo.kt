@@ -4,6 +4,7 @@ import logcat.LogPriority
 import mihon.domain.extensionrepo.exception.SaveExtensionRepoException
 import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import mihon.domain.extensionrepo.service.ExtensionRepoService
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.system.logcat
@@ -15,15 +16,12 @@ class CreateMangaExtensionRepo(
     suspend fun await(repoUrl: String): Result {
         // Accept the repo base URL, or a URL pointing at the index file
         // (index.min.json / index.json / index.pb), normalizing to the base.
-        val baseUrl = repoUrl.toHttpUrlOrNull()
+        val validatedUrl = repoUrl.toHttpUrlOrNull()
             ?.takeIf { it.scheme == "https" }
             ?.toString()
-            ?.trimEnd('/')
-            ?.removeSuffix("/index.min.json")
-            ?.removeSuffix("/index.json")
-            ?.removeSuffix("/index.pb")
-            ?.trimEnd('/')
             ?: return Result.InvalidUrl
+        val baseUrl = ExtensionRepoUrl.normalize(validatedUrl)
+        if (baseUrl.isBlank()) return Result.InvalidUrl
 
         return service.fetchRepoDetails(baseUrl)?.let { insert(it) } ?: Result.InvalidUrl
     }

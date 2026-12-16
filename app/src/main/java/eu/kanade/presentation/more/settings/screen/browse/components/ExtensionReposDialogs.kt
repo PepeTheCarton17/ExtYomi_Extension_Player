@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
+import eu.kanade.presentation.more.settings.screen.browse.repoBaseUrl
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.coroutines.delay
 import mihon.domain.extensionrepo.model.ExtensionRepo
@@ -34,15 +35,19 @@ fun ExtensionRepoCreateDialog(
     var name by remember { mutableStateOf("") }
 
     val focusRequester = remember { FocusRequester() }
-    val nameAlreadyExists = remember(name) { repoUrls.contains(name) }
+    val trimmedName = name.trim()
+    val nameAlreadyExists = remember(name, repoUrls) {
+        val canonical = repoBaseUrl(trimmedName)
+        canonical.isNotEmpty() && repoUrls.any { repoBaseUrl(it) == canonical }
+    }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             TextButton(
-                enabled = name.isNotEmpty() && !nameAlreadyExists,
+                enabled = trimmedName.isNotEmpty() && !nameAlreadyExists,
                 onClick = {
-                    onCreate(name)
+                    onCreate(trimmedName)
                     onDismissRequest()
                 },
             ) {
@@ -70,14 +75,14 @@ fun ExtensionRepoCreateDialog(
                         Text(text = stringResource(MR.strings.label_add_repo_input))
                     },
                     supportingText = {
-                        val msgRes = if (name.isNotEmpty() && nameAlreadyExists) {
+                        val msgRes = if (trimmedName.isNotEmpty() && nameAlreadyExists) {
                             MR.strings.error_repo_exists
                         } else {
                             MR.strings.information_required_plain
                         }
                         Text(text = stringResource(msgRes))
                     },
-                    isError = name.isNotEmpty() && nameAlreadyExists,
+                    isError = trimmedName.isNotEmpty() && nameAlreadyExists,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     singleLine = true,
                 )

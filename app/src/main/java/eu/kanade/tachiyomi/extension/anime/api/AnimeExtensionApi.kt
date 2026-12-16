@@ -22,6 +22,7 @@ import logcat.LogPriority
 import mihon.domain.extensionrepo.anime.interactor.GetAnimeExtensionRepo
 import mihon.domain.extensionrepo.anime.interactor.UpdateAnimeExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.lang.withIOContext
@@ -56,7 +57,8 @@ internal class AnimeExtensionApi {
     }
 
     private suspend fun getExtensions(extRepo: ExtensionRepo): List<AnimeExtension.Available> {
-        val repoBaseUrl = extRepo.baseUrl
+        val repoBaseUrl = ExtensionRepoUrl.normalize(extRepo.baseUrl)
+        if (repoBaseUrl.isBlank()) return emptyList()
         val jsonExtensions = try {
             // Bust the HTTP cache: a stale index keeps serving an old resolver version/APK.
             val response = networkService.client

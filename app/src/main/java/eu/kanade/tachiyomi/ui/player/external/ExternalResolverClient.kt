@@ -30,7 +30,18 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
-/** A playable URL or image gallery returned by the optional resolver extension. */
+/** One video entry inside a resolver playlist or a mixed gallery post. */
+data class ResolvedVideoItem(
+    val url: String,
+    val title: String?,
+    val headers: Map<String, String>,
+    val ext: String?,
+    val audio: List<ExternalTrack> = emptyList(),
+    val thumbnail: String? = null,
+    val qualities: List<ExternalQuality> = emptyList(),
+)
+
+/** A playable URL, playlist or image gallery returned by the optional resolver extension. */
 data class ResolvedMedia(
     val url: String?,
     val title: String?,
@@ -40,6 +51,10 @@ data class ResolvedMedia(
     val images: List<String> = emptyList(),
     val thumbnail: String? = null,
     val qualities: List<ExternalQuality> = emptyList(),
+    /** Ordered video entries of a multi-video playlist response. */
+    val items: List<ResolvedVideoItem> = emptyList(),
+    /** Video entries attached to a gallery response (mixed image + video posts). */
+    val videos: List<ResolvedVideoItem> = emptyList(),
 ) {
     val isGallery: Boolean get() = images.isNotEmpty()
 }
@@ -330,34 +345,7 @@ object ExternalResolverClient {
                     json.optString("message").ifBlank { "No se pudo resolver el enlace" },
                 )
             }
-            val qualities = json.optJSONArray("qualities")?.let { array ->
-                buildList {
-                    for (index in 0 until array.length()) {
-                        val item = array.optJSONObject(index) ?: continue
-                        val qualityUrl = item.optString("url")
-                        if (qualityUrl.isBlank()) continue
-                        val height = item.optInt("height", 0).takeIf { it > 0 }
-                        val audioOnly = item.optBoolean("audio_only", false) ||
-                            item.optBoolean("audioOnly", false)
-                        val label = item.optString("label").takeIf { it.isNotBlank() }
-                            ?: height?.let { "${it}p" }
-                            ?: if (audioOnly) "ONLY AUDIO:" else "Video"
-                        add(
-                            ExternalQuality(
-                                label = label,
-                                url = qualityUrl,
-                                headers = parseHeaderMap(item.optJSONObject("headers"))
-                                    .map { ExternalHeader(it.key, it.value) },
-                                audio = parseAudioTracks(item.optJSONArray("audio")),
-                                audioOnly = audioOnly,
-                                preferred = item.optBoolean("preferred", false),
-                                height = height,
-                                ext = item.optString("ext").takeIf { it.isNotBlank() },
-                            ),
-                        )
-                    }
-                }
-            } ?: emptyList()
+            val qualities = parseQualities(json)
             val mediaUrl = json.optString("url").takeIf { it.isNotBlank() }
                 ?: qualities.firstOrNull()?.url
             val images = json.optJSONArray("images")?.let { array ->
@@ -368,7 +356,9 @@ object ExternalResolverClient {
                     }
                 }
             } ?: emptyList()
-            if (mediaUrl == null && images.isEmpty()) {
+            val items = parseVideoItems(json.optJSONArray("items"))
+            val videos = parseVideoItems(json.optJSONArray("videos"))
+            if (mediaUrl == null && images.isEmpty() && items.isEmpty() && videos.isEmpty()) {
                 throw ResolverProtocolException("El módulo no devolvió una URL reproducible")
             }
             val headers = parseHeaderMap(json.optJSONObject("headers"))
@@ -382,7 +372,65 @@ object ExternalResolverClient {
                 images = images,
                 thumbnail = json.optString("thumbnail").takeIf { it.isNotBlank() },
                 qualities = qualities,
+                items = items,
+                videos = videos,
             )
+        }
+    }
+
+    private fun parseVideoItems(array: JSONArray?): List<ResolvedVideoItem> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                parseVideoItem(item)?.let { video -> add(video) }
+            }
+        }
+    }
+
+    private fun parseVideoItem(item: JSONObject): ResolvedVideoItem? {
+        val qualities = parseQualities(item)
+        val videoUrl = item.optString("url").takeIf { it.isNotBlank() }
+            ?: qualities.firstOrNull()?.url
+            ?: return null
+        return ResolvedVideoItem(
+            url = videoUrl,
+            title = item.optString("title").takeIf { it.isNotBlank() },
+            headers = parseHeaderMap(item.optJSONObject("headers")),
+            ext = item.optString("ext").takeIf { it.isNotBlank() },
+            audio = parseAudioTracks(item.optJSONArray("audio")),
+            thumbnail = item.optString("thumbnail").takeIf { it.isNotBlank() },
+            qualities = qualities,
+        )
+    }
+
+    private fun parseQualities(parent: JSONObject): List<ExternalQuality> {
+        val array = parent.optJSONArray("qualities") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val qualityUrl = item.optString("url")
+                if (qualityUrl.isBlank()) continue
+                val height = item.optInt("height", 0).takeIf { it > 0 }
+                val audioOnly = item.optBoolean("audio_only", false) ||
+                    item.optBoolean("audioOnly", false)
+                val label = item.optString("label").takeIf { it.isNotBlank() }
+                    ?: height?.let { "${it}p" }
+                    ?: if (audioOnly) "ONLY AUDIO:" else "Video"
+                add(
+                    ExternalQuality(
+                        label = label,
+                        url = qualityUrl,
+                        headers = parseHeaderMap(item.optJSONObject("headers"))
+                            .map { ExternalHeader(it.key, it.value) },
+                        audio = parseAudioTracks(item.optJSONArray("audio")),
+                        audioOnly = audioOnly,
+                        preferred = item.optBoolean("preferred", false),
+                        height = height,
+                        ext = item.optString("ext").takeIf { it.isNotBlank() },
+                    ),
+                )
+            }
         }
     }
 

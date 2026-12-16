@@ -27,6 +27,14 @@ sealed interface ExternalShareTarget {
         val mangaId: Long,
         val chapterId: Long,
     ) : ExternalShareTarget
+
+    /** A post that resolved to both an image gallery and a playlist of videos. */
+    data class Mixed(
+        val mangaId: Long,
+        val chapterId: Long,
+        val animeId: Long,
+        val episodeId: Long,
+    ) : ExternalShareTarget
 }
 
 /** A share that could not be opened; the message is shown in the in-app share dialog. */
@@ -122,13 +130,48 @@ object ExternalSharePlayback {
                         )
                     }
                     if (media.isGallery) {
-                        val prepared = ExternalImagePlayback.prepareGallery(
+                        val gallery = ExternalImagePlayback.prepareGallery(
                             url = sharedUrl,
                             title = media.title,
                             images = media.images,
                             audio = media.audio,
+                        )
+                        val playlist = if (media.videos.isNotEmpty()) {
+                            ExternalPlayback.preparePlaylist(
+                                sourceUrl = sharedUrl,
+                                title = media.title,
+                                items = media.videos.map { it.toPlaybackItem() },
+                            )
+                        } else {
+                            null
+                        }
+                        return when {
+                            gallery != null && playlist != null -> ExternalShareTarget.Mixed(
+                                mangaId = gallery.mangaId,
+                                chapterId = gallery.chapterId,
+                                animeId = playlist.animeId,
+                                episodeId = playlist.episodeId,
+                            )
+                            gallery != null -> ExternalShareTarget.Manga(gallery.mangaId, gallery.chapterId)
+                            playlist != null -> ExternalShareTarget.Anime(
+                                playlist.animeId,
+                                playlist.episodeId,
+                                playlist.positionMs,
+                            )
+                            else -> throw fail(context, AYMR.strings.url_player_error)
+                        }
+                    }
+                    if (media.items.isNotEmpty()) {
+                        val playlist = ExternalPlayback.preparePlaylist(
+                            sourceUrl = sharedUrl,
+                            title = media.title,
+                            items = media.items.map { it.toPlaybackItem() },
                         ) ?: throw fail(context, AYMR.strings.url_player_error)
-                        return ExternalShareTarget.Manga(prepared.mangaId, prepared.chapterId)
+                        return ExternalShareTarget.Anime(
+                            playlist.animeId,
+                            playlist.episodeId,
+                            playlist.positionMs,
+                        )
                     }
                     val mediaUrl = media.url
                         ?: throw fail(context, AYMR.strings.url_player_error)

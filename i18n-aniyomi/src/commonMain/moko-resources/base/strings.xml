@@ -147,6 +147,9 @@
     <string name="external_share_resolving">Resolving link…</string>
     <string name="external_share_error_title">Could not open the link</string>
     <string name="external_share_file_permission">Could not read the shared file (permission denied)</string>
+    <string name="external_share_mixed_title">Post with images and video</string>
+    <string name="external_share_open_images">Open images</string>
+    <string name="external_share_open_video">Play video</string>
     <string name="pref_external_resolver">External resolution extension</string>
     <string name="pref_external_resolver_installed">Installed: %s</string>
     <string name="pref_external_resolver_missing">Not installed. Tap to open Extensions.</string>

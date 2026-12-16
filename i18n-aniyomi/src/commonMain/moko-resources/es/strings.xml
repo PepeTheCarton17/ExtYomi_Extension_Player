@@ -67,6 +67,9 @@
     <string name="external_share_resolving">Resolviendo enlace…</string>
     <string name="external_share_error_title">No se pudo abrir el enlace</string>
     <string name="external_share_file_permission">No se pudo leer el archivo compartido (permiso denegado)</string>
+    <string name="external_share_mixed_title">Publicación con imágenes y vídeo</string>
+    <string name="external_share_open_images">Abrir imágenes</string>
+    <string name="external_share_open_video">Reproducir vídeo</string>
     <string name="pref_external_resolver">Extensión de resolución externa</string>
     <string name="pref_external_resolver_installed">Instalada: %s</string>
     <string name="pref_external_resolver_missing">No instalada. Toca para abrir Extensiones.</string>

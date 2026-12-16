@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import logcat.LogPriority
 import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import mihon.domain.extensionrepo.service.ExtensionRepoService
 import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.launchIO
@@ -147,8 +148,9 @@ class NovelExtensionReposScreenModel(
         resolvedUrl: String,
         pastedUrl: String,
     ) {
-        val url = repoBaseUrl(resolvedUrl)
-        if (url in preferences.novelExtensionRepos().get()) {
+        val url = ExtensionRepoUrl.normalize(resolvedUrl)
+        val existing = preferences.novelExtensionRepos().get()
+        if (existing.any { ExtensionRepoUrl.normalize(it) == url }) {
             _events.send(RepoEvent.RepoAlreadyExists)
             return
         }

@@ -900,6 +900,15 @@
     <string name="check_for_updates">Check for updates</string>
     <string name="updated_version">Updated to v%1$s</string>
 
+    <!-- In-app changelog -->
+    <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_78_1">New update changelog: after each update, the app shows what changed in your language.</string>
+    <string name="changelog_0_3_78_2">Library: selecting one or more items now shows the available actions automatically as a vertical list when list mode is enabled, without the \"More\" button.</string>
+    <string name="changelog_0_3_78_3">Settings &gt; Explore: the novel extension repository counter now includes all supported novel repository formats.</string>
+    <string name="changelog_0_3_78_4">Repositories: copying and backup/restore now keep the exact repository URL and format (index.min.json, index.json, index.pb), repair old duplicate or malformed repositories, and verify .pb repositories before adding them.</string>
+    <string name="changelog_0_3_78_5">Novel and X links: URL Module improvements for posts with several videos, posts with both images and video, and age-restricted X/Twitter posts. When a post has images and video, you can choose whether to open the images or play the video.</string>
+    <string name="changelog_0_3_77_1">Fixed the black band at the top and bottom of the webtoon reader when zooming and auto-scrolling.</string>
+
     <!-- ACRA -->
     <string name="pref_enable_acra">Send crash reports</string>
     <string name="pref_acra_summary">Helps fix any bugs. No sensitive data will be sent</string>

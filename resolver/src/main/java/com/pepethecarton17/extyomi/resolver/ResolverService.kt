@@ -34,7 +34,8 @@ import java.util.zip.GZIPInputStream
 /**
  * Bound service behind ExtYomi's generic URL resolver. yt-dlp handles video pages and gallery-dl
  * covers image/audio galleries; a redirect/OpenGraph fallback handles share links that those
- * extractors reject. The service never contains site names or per-site rules.
+ * extractors reject. Media extraction stays generic; X/Twitter links also get a yt-dlp
+ * syndication-api retry and a public embed metadata fallback for age-restricted/mixed posts.
  */
 class ResolverService : Service() {
 
@@ -183,6 +184,7 @@ class ResolverService : Service() {
             YtDlpMaintenance.ensureFresh(applicationContext)
             runCatching { cookieFile.delete() }
             cancellation.throwIfCancelled()
+            val isTwitter = isTwitterUrl(url)
 
             // yt-dlp is tried first. A speculative gallery-dl run starts a short time later if
             // yt-dlp is still working, so image/photo links do not have to wait for a full
@@ -234,16 +236,43 @@ class ResolverService : Service() {
             }
             if (cancellation.isCancelled) return
             if (ytdlpResponse != null) {
-                val (json, audioOnly) = ytdlpResponse
-                if (!audioOnly) {
+                if (!ytdlpResponse.audioOnly && !isTwitter) {
                     primarySucceeded.set(true)
                     speculativeToken.cancel()
-                    reply(replyTo, json)
+                    reply(replyTo, ytdlpResponse.json)
                     return
                 }
                 primarySucceeded.set(true)
+                if (isTwitter && !ytdlpResponse.audioOnly) {
+                    // X/Twitter posts can mix videos with photos. Ask the lightweight public
+                    // metadata fallback first; this avoids running gallery-dl for ordinary
+                    // single-video links and also covers posts gallery-dl cannot read.
+                    val vx = runCatching { fetchVxTwitter(url, cancellation) }
+                        .onFailure { Log.w(TAG, "X/Twitter metadata fallback failed", it) }
+                        .getOrNull()
+                    if (cancellation.isCancelled) return
+                    if (vx != null) {
+                        speculativeToken.cancel()
+                        if (vx.images.isNotEmpty()) {
+                            reply(
+                                replyTo,
+                                galleryWithVideosJson(
+                                    title = vx.title ?: ytdlpResponse.title,
+                                    images = vx.images,
+                                    videos = ytdlpResponse.videoItems,
+                                    audio = emptyList(),
+                                ),
+                            )
+                        } else {
+                            reply(replyTo, ytdlpResponse.json)
+                        }
+                        return
+                    }
+                }
                 // A slideshow/photo post can make yt-dlp return only its music track. If
                 // gallery-dl finds the pictures, prefer the gallery with the audio attached.
+                // X/Twitter posts can mix videos with photos, so gallery-dl is also awaited
+                // (or run now if the speculative task stopped early) when metadata was unavailable.
                 var gallery = awaitFuture(galleryFuture, GALLERY_WAIT_SECONDS)
                 if (cancellation.isCancelled) return
                 if (gallery == null && !galleryRan.get() && !speculativeToken.isCancelled) {
@@ -257,11 +286,45 @@ class ResolverService : Service() {
                 }
                 if (cancellation.isCancelled) return
                 if (gallery != null && gallery.images.isNotEmpty()) {
-                    reply(replyTo, galleryJson(gallery))
+                    if (
+                        isTwitter &&
+                        !ytdlpResponse.audioOnly &&
+                        ytdlpResponse.videoItems.isNotEmpty()
+                    ) {
+                        val title = gallery.title?.takeIf { it.isNotBlank() }
+                            ?: ytdlpResponse.title
+                        reply(
+                            replyTo,
+                            galleryWithVideosJson(
+                                title = title,
+                                images = gallery.images,
+                                videos = ytdlpResponse.videoItems,
+                                audio = gallery.audio,
+                            ),
+                        )
+                    } else {
+                        reply(replyTo, galleryJson(gallery))
+                    }
                 } else {
-                    reply(replyTo, json)
+                    reply(replyTo, ytdlpResponse.json)
                 }
                 return
+            }
+
+            // X/Twitter age-restricted/sensitive posts can reject both yt-dlp APIs while their
+            // media metadata is still available through the public embed service. Try it before
+            // the generic fallbacks; failure falls through to gallery-dl/page/OpenGraph.
+            if (isTwitter) {
+                val vx = runCatching { fetchVxTwitter(url, cancellation) }
+                    .onFailure { Log.w(TAG, "X/Twitter fallback metadata failed", it) }
+                    .getOrNull()
+                if (cancellation.isCancelled) return
+                val vxJson = vx?.let { twitterFallbackJson(it) }
+                if (vxJson != null) {
+                    speculativeToken.cancel()
+                    reply(replyTo, vxJson)
+                    return
+                }
             }
 
             // yt-dlp rejected the link. Run the rest of the fallbacks in parallel instead of
@@ -372,7 +435,36 @@ class ResolverService : Service() {
         url: String,
         cookieFile: File,
         cancellation: ResolveCancellation,
-    ): Pair<JSONObject, Boolean> {
+    ): YtDlpResult {
+        return try {
+            resolveWithYtDlpAttempt(url, cookieFile, cancellation, syndication = false)
+        } catch (e: ResolveCancelledException) {
+            throw e
+        } catch (firstFailure: Throwable) {
+            if (cancellation.isCancelled) throw ResolveCancelledException()
+            if (!isTwitterUrl(url)) throw firstFailure
+            // X/Twitter age-restricted or sensitive posts often fail with the default API.
+            // Retry with yt-dlp's syndication extractor argument before giving up; generic
+            // sites never take this path.
+            Log.w(TAG, "yt-dlp failed for X/Twitter, retrying with syndication API", firstFailure)
+            try {
+                resolveWithYtDlpAttempt(url, cookieFile, cancellation, syndication = true)
+            } catch (e: ResolveCancelledException) {
+                throw e
+            } catch (secondFailure: Throwable) {
+                if (cancellation.isCancelled) throw ResolveCancelledException()
+                Log.w(TAG, "yt-dlp syndication retry failed", secondFailure)
+                throw pickLastFailure(firstFailure, secondFailure)
+            }
+        }
+    }
+
+    private fun resolveWithYtDlpAttempt(
+        url: String,
+        cookieFile: File,
+        cancellation: ResolveCancellation,
+        syndication: Boolean,
+    ): YtDlpResult {
         val request = YoutubeDLRequest(url)
         request.addOption("--dump-json")
         // Same format selection as YTDLnis' in-app player: prefer HLS at up to 720p. On sites
@@ -381,9 +473,11 @@ class ResolverService : Service() {
         // answer HTTP 500, so they must not be selected as the only stream.
         request.addOption("-S", "res:720,+proto:m3u8")
         request.addOption("--cookies", cookieFile.absolutePath)
-        request.addOption("--no-playlist")
         request.addOption("--quiet")
         request.addOption("--no-warnings")
+        if (syndication) {
+            request.addOption("--extractor-args", "twitter:api=syndication")
+        }
         val processId = "extyomi-resolve-${System.nanoTime()}"
         cancellation.attachYtDlp(processId)
         val response = try {
@@ -392,7 +486,47 @@ class ResolverService : Service() {
             cancellation.detachYtDlp(processId)
         }
         cancellation.throwIfCancelled()
-        val root = parseYtDlpInfo(response.out)
+        val parsed = parseYtDlpInfos(response.out)
+        val items = mutableListOf<YtDlpVideoItem>()
+        var lastFailure: Throwable? = null
+        for (entry in parsed.entries) {
+            cancellation.throwIfCancelled()
+            val item = try {
+                buildVideoItem(entry, cookieFile)
+            } catch (e: ResolveCancelledException) {
+                throw e
+            } catch (e: Throwable) {
+                lastFailure = e
+                Log.w(TAG, "yt-dlp entry skipped: ${e.message}")
+                null
+            }
+            if (item != null) items += item
+        }
+        if (items.isEmpty()) {
+            throw lastFailure ?: IllegalStateException("yt-dlp no devolvió una URL reproducible")
+        }
+        if (items.size == 1) {
+            val only = items.first()
+            return YtDlpResult(
+                json = singleVideoJson(only.json),
+                audioOnly = only.audioOnly,
+                videoItems = listOf(only.json),
+                title = only.json.optString("title"),
+            )
+        }
+        val itemJsons = items.map { it.json }
+        val title = parsed.title?.takeIf { it.isNotBlank() }
+            ?: itemJsons.first().optString("title").takeIf { it.isNotBlank() }
+            ?: ""
+        return YtDlpResult(
+            json = playlistJson(title, itemJsons),
+            audioOnly = items.all { it.audioOnly },
+            videoItems = itemJsons,
+            title = title,
+        )
+    }
+
+    private fun buildVideoItem(root: JSONObject, cookieFile: File): YtDlpVideoItem {
         val infoHeaders = root.optJSONObject("http_headers").toStringMap()
         val requestedFormats = parseFormats(root.optJSONArray("requested_formats"))
         val formats = parseFormats(root.optJSONArray("formats"))
@@ -425,7 +559,6 @@ class ResolverService : Service() {
                 ?.lastOrNull { it.nonNullString("url")?.isNotBlank() == true }
                 ?.nonNullString("url")
         val json = JSONObject().apply {
-            put("status", "ok")
             put("url", mediaUrl)
             put("title", root.nonNullString("title") ?: root.nonNullString("fulltitle") ?: "")
             put(
@@ -464,7 +597,204 @@ class ResolverService : Service() {
                 put("qualities", JSONArray().apply { qualities.forEach { put(it) } })
             }
         }
-        return json to audioOnly
+        return YtDlpVideoItem(json = json, audioOnly = audioOnly)
+    }
+
+    private fun singleVideoJson(item: JSONObject): JSONObject = JSONObject().apply {
+        put("status", "ok")
+        val keys = item.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (item.has(key) && !item.isNull(key)) put(key, item.get(key))
+        }
+    }
+
+    /**
+     * Builds a multi-video response. The first item's media fields are copied to the root so
+     * older clients that only understand the single-video shape can still play the first video.
+     */
+    private fun playlistJson(title: String, items: List<JSONObject>): JSONObject {
+        val first = items.firstOrNull()
+        return JSONObject().apply {
+            put("status", "ok")
+            put("type", "playlist")
+            put("title", title)
+            put("items", JSONArray().apply { items.forEach { put(it) } })
+            if (first != null) {
+                for (key in PLAYLIST_ROOT_COPY_KEYS) {
+                    if (first.has(key) && !first.isNull(key)) put(key, first.get(key))
+                }
+            }
+        }
+    }
+
+    private fun pickLastFailure(first: Throwable, second: Throwable): Throwable {
+        val secondMessage = second.message?.trim().orEmpty()
+        return if (secondMessage.isNotEmpty()) second else first
+    }
+
+    private fun isTwitterUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val candidates = listOf(
+            trimmed,
+            if (trimmed.contains("://")) trimmed else "https://$trimmed",
+        )
+        for (candidate in candidates) {
+            val host = runCatching { URI(candidate).host }.getOrNull()
+                ?: runCatching { URL(candidate).host }.getOrNull()
+                ?: continue
+            val normalized = host.lowercase().trimEnd('.')
+            if (
+                normalized == "x.com" ||
+                normalized == "twitter.com" ||
+                normalized.endsWith(".x.com") ||
+                normalized.endsWith(".twitter.com")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private data class TwitterFallback(
+        val title: String?,
+        val images: List<String>,
+        val videoItems: List<JSONObject>,
+    )
+
+    private fun twitterFallbackJson(fallback: TwitterFallback): JSONObject? {
+        if (fallback.images.isEmpty() && fallback.videoItems.isEmpty()) return null
+        if (fallback.images.isNotEmpty()) {
+            return galleryWithVideosJson(
+                title = fallback.title.orEmpty(),
+                images = fallback.images,
+                videos = fallback.videoItems,
+                audio = emptyList(),
+            )
+        }
+        if (fallback.videoItems.size == 1) return singleVideoJson(fallback.videoItems.first())
+        return playlistJson(fallback.title.orEmpty(), fallback.videoItems)
+    }
+
+    /**
+     * Public X/Twitter embed metadata fallback (api.vxtwitter.com). Only the status id is sent;
+     * it exposes media of age-restricted/sensitive posts that the logged-out GraphQL API hides.
+     */
+    private fun fetchVxTwitter(
+        url: String,
+        cancellation: ResolveCancellation?,
+    ): TwitterFallback? {
+        if (cancellation?.isCancelled == true) return null
+        val statusId = Regex("""/status(?:es)?/(\d+)""")
+            .find(url)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?: return null
+        val endpoint = "https://api.vxtwitter.com/Twitter/status/$statusId"
+        val conn = try {
+            (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7_000
+                readTimeout = 10_000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", VX_TWITTER_UA)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Encoding", "gzip")
+            }
+        } catch (e: Throwable) {
+            Log.d(TAG, "vxtwitter could not open $endpoint", e)
+            return null
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val encoding = conn.contentEncoding.orEmpty().lowercase()
+            val stream = if (encoding.contains("gzip")) GZIPInputStream(conn.inputStream) else conn.inputStream
+            val body = stream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                val sb = StringBuilder()
+                val buffer = CharArray(4096)
+                while (sb.length < 1_000_000) {
+                    if (cancellation?.isCancelled == true) return null
+                    val read = reader.read(buffer)
+                    if (read <= 0) break
+                    sb.append(buffer, 0, minOf(read, 1_000_000 - sb.length))
+                }
+                sb.toString()
+            }
+            val trimmed = body.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("<")) return null
+            val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+            val userName = root.optString("user_name").takeIf { it.isNotBlank() }
+            val text = root.optString("text")
+                .lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                .orEmpty()
+            val title = when {
+                userName != null && text.isNotEmpty() -> "$userName - $text"
+                userName != null -> userName
+                text.isNotEmpty() -> text
+                else -> null
+            }
+            val images = mutableListOf<String>()
+            val videos = mutableListOf<JSONObject>()
+            val media = root.optJSONArray("media_extended")
+            if (media != null) {
+                for (index in 0 until media.length()) {
+                    val entry = media.optJSONObject(index) ?: continue
+                    val mediaUrl = entry.optString("url")
+                        .takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                        ?: continue
+                    when (entry.optString("type").lowercase()) {
+                        "image", "photo" -> images += mediaUrl
+                        "video", "gif", "animated_gif" -> {
+                            val item = JSONObject().apply {
+                                put("url", mediaUrl)
+                                if (title != null) put("title", title)
+                                put("ext", extensionFromUrl(mediaUrl) ?: "mp4")
+                                val thumb = entry.optString("thumbnail_url")
+                                    .takeIf { it.startsWith("http") }
+                                if (thumb != null) put("thumbnail", thumb)
+                                val durationMs = entry.optLong("duration_millis", 0L)
+                                if (durationMs > 0) put("duration", durationMs / 1000.0)
+                            }
+                            videos += item
+                        }
+                    }
+                }
+            }
+            if (images.isEmpty() && videos.isEmpty()) {
+                val urls = root.optJSONArray("mediaURLs")
+                if (urls != null) {
+                    for (index in 0 until urls.length()) {
+                        val mediaUrl = urls.optString(index)
+                            .takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                            ?: continue
+                        val ext = extensionFromUrl(mediaUrl).orEmpty()
+                        if (ext in VIDEO_EXTENSIONS) {
+                            videos += JSONObject().apply {
+                                put("url", mediaUrl)
+                                if (title != null) put("title", title)
+                                put("ext", ext)
+                            }
+                        } else {
+                            images += mediaUrl
+                        }
+                    }
+                }
+            }
+            val result = TwitterFallback(
+                title = title,
+                images = images.distinct(),
+                videoItems = videos.distinctBy { it.optString("url") },
+            )
+            return result.takeIf { twitterFallbackJson(it) != null }
+        } catch (e: Throwable) {
+            Log.d(TAG, "vxtwitter fetch failed for $statusId", e)
+            return null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun buildQualities(
@@ -684,17 +1014,60 @@ class ResolverService : Service() {
         return if (detail.isBlank()) "ONLY AUDIO:" else "ONLY AUDIO: $detail"
     }
 
-    private fun parseYtDlpInfo(out: String): JSONObject {
+    /**
+     * Parses every JSON object emitted by yt-dlp's --dump-json: either a single JSON document
+     * (including a playlist object with an `entries` array) or one object per line for each
+     * playlist entry. Nested `entries` are flattened into the individual media objects.
+     */
+    private fun parseYtDlpInfos(out: String): YtDlpOutput {
         val trimmed = out.trim()
         if (trimmed.isBlank()) throw IllegalStateException("yt-dlp no devolvió datos")
-        runCatching { JSONObject(trimmed) }.getOrNull()?.let { return it }
-        return trimmed.lineSequence()
-            .map { it.trim() }
-            .filter { it.startsWith("{") && it.endsWith("}") }
-            .mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
-            .lastOrNull()
-            ?: throw IllegalStateException("yt-dlp devolvió una respuesta no válida")
+        val roots = mutableListOf<JSONObject>()
+        runCatching { JSONObject(trimmed) }.getOrNull()?.let { roots += it }
+        if (roots.isEmpty()) {
+            trimmed.lineSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("{") && it.endsWith("}") }
+                .mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
+                .forEach { roots += it }
+        }
+        if (roots.isEmpty()) throw IllegalStateException("yt-dlp devolvió una respuesta no válida")
+        val entries = mutableListOf<JSONObject>()
+        var containerTitle: String? = null
+        fun visit(obj: JSONObject) {
+            val nested = obj.optJSONArray("entries")
+            if (nested != null) {
+                if (containerTitle.isNullOrBlank()) {
+                    containerTitle = obj.nonNullString("title")?.takeIf { it.isNotBlank() }
+                }
+                for (index in 0 until nested.length()) {
+                    nested.optJSONObject(index)?.let { visit(it) }
+                }
+                return
+            }
+            entries += obj
+        }
+        roots.forEach { visit(it) }
+        if (entries.isEmpty()) {
+            throw IllegalStateException("yt-dlp no devolvió una URL reproducible")
+        }
+        val playlistTitle = containerTitle?.takeIf { it.isNotBlank() }
+            ?: roots.firstNotNullOfOrNull {
+                it.nonNullString("playlist_title")?.takeIf(String::isNotBlank)
+            }
+        return YtDlpOutput(title = playlistTitle, entries = entries)
     }
+
+    private data class YtDlpOutput(val title: String?, val entries: List<JSONObject>)
+
+    private data class YtDlpVideoItem(val json: JSONObject, val audioOnly: Boolean)
+
+    private data class YtDlpResult(
+        val json: JSONObject,
+        val audioOnly: Boolean,
+        val videoItems: List<JSONObject>,
+        val title: String,
+    )
 
     private fun parseFormats(array: JSONArray?): List<YtFormat> {
         if (array == null) return emptyList()
@@ -816,35 +1189,34 @@ class ResolverService : Service() {
     )
 
     /**
-     * Response for gallery-dl results. Image galleries carry a list of images plus optional audio
-     * tracks; video-only/audio-only results keep the normal single-URL video protocol.
+     * Response for gallery-dl results. Image galleries carry a list of images plus optional video
+     * and audio tracks; video-only results keep the normal single-video/playlist protocol and
+     * audio-only results keep the single-URL audio protocol.
      */
     private fun galleryJson(gallery: GalleryDlRunner.GalleryMedia): JSONObject {
         val title = gallery.title.orEmpty()
         if (gallery.images.isNotEmpty()) {
-            return JSONObject().apply {
-                put("status", "ok")
-                put("type", "gallery")
-                put("title", title)
-                put("images", JSONArray(gallery.images))
-                put("thumbnail", gallery.images.first())
-                if (gallery.audio.isNotEmpty()) {
-                    put("audio", audioArray(gallery.audio))
-                }
+            val videos = gallery.videos.map { videoUrl ->
+                galleryVideoItem(videoUrl, title, gallery.ext)
             }
+            return galleryWithVideosJson(
+                title = title,
+                images = gallery.images,
+                videos = videos,
+                audio = gallery.audio,
+            )
         }
         if (gallery.videos.isNotEmpty()) {
-            return JSONObject().apply {
-                put("status", "ok")
-                put("url", gallery.videos.first())
-                put("title", title)
-                put("ext", gallery.ext ?: "mp4")
+            val items = gallery.videos.map { videoUrl ->
+                galleryVideoItem(videoUrl, title, gallery.ext)
             }
+            if (items.size == 1) {
+                return singleVideoJson(items.first())
+            }
+            return playlistJson(title, items)
         }
         val audioUrl = gallery.audio.first()
-        val extension = runCatching {
-            URI(audioUrl).path.substringAfterLast('.', "").lowercase()
-        }.getOrDefault("").takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+        val extension = extensionFromUrl(audioUrl)
         return JSONObject().apply {
             put("status", "ok")
             put("url", audioUrl)
@@ -852,6 +1224,39 @@ class ResolverService : Service() {
             put("ext", extension ?: "mp3")
         }
     }
+
+    private fun galleryWithVideosJson(
+        title: String,
+        images: List<String>,
+        videos: List<JSONObject>,
+        audio: List<String>,
+    ): JSONObject = JSONObject().apply {
+        put("status", "ok")
+        put("type", "gallery")
+        put("title", title)
+        put("images", JSONArray(images))
+        if (videos.isNotEmpty()) {
+            put("videos", JSONArray().apply { videos.forEach { put(it) } })
+        }
+        if (audio.isNotEmpty()) {
+            put("audio", audioArray(audio))
+        }
+        put("thumbnail", images.first())
+    }
+
+    private fun galleryVideoItem(url: String, title: String, extHint: String?): JSONObject =
+        JSONObject().apply {
+            put("url", url)
+            put("title", title)
+            put(
+                "ext",
+                extHint?.takeIf { it.isNotBlank() } ?: extensionFromUrl(url) ?: "mp4",
+            )
+        }
+
+    private fun extensionFromUrl(url: String): String? = runCatching {
+        URI(url).path.substringAfterLast('.', "").lowercase()
+    }.getOrDefault("").takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
 
     private fun audioArray(audio: List<String>): JSONArray = JSONArray().apply {
         audio.forEach { url ->
@@ -1019,6 +1424,7 @@ class ResolverService : Service() {
         if (result.stdout.isBlank()) return null
         val root = runCatching { JSONObject(result.stdout.trim()) }.getOrNull() ?: return null
         val images = mutableListOf<String>()
+        val videos = mutableListOf<String>()
         val audio = mutableListOf<String>()
         fun visit(entry: JSONObject) {
             val entries = entry.optJSONArray("entries")
@@ -1031,8 +1437,9 @@ class ResolverService : Service() {
             val formats = entry.optJSONArray("formats")
             val hasFormats = formats != null && formats.length() > 0
             if (hasFormats || entry.optString("url").isNotBlank()) {
-                // Mixed carousels (photos + videos with sound): keep the video's audio-only track
-                // so the gallery reader can play it while showing the images.
+                // Mixed carousels (photos + videos with sound): keep each video entry plus the
+                // video's audio-only track so the gallery reader can show both media types.
+                pickVideoFromEntry(entry)?.let { videos += it }
                 if (formats != null) {
                     var bestAudio: String? = null
                     var bestScore = -1
@@ -1062,17 +1469,60 @@ class ResolverService : Service() {
             images += imageUrl
         }
         visit(root)
-        if (images.isEmpty()) return null
+        if (images.isEmpty() && videos.isEmpty()) return null
         val title = root.optString("title").takeIf { it.isNotBlank() }
             ?: root.optJSONArray("entries")?.optJSONObject(0)?.optString("description")
                 ?.takeIf { it.isNotBlank() }
+        val distinctVideos = videos.distinct()
         return GalleryDlRunner.GalleryMedia(
             title = title,
             images = images.distinct(),
-            videos = emptyList(),
+            videos = distinctVideos,
             audio = audio.distinct(),
-            ext = null,
+            ext = if (distinctVideos.isNotEmpty()) {
+                extensionFromUrl(distinctVideos.first()) ?: "mp4"
+            } else {
+                null
+            },
         )
+    }
+
+    private fun pickVideoFromEntry(entry: JSONObject): String? {
+        val formats = entry.optJSONArray("formats")
+        var bestUrl: String? = null
+        var bestScore = -1
+        if (formats != null) {
+            for (index in 0 until formats.length()) {
+                val format = formats.optJSONObject(index) ?: continue
+                val url = format.optString("url").ifBlank { format.optString("manifest_url") }
+                if (!url.startsWith("http")) continue
+                val vcodec = format.nonNullString("vcodec").normalizeCodec()
+                if (vcodec.isEmpty()) continue
+                val acodec = format.nonNullString("acodec").normalizeCodec()
+                val combined = acodec.isNotEmpty()
+                val height = format.optInt("height", 0)
+                var score = if (combined) 10_000 else 0
+                if (height in 1..720) {
+                    score += 5_000 + height
+                } else if (height > 720) {
+                    score += 1_000
+                }
+                val protocol = format.optString("protocol")
+                if (protocol.contains("m3u8", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true)) {
+                    score += 500
+                }
+                if (score >= bestScore) {
+                    bestScore = score
+                    bestUrl = url
+                }
+            }
+        }
+        if (bestUrl != null) return bestUrl
+        val entryUrl = entry.optString("url")
+        if (!entryUrl.startsWith("http")) return null
+        val ext = entry.optString("ext").lowercase()
+        val vcodec = entry.nonNullString("vcodec").normalizeCodec()
+        return if (vcodec.isNotEmpty() || ext in VIDEO_EXTENSIONS) entryUrl else null
     }
 
     private fun pickImageFromEntry(entry: JSONObject): String? {
@@ -1189,5 +1639,16 @@ class ResolverService : Service() {
         private const val BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val VX_TWITTER_UA =
+            "ExtYomiResolver/14.5 (+https://github.com/PepeTheCarton17/ExtYomi_Extension_Player-Preview)"
+        private val PLAYLIST_ROOT_COPY_KEYS = listOf(
+            "url",
+            "ext",
+            "headers",
+            "audio",
+            "thumbnail",
+            "qualities",
+        )
+        private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "3gp")
     }
 }

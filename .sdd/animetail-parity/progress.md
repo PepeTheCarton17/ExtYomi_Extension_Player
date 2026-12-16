@@ -222,6 +222,28 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.78 - Changelog localizado, repos y X/Twitter
+
+- Changelog en la app al abrir tras actualizar: dialogo desplazable con los cambios legibles de
+  las versiones nuevas (base en ingles y traduccion espanola; el resto de idiomas cae al base).
+  Se guarda `last_shown_changelog_version_code` y solo se muestra si hay cambios nuevos.
+- Biblioteca en modo lista: al seleccionar uno o varios elementos aparece automaticamente la
+  lista vertical completa de acciones (sin boton "Mas"); en modo normal se mantiene la fila.
+- Ajustes > Explorar: el contador de repositorios de novela suma los cinco formatos (APK, JS
+  LNReader, Mangayomi, IReader y Shosetsu).
+- Repositorios: normalizacion compartida (`ExtensionRepoUrl`) con sufijos `index.min.json`,
+  `index.json` e `index.pb` sin distinguir mayusculas y limpiando query/fragmento; se conserva la
+  URL exacta pegada en copiar y en backups (campo protobuf opcional 6 `sourceUrl`). Los
+  restauradores normalizan y reparan filas duplicadas/mal formadas, y la migracion `162f` limpia
+  tablas, `repo_source_urls` y repos APK de novela. Los `.pb` de novela se verifican por HTTP
+  antes de aceptarse. El dialogo de alta compara por URL canonica.
+- URL Module 14.5.0 (1405000): yt-dlp devuelve listas `type=playlist` con todos los videos de un
+  post (ExtYomi crea un anime con un episodio por video) y galerias con `images` + `videos`.
+  Para X/Twitter se reintenta con `twitter:api=syndication`; si falla, se consulta el endpoint
+  publico de metadatos `api.vxtwitter.com` (posts con restriccion de edad y deteccion de medios
+  mixtos). ExtYomi pregunta si abrir imagenes o reproducir video cuando el post tiene ambos.
+- Solo compilacion y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.77 - Banda negra al hacer zoom en el lector webtoon
 
 - El `translationY` de `WebtoonRecyclerView` se usaba a la vez para el paneo/zoom y para el

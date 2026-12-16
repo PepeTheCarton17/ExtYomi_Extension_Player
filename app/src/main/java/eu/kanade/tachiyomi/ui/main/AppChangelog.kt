@@ -1,0 +1,114 @@
+package eu.kanade.tachiyomi.ui.main
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.BuildConfig
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.stringResource
+
+data class AppChangelogEntry(
+    val versionCode: Int,
+    val versionName: String,
+    val changes: List<StringResource>,
+)
+
+object AppChangelog {
+    val entries: List<AppChangelogEntry> = listOf(
+        AppChangelogEntry(
+            versionCode = 162,
+            versionName = "0.3.78",
+            changes = listOf(
+                MR.strings.changelog_0_3_78_1,
+                MR.strings.changelog_0_3_78_2,
+                MR.strings.changelog_0_3_78_3,
+                MR.strings.changelog_0_3_78_4,
+                MR.strings.changelog_0_3_78_5,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 161,
+            versionName = "0.3.77",
+            changes = listOf(
+                MR.strings.changelog_0_3_77_1,
+            ),
+        ),
+    )
+
+    fun changesSince(lastShownVersionCode: Int): List<AppChangelogEntry> {
+        return entries
+            .filter { it.versionCode > lastShownVersionCode && it.versionCode <= BuildConfig.VERSION_CODE }
+            .sortedByDescending { it.versionCode }
+    }
+}
+
+@Composable
+fun AppChangelogDialog(
+    entries: List<AppChangelogEntry>,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(MR.strings.updated_version, BuildConfig.VERSION_NAME),
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(end = MaterialTheme.padding.small),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
+            ) {
+                entries.forEach { entry ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                    ) {
+                        if (entries.size > 1) {
+                            Text(
+                                text = stringResource(MR.strings.changelog_version_header, entry.versionName),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        entry.changes.forEach { change ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+                            ) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = stringResource(change),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(MR.strings.action_ok))
+            }
+        },
+    )
+}

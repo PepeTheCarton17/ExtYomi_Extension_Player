@@ -24,6 +24,7 @@ import logcat.LogPriority
 import mihon.domain.extensionrepo.manga.interactor.GetMangaExtensionRepo
 import mihon.domain.extensionrepo.manga.interactor.UpdateMangaExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.lang.withIOContext
@@ -56,14 +57,11 @@ internal class MangaExtensionApi {
             // Novel extensions (tsundoku / NovelSourcery) install through the manga extension system,
             // so their repos are fetched here too. Novel repos are stored as plain URLs in a pref.
             val mangaRepos = getExtensionRepo.getAll()
-            val novelRepos = sourcePreferences.novelExtensionRepos().get().map { url ->
+            val novelRepos = sourcePreferences.novelExtensionRepos().get().mapNotNull { url ->
                 // Defensive: older entries may have been stored with a trailing index file (e.g.
                 // ".../repo/index.min.json"); strip it so we fetch ".../repo/index.json" correctly.
-                val base = url.trimEnd('/')
-                    .removeSuffix("/index.min.json")
-                    .removeSuffix("/index.json")
-                    .removeSuffix("/index.pb")
-                    .trimEnd('/')
+                val base = ExtensionRepoUrl.normalize(url)
+                if (base.isBlank()) return@mapNotNull null
                 ExtensionRepo(
                     baseUrl = base,
                     name = base,
@@ -81,7 +79,8 @@ internal class MangaExtensionApi {
     }
 
     private suspend fun getExtensions(extRepo: ExtensionRepo): List<MangaExtension.Available> {
-        val repoBaseUrl = extRepo.baseUrl
+        val repoBaseUrl = ExtensionRepoUrl.normalize(extRepo.baseUrl)
+        if (repoBaseUrl.isBlank()) return emptyList()
         // Try the newer "tachiyomix 1.6" JSON index, the classic JSON index and finally
         // the protobuf index used by Keiyoushi/ProjectNox-style repos.
         return getNewFormatExtensions(repoBaseUrl)?.takeIf { it.isNotEmpty() }

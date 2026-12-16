@@ -1,38 +1,67 @@
 package eu.kanade.tachiyomi.data.backup.restore.restorers
 
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.BackupExtensionRepos
-import mihon.domain.extensionrepo.manga.interactor.GetMangaExtensionRepo
-import tachiyomi.data.handlers.manga.MangaDatabaseHandler
+import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 class MangaExtensionRepoRestorer(
-    private val mangaHandler: MangaDatabaseHandler = Injekt.get(),
-    private val getExtensionRepos: GetMangaExtensionRepo = Injekt.get(),
+    private val repository: MangaExtensionRepoRepository = Injekt.get(),
+    private val sourcePreferences: SourcePreferences = Injekt.get(),
 ) {
 
     suspend operator fun invoke(
         backupRepo: BackupExtensionRepos,
     ) {
-        val dbRepos = getExtensionRepos.getAll()
-        val existingReposBySHA = dbRepos.associateBy { it.signingKeyFingerprint }
-        val existingReposByUrl = dbRepos.associateBy { it.baseUrl }
-        val urlExists = existingReposByUrl[backupRepo.baseUrl]
-        val shaExists = existingReposBySHA[backupRepo.signingKeyFingerprint]
-        if (urlExists != null && urlExists.signingKeyFingerprint != backupRepo.signingKeyFingerprint) {
+        val canonicalBase = ExtensionRepoUrl.normalize(backupRepo.baseUrl)
+        if (canonicalBase.isBlank()) return
+
+        val dbRepos = repository.getAll()
+        val canonicalRows = dbRepos.filter { ExtensionRepoUrl.normalize(it.baseUrl) == canonicalBase }
+        val fingerprintMatches = dbRepos.filter { it.signingKeyFingerprint == backupRepo.signingKeyFingerprint }
+
+        if (canonicalRows.any { it.signingKeyFingerprint != backupRepo.signingKeyFingerprint }) {
             error("Already Exists with different signing key fingerprint")
-        } else if (shaExists != null) {
-            error("${shaExists.name} has the same signing key fingerprint")
-        } else {
-            mangaHandler.await {
-                extension_reposQueries.insert(
-                    backupRepo.baseUrl,
-                    backupRepo.name,
-                    backupRepo.shortName,
-                    backupRepo.website,
-                    backupRepo.signingKeyFingerprint,
-                )
-            }
         }
+
+        val sourceUrl = backupRepo.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: backupRepo.baseUrl.trim()
+
+        if (canonicalRows.isEmpty()) {
+            // Same fingerprint already registered under a different base: skip cleanly.
+            if (fingerprintMatches.isNotEmpty()) return
+
+            repository.insertRepo(
+                canonicalBase,
+                backupRepo.name,
+                backupRepo.shortName,
+                backupRepo.website,
+                backupRepo.signingKeyFingerprint,
+            )
+            sourcePreferences.rememberRepoSourceUrl(canonicalBase, sourceUrl)
+            return
+        }
+
+        // Idempotent duplicate: repair malformed bases and merge duplicate fingerprint rows into
+        // one canonical-base row. Delete first so the UNIQUE fingerprint constraint cannot clash.
+        val canonicalRepo = ExtensionRepo(
+            baseUrl = canonicalBase,
+            name = backupRepo.name,
+            shortName = backupRepo.shortName,
+            website = backupRepo.website,
+            signingKeyFingerprint = backupRepo.signingKeyFingerprint,
+        )
+        val rowsToDelete = dbRepos.filter { repo ->
+            repo.baseUrl != canonicalBase && (
+                ExtensionRepoUrl.normalize(repo.baseUrl) == canonicalBase ||
+                    repo.signingKeyFingerprint == backupRepo.signingKeyFingerprint
+            )
+        }
+        rowsToDelete.forEach { repository.deleteRepo(it.baseUrl) }
+        repository.upsertRepo(canonicalRepo)
+        sourcePreferences.rememberRepoSourceUrl(canonicalBase, sourceUrl)
     }
 }

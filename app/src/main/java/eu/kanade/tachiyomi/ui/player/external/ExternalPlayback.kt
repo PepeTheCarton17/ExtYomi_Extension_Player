@@ -46,6 +46,26 @@ data class ExternalPlaybackRequest(
     val qualities: List<ExternalQuality> = emptyList(),
 )
 
+/** One video entry of a resolver playlist or mixed gallery post. */
+data class ExternalPlaybackItem(
+    val url: String,
+    val title: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val audio: List<ExternalTrack> = emptyList(),
+    val thumbnail: String? = null,
+    val qualities: List<ExternalQuality> = emptyList(),
+)
+
+/** Maps a resolver playlist/gallery video entry to the playback pipeline input. */
+fun ResolvedVideoItem.toPlaybackItem(): ExternalPlaybackItem = ExternalPlaybackItem(
+    url = url,
+    title = title,
+    headers = headers,
+    audio = audio,
+    thumbnail = thumbnail,
+    qualities = qualities,
+)
+
 /** The normal-player ids created for a shared URL. */
 data class PreparedExternalPlayback(
     val animeId: Long,
@@ -142,6 +162,141 @@ object ExternalPlayback {
                 qualities = qualities,
             ),
         )
+    }
+
+    /**
+     * Turns a resolver playlist (or the video entries of a mixed gallery post) into one hidden
+     * anime whose episodes are the playlist entries. A single entry keeps the normal single-video
+     * path so existing history entries and behavior are unchanged.
+     */
+    suspend fun preparePlaylist(
+        sourceUrl: String,
+        title: String?,
+        items: List<ExternalPlaybackItem>,
+    ): PreparedExternalPlayback? {
+        val uniqueItems = items.filter { it.url.isNotBlank() }.distinctBy { it.url }
+        if (uniqueItems.isEmpty()) return null
+        if (uniqueItems.size == 1) {
+            val item = uniqueItems.first()
+            return prepareUrl(
+                url = item.url,
+                title = item.title?.takeIf { it.isNotBlank() } ?: title,
+                headers = item.headers,
+                audio = item.audio,
+                sourceUrl = sourceUrl,
+                thumbnail = item.thumbnail,
+                qualities = item.qualities,
+            )
+        }
+
+        val normalizedSource = ExternalUrlRouter.normalize(sourceUrl) ?: sourceUrl
+        val baseTitle = title?.takeIf { it.isNotBlank() }
+            ?: normalizedSource.toHttpUrlOrNull()?.host
+            ?: normalizedSource.substringAfterLast('/').substringBefore('?').ifBlank { "Video externo" }
+        val defaultCover = "android.resource://${app.packageName}/mipmap/ic_default_source"
+        val cover = uniqueItems.firstNotNullOfOrNull { item ->
+            item.thumbnail?.takeIf { isCoverUri(it) }
+        } ?: defaultCover
+        val now = System.currentTimeMillis()
+
+        // Base entry keyed by the page URL so ExternalVideoSource.getAnimeDetails finds the
+        // playlist title and cover for anime.url == normalizedSource.
+        store.put(
+            ExternalPlaybackInfo(
+                url = normalizedSource,
+                title = baseTitle,
+                sharedAt = now,
+                sourceUrl = normalizedSource,
+                thumbnail = cover,
+            ),
+        )
+
+        return try {
+            val existingAnime = getAnimeByUrlAndSourceId.await(normalizedSource, ExternalVideoSource.ID)
+            val anime = existingAnime ?: run {
+                val created = Anime.create().copy(
+                    source = ExternalVideoSource.ID,
+                    url = normalizedSource,
+                    title = baseTitle,
+                    favorite = false,
+                    dateAdded = now,
+                    lastUpdate = now,
+                    status = SAnime.UNKNOWN.toLong(),
+                    thumbnailUrl = cover,
+                    initialized = true,
+                    lastModifiedAt = now,
+                    version = 1,
+                )
+                val id = animeRepository.insertAnime(created)
+                    ?: getAnimeByUrlAndSourceId.await(normalizedSource, ExternalVideoSource.ID)?.id
+                    ?: return null
+                created.copy(id = id)
+            }
+            if (existingAnime != null && existingAnime.thumbnailUrl != cover) {
+                animeRepository.updateAnime(
+                    AnimeUpdate(id = existingAnime.id, thumbnailUrl = cover),
+                )
+            }
+
+            val episodes = arrayOfNulls<Episode>(uniqueItems.size)
+            val missing = mutableListOf<Pair<Int, Episode>>()
+            uniqueItems.forEachIndexed { index, item ->
+                val itemTitle = item.title?.takeIf { it.isNotBlank() }
+                val itemCover = item.thumbnail?.takeIf { isCoverUri(it) } ?: cover
+                store.put(
+                    ExternalPlaybackInfo(
+                        url = item.url,
+                        title = itemTitle ?: baseTitle,
+                        headers = item.headers.map { ExternalHeader(it.key, it.value) },
+                        audio = item.audio,
+                        sharedAt = now,
+                        sourceUrl = normalizedSource,
+                        thumbnail = itemCover,
+                        qualities = item.qualities,
+                    ),
+                )
+                // The quality list may have changed after a resolver update or a new playlist.
+                runCatching {
+                    HosterCache.shared().invalidateEpisode(ExternalVideoSource.ID, item.url)
+                }
+
+                val existingEpisode = getEpisodeByUrlAndAnimeId.await(item.url, anime.id)
+                if (existingEpisode != null) {
+                    episodes[index] = existingEpisode
+                } else {
+                    missing += index to Episode.create().copy(
+                        animeId = anime.id,
+                        url = item.url,
+                        name = itemTitle ?: "${baseTitle} ${index + 1}",
+                        dateFetch = now,
+                        dateUpload = now,
+                        episodeNumber = (index + 1).toDouble(),
+                        sourceOrder = (index + 1).toLong(),
+                        lastModifiedAt = now,
+                        version = 1,
+                    )
+                }
+            }
+            if (missing.isNotEmpty()) {
+                val inserted = episodeRepository.addAllEpisodes(missing.map { it.second })
+                missing.forEachIndexed { position, (index, episode) ->
+                    val saved = inserted.getOrNull(position)
+                        ?: getEpisodeByUrlAndAnimeId.await(episode.url, anime.id)
+                    if (saved != null) {
+                        episodes[index] = saved
+                    }
+                }
+            }
+            val firstEpisode = episodes.firstNotNullOfOrNull { it } ?: return null
+            PreparedExternalPlayback(
+                animeId = anime.id,
+                episodeId = firstEpisode.id,
+                positionMs = null,
+            )
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "External playback: could not create playlist entry" }
+            null
+        }
     }
 
     /**

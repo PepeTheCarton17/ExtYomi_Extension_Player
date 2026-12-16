@@ -16,6 +16,7 @@ import eu.kanade.presentation.more.settings.screen.browse.MangaExtensionReposScr
 import eu.kanade.presentation.more.settings.screen.browse.NovelExtensionReposScreen
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.flow.combine
 import mihon.domain.extensionrepo.anime.interactor.GetAnimeExtensionRepoCount
 import mihon.domain.extensionrepo.manga.interactor.GetMangaExtensionRepoCount
 import tachiyomi.core.common.i18n.stringResource
@@ -43,8 +44,21 @@ object SettingsBrowseScreen : SearchableSettings {
 
         val mangaReposCount by getMangaExtensionRepoCount.subscribe().collectAsState(0)
         val animeReposCount by getAnimeExtensionRepoCount.subscribe().collectAsState(0)
-        val novelRepos by sourcePreferences.novelExtensionRepos().changes()
-            .collectAsState(sourcePreferences.novelExtensionRepos().get())
+        val novelReposCount by combine(
+            sourcePreferences.novelExtensionRepos().changes(),
+            sourcePreferences.novelJsPluginRepos().changes(),
+            sourcePreferences.novelMangayomiRepos().changes(),
+            sourcePreferences.novelIReaderRepos().changes(),
+            sourcePreferences.novelShosetsuRepos().changes(),
+        ) { apkRepos, jsRepos, mangayomiRepos, ireaderRepos, shosetsuRepos ->
+            apkRepos.size + jsRepos.size + mangayomiRepos.size + ireaderRepos.size + shosetsuRepos.size
+        }.collectAsState(
+            initial = sourcePreferences.novelExtensionRepos().get().size +
+                sourcePreferences.novelJsPluginRepos().get().size +
+                sourcePreferences.novelMangayomiRepos().get().size +
+                sourcePreferences.novelIReaderRepos().get().size +
+                sourcePreferences.novelShosetsuRepos().get().size,
+        )
 
         return listOf(
             Preference.PreferenceGroup(
@@ -84,8 +98,8 @@ object SettingsBrowseScreen : SearchableSettings {
                         title = stringResource(AYMR.strings.label_novel_extension_repos),
                         subtitle = pluralStringResource(
                             MR.plurals.num_repos,
-                            novelRepos.size,
-                            novelRepos.size,
+                            novelReposCount,
+                            novelReposCount,
                         ),
                         onClick = {
                             navigator.push(NovelExtensionReposScreen())

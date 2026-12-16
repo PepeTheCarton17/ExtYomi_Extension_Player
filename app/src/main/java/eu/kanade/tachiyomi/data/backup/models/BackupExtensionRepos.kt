@@ -11,14 +11,17 @@ class BackupExtensionRepos(
     @ProtoNumber(3) var shortName: String?,
     @ProtoNumber(4) var website: String,
     @ProtoNumber(5) var signingKeyFingerprint: String,
+    @ProtoNumber(6) var sourceUrl: String? = null,
 )
 
-val backupExtensionReposMapper = { repo: ExtensionRepo ->
-    BackupExtensionRepos(
-        baseUrl = repo.baseUrl,
-        name = repo.name,
-        shortName = repo.shortName,
-        website = repo.website,
-        signingKeyFingerprint = repo.signingKeyFingerprint,
-    )
-}
+fun backupExtensionReposMapper(
+    repo: ExtensionRepo,
+    sourceUrl: String? = null,
+): BackupExtensionRepos = BackupExtensionRepos(
+    baseUrl = repo.baseUrl,
+    name = repo.name,
+    shortName = repo.shortName,
+    website = repo.website,
+    signingKeyFingerprint = repo.signingKeyFingerprint,
+    sourceUrl = sourceUrl,
+)

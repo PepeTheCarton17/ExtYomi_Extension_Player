@@ -51,4 +51,5 @@ val migrations: List<Migration>
         PrefLangMigration(),
         BottomNavTabsMigration(),
         NovelLibraryTabMigration(),
+        NormalizeExtensionReposMigration(),
     )
