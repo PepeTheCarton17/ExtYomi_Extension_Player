@@ -237,7 +237,18 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Reproducido en emulador 0.3.82 con Shorts 14.1: `NoSuchMethodError` en
   `CarouselRailAction$Companion.getDefaultActions()`, `Extension load error: Shorts` y la
   extension no queda registrada como instalada.
-- Compilacion y verificacion de 0.3.83 pendientes via GitHub Actions/emulador.
+- Compilado en Actions y verificado en emulador 0.3.83 con Shorts 14.1: sin
+  `Extension load error`, la fuente aparece con boton de carrusel y ExtYomi la muestra bajo
+  "Installed" (sin boton Install).
+
+## 0.3.84 - Carga del carrusel en segundo plano
+
+- Al abrir el carrusel, el feed, la busqueda, la precarga y la carga del primer capitulo
+  corrian en `viewModelScope.launch` (hilo principal); en Shorts la carga de hosters/videos
+  lanzaba `NetworkOnMainThreadException` y el reproductor no iniciaba el capitulo.
+- Los jobs del carrusel (`reloadCarouselFeed`, busqueda, busqueda al abrir, load more,
+  reproduccion de item y prefetch) y la descarga de episodio pasan a `Dispatchers.IO`.
+- Compilacion y verificacion pendientes via GitHub Actions/emulador.
 
 ## 0.3.82 - Carousel player integrado en el reproductor real (PR #146)
 

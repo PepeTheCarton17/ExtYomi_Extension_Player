@@ -520,6 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_84_1">Corrección del carrusel: la carga del feed, la búsqueda, la precarga y el primer capítulo ahora se ejecutan en segundo plano, así que abrir Shorts o cualquier fuente CarouselAnimeSource ya no falla con NetworkOnMainThreadException.</string>
     <string name="changelog_0_3_83_1">Corrección de extensiones del carrusel: la optimización de release ya no elimina ni altera la API CarouselAnimeSource que usan las extensiones en tiempo de ejecución. Extensiones como Shorts ahora cargan correctamente y se marcan como instaladas en ExtYomi.</string>
     <string name="changelog_0_3_83_2">Si ya instalaste Shorts 14.1, solo actualiza a esta versión y vuelve a abrir ExtYomi; la extensión se detectará sin reinstalarla.</string>
     <string name="changelog_0_3_82_1">Reproductor carrusel: las extensiones que implementen la nueva capacidad CarouselAnimeSource (extensions-lib 17) pueden abrir un feed vertical de capítulos reproducibles directamente desde Fuentes con el nuevo botón de carrusel. El catálogo normal y el reproductor clásico no cambian para el resto de fuentes.</string>

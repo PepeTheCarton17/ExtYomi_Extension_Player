@@ -3440,7 +3440,7 @@ class PlayerViewModel @JvmOverloads constructor(
         if (initialSections.isNotEmpty() && filters != null) return
         carouselSearchOpenJob?.cancel()
         val sourceId = state.sourceId
-        carouselSearchOpenJob = viewModelScope.launch {
+        carouselSearchOpenJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 sourceManager.isInitialized.first { it }
                 val src = sourceManager.get(sourceId) as? CarouselAnimeSource ?: return@launch
@@ -3556,7 +3556,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val filters = carouselFilters
         _carouselState.update { it.copy(isLoadingMore = true) }
         carouselLoadMoreJob?.cancel()
-        carouselLoadMoreJob = viewModelScope.launch {
+        carouselLoadMoreJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 sourceManager.isInitialized.first { it }
                 if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
@@ -3708,7 +3708,7 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
         _carouselState.update { it.copy(downloadState = CarouselDownloadUiState.Queued) }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 val anime = currentAnime.value?.takeIf { it.id == animeId }
                     ?: getAnime.await(animeId)
@@ -3911,7 +3911,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 isEntryPlaylistMode = false,
             )
         }
-        carouselFeedJob = viewModelScope.launch {
+        carouselFeedJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 sourceManager.isInitialized.first { it }
                 if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
@@ -4027,7 +4027,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 ),
             )
         }
-        carouselSearchJob = viewModelScope.launch {
+        carouselSearchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 sourceManager.isInitialized.first { it }
                 if (token != carouselSearchToken.get() || !_isCarouselMode.value) return@launch
@@ -4131,7 +4131,7 @@ class PlayerViewModel @JvmOverloads constructor(
             )
         }
         val entryMode = state.isEntryPlaylistMode
-        carouselPlayJob = viewModelScope.launch {
+        carouselPlayJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (!isCarouselPlayActive(token)) return@launch
                 if (entryMode) {
@@ -4467,7 +4467,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val token = carouselPlayToken.get()
         val sourceReady = sourceManager.get(sourceId) as? CarouselAnimeSource
         if (sourceReady != null && !isCarouselSourceAvailable(sourceReady)) return
-        carouselPrefetchJob = viewModelScope.launch {
+        carouselPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 delay(CAROUSEL_PREFETCH_DELAY_MS)
                 sourceManager.isInitialized.first { it }
