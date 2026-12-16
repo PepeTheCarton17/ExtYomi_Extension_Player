@@ -674,8 +674,9 @@ class MainActivity : BaseActivity() {
         if (intent.action == ACTION_OPEN_ANIME) {
             val animeId = intent.getLongExtra(Constants.ANIME_EXTRA, -1L)
             if (animeId <= 0L) return false
+            val fromCarousel = intent.getBooleanExtra(EXTRA_FROM_CAROUSEL, false)
             navigator.popUntilRoot()
-            navigator.push(AnimeScreen(animeId, fromSource = true))
+            navigator.push(AnimeScreen(animeId, fromSource = true, fromCarousel = fromCarousel))
             ready = true
             return true
         }
@@ -819,6 +820,7 @@ class MainActivity : BaseActivity() {
     companion object {
         const val ACTION_EXTERNAL_SHARE = "eu.kanade.tachiyomi.EXTERNAL_SHARE"
         const val ACTION_OPEN_ANIME = "eu.kanade.tachiyomi.OPEN_ANIME_FROM_CAROUSEL"
+        const val EXTRA_FROM_CAROUSEL = "from_carousel"
         const val INTENT_SEARCH = "eu.kanade.tachiyomi.SEARCH"
         const val INTENT_ANIMESEARCH = "eu.kanade.tachiyomi.ANIMESEARCH"
         const val INTENT_SEARCH_QUERY = "query"
@@ -830,11 +832,19 @@ class MainActivity : BaseActivity() {
 
         private var externalPlayerResult: ActivityResultLauncher<Intent>? = null
 
-        fun openAnimeScreen(context: Context, animeId: Long) {
+        fun openAnimeScreen(context: Context, animeId: Long, fromCarousel: Boolean = false) {
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = ACTION_OPEN_ANIME
                 putExtra(Constants.ANIME_EXTRA, animeId)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (fromCarousel) {
+                    // Open the real AnimeScreen in its own task so the player task (and its
+                    // carousel ViewModel/mpv state) is not cleared. Closing AnimeScreen finishes
+                    // that task and returns directly to the exact carousel item being watched.
+                    putExtra(EXTRA_FROM_CAROUSEL, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                } else {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
             }
             context.startActivity(intent)
         }

@@ -29,7 +29,6 @@ import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
-import android.util.DisplayMetrics
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
@@ -86,10 +85,13 @@ import eu.kanade.tachiyomi.ui.player.carousel.CarouselFeedState
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselLiveState
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselMaterializer
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselPlaybackCore
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselPreferences
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselPrefetcher
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselProgressCore
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselSearchUiState
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselUiState
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselWatchedItem
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselWatchedKey
 import eu.kanade.tachiyomi.ui.player.carousel.buildCarouselEntryItems
 import eu.kanade.tachiyomi.ui.player.carousel.runCarouselCatching
 import eu.kanade.tachiyomi.ui.player.controls.components.IndexedSegment
@@ -207,6 +209,8 @@ private const val CAROUSEL_PREFETCH_NEXT_ITEMS = 1
 private const val CAROUSEL_PREFETCH_DELAY_MS = 800L
 private const val CAROUSEL_PREFETCH_CLEANUP_DISTANCE = 5
 private const val CAROUSEL_SEARCH_RECENT_LIMIT = 8
+private const val CAROUSEL_MAX_WATCHED_SKIP_PAGES = 4
+private const val CAROUSEL_SUBTITLE_SCALE = 0.55
 
 class PlayerViewModelProviderFactory(
     private val activity: PlayerActivity,
@@ -235,6 +239,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val setAnimeViewerFlags: SetAnimeViewerFlags = Injekt.get(),
     internal val playerPreferences: PlayerPreferences = Injekt.get(),
     internal val gesturePreferences: GesturePreferences = Injekt.get(),
+    private val carouselPreferences: CarouselPreferences = Injekt.get(),
     private val basePreferences: BasePreferences = Injekt.get(),
     private val getCustomButtons: GetCustomButtons = Injekt.get(),
     private val trackSelect: TrackSelect = Injekt.get(),
@@ -458,6 +463,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var savedLoopFile: String? = null
     private var savedAbLoopA: String? = null
     private var savedAbLoopB: String? = null
+    private var savedSubScale: String? = null
     private var savedLoopStateValid = false
     private var carouselHoldOriginalSpeed: Float? = null
     private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
@@ -1465,8 +1471,7 @@ class PlayerViewModel @JvmOverloads constructor(
             }
 
             VideoAspect.Stretch -> {
-                val dm = DisplayMetrics()
-                activity.windowManager.defaultDisplay.getRealMetrics(dm)
+                val dm = activity.resources.displayMetrics
                 ratio = dm.widthPixels / dm.heightPixels.toDouble()
                 pan = 0.0
             }
@@ -1876,6 +1881,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * to persist the current progress of the active episode.
      */
     fun onSaveInstanceStateNonConfigurationChange() {
+        if (isCarouselMode.value) return
         val currentEpisode = currentEpisode.value ?: return
         viewModelScope.launchNonCancellable {
             saveEpisodeProgress(currentEpisode)
@@ -2785,6 +2791,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun saveCurrentEpisodeWatchingProgress() {
+        if (isCarouselMode.value) return
         currentEpisode.value?.let { saveWatchingProgress(it) }
     }
 
@@ -2792,6 +2799,10 @@ class PlayerViewModel @JvmOverloads constructor(
      * Called when episode is changed in player or when activity is paused.
      */
     private fun saveWatchingProgress(episode: Episode) {
+        if (isCarouselMode.value) {
+            markCurrentCarouselItemWatched()
+            return
+        }
         viewModelScope.launchNonCancellable {
             saveEpisodeProgress(episode)
             saveEpisodeHistory(episode)
@@ -3300,6 +3311,9 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun startCarousel(sourceId: Long) {
+        if (_isCarouselMode.value) {
+            markCurrentCarouselItemWatched()
+        }
         enterCarouselLoopMode()
         _isCarouselMode.value = true
         cancelCarouselJobs()
@@ -3398,7 +3412,7 @@ class PlayerViewModel @JvmOverloads constructor(
             carouselHoldSpeedEnd()
         }
         if (wasCarousel) {
-            currentEpisode.value?.let { saveWatchingProgress(it) }
+            markCurrentCarouselItemWatched()
             restoreCarouselLoopState()
         }
         _isCarouselMode.value = false
@@ -3425,6 +3439,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val recent = state.search.recentQueries.ifEmpty { carouselRecentBySource[state.sourceId].orEmpty() }
         _carouselState.update { current ->
             current.copy(
+                profileVisible = false,
                 search = current.search.copy(
                     visible = true,
                     sections = if (initialSections.isNotEmpty()) {
@@ -3474,6 +3489,43 @@ class PlayerViewModel @JvmOverloads constructor(
         _carouselState.update { it.copy(search = it.search.copy(visible = false)) }
     }
 
+    fun onCarouselProfileOpen() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val item = state.items.getOrNull(state.currentIndex)
+        val history = item?.let {
+            carouselPreferences.historyForEntry(state.sourceId, it.entryUrl)
+        }.orEmpty()
+        carouselSearchJob?.cancel()
+        _carouselState.update { current ->
+            current.copy(
+                profileVisible = true,
+                profileHistory = history,
+                search = current.search.copy(visible = false, isLoading = false),
+            )
+        }
+    }
+
+    fun onCarouselProfileClose() {
+        _carouselState.update { it.copy(profileVisible = false) }
+    }
+
+    fun onCarouselHistoryItemClick(watched: CarouselWatchedItem) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val index = state.items.indexOfFirst { it.episodeUrl == watched.episodeUrl }
+        _carouselState.update { it.copy(profileVisible = false) }
+        if (index >= 0) {
+            playCarouselItem(index)
+        }
+    }
+
+    fun onCarouselHostResumed() {
+        if (isCarouselMode.value) {
+            scheduleCarouselPrefetchAndCleanup()
+        }
+    }
+
     fun onCarouselSearchQueryChange(query: String) {
         _carouselState.update { it.copy(search = it.search.copy(query = query)) }
     }
@@ -3512,6 +3564,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val state = _carouselState.value
         if (index !in state.search.items.indices) return
         val items = state.search.items
+        markCurrentCarouselItemWatched()
         carouselFeedJob?.cancel()
         carouselLoadMoreJob?.cancel()
         carouselFeedToken.incrementAndGet()
@@ -3527,6 +3580,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 isEntryPlaylistMode = false,
                 itemLoading = true,
                 itemError = null,
+                profileVisible = false,
                 search = current.search.copy(visible = false, items = emptyList()),
             )
         }
@@ -3571,9 +3625,10 @@ class PlayerViewModel @JvmOverloads constructor(
                 carouselPage = nextPage
                 _carouselState.update { current ->
                     val existingIds = current.items.map { it.feedItemId }.toSet()
-                    val appended = page.items
-                        .distinctBy { it.feedItemId }
-                        .filterNot { it.feedItemId in existingIds }
+                    val appended = filterUnwatchedCarouselItems(
+                        sourceId,
+                        page.items.distinctBy { it.feedItemId },
+                    ).filterNot { it.feedItemId in existingIds }
                     current.copy(
                         items = current.items + appended,
                         hasNextPage = page.hasNextPage,
@@ -3765,6 +3820,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 previous
             }
             carouselFollowState[key] = finalState
+            carouselPreferences.setFollowing(state.sourceId, item.entryUrl, finalState)
             if (!_isCarouselMode.value) return@launchIO
             val current = _carouselState.value
             val currentItem = current.items.getOrNull(current.currentIndex)
@@ -3855,9 +3911,30 @@ class PlayerViewModel @JvmOverloads constructor(
             savedLoopFile = runCatching { MPVLib.getPropertyString("loop-file") }.getOrNull()
             savedAbLoopA = runCatching { MPVLib.getPropertyString("ab-loop-a") }.getOrNull()
             savedAbLoopB = runCatching { MPVLib.getPropertyString("ab-loop-b") }.getOrNull()
+            // Portrait full-screen surfaces make mpv scale subtitles with the screen height, which
+            // turns normal landscape-sized captions into giant text. Compensate only in portrait
+            // and restore the user's scale when leaving the carousel.
+            savedSubScale = runCatching { MPVLib.getPropertyString("sub-scale") }.getOrNull()
+            applyCarouselSubtitleScale()
             savedLoopStateValid = true
         }
         runCatching { MPVLib.setPropertyString("loop-file", "inf") }
+    }
+
+    private fun applyCarouselSubtitleScale() {
+        val base = savedSubScale?.toDoubleOrNull() ?: return
+        val config = activity.resources.configuration
+        val scale = if (config.screenHeightDp >= config.screenWidthDp) {
+            base * CAROUSEL_SUBTITLE_SCALE
+        } else {
+            base
+        }
+        runCatching { MPVLib.setPropertyDouble("sub-scale", scale) }
+    }
+
+    fun onCarouselConfigurationChanged() {
+        if (!isCarouselMode.value || !savedLoopStateValid) return
+        applyCarouselSubtitleScale()
     }
 
     private fun restoreCarouselLoopState() {
@@ -3868,6 +3945,10 @@ class PlayerViewModel @JvmOverloads constructor(
         runCatching { MPVLib.setPropertyString("loop-file", loopFile) }
         runCatching { MPVLib.setPropertyString("ab-loop-a", abA) }
         runCatching { MPVLib.setPropertyString("ab-loop-b", abB) }
+        savedSubScale?.toDoubleOrNull()?.let { scale ->
+            runCatching { MPVLib.setPropertyDouble("sub-scale", scale) }
+        }
+        savedSubScale = null
         savedLoopFile = null
         savedAbLoopA = null
         savedAbLoopB = null
@@ -3889,6 +3970,42 @@ class PlayerViewModel @JvmOverloads constructor(
     } catch (e: Throwable) {
         logcat(LogPriority.WARN, e) { "Carousel filters failed" }
         AnimeFilterList()
+    }
+
+    private fun markCurrentCarouselItemWatched() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (state.sourceId == -1L) return
+        val item = state.items.getOrNull(state.currentIndex) ?: return
+        val durationSeconds = duration.value.takeIf { it.isFinite() && it > 0f } ?: 0f
+        val positionSeconds = pos.value.takeIf { it.isFinite() && it > 0f } ?: 0f
+        carouselPreferences.recordWatched(
+            sourceId = state.sourceId,
+            item = item,
+            positionMs = (positionSeconds * 1000f).toLong(),
+            durationMs = (durationSeconds * 1000f).toLong(),
+        )
+        if (state.profileVisible) {
+            _carouselState.update { current ->
+                val currentItem = current.items.getOrNull(current.currentIndex) ?: return@update current
+                current.copy(
+                    profileHistory = carouselPreferences.historyForEntry(
+                        current.sourceId,
+                        currentItem.entryUrl,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun filterUnwatchedCarouselItems(
+        sourceId: Long,
+        items: List<CarouselFeedItem>,
+    ): List<CarouselFeedItem> {
+        if (sourceId == -1L) return items
+        val watched = carouselPreferences.watchedForSource(sourceId)
+        if (watched.isEmpty()) return items
+        return items.filterNot { CarouselWatchedKey(it.entryUrl, it.episodeUrl) in watched }
     }
 
     private fun reloadCarouselFeed(sourceId: Long, sectionId: String?, preferredPlayIndex: Int?) {
@@ -3951,11 +4068,22 @@ class PlayerViewModel @JvmOverloads constructor(
                         availableSections = sections,
                     )
                 }
-                val page = source.getCarouselFeed(sectionId = sectionId, page = 1, filters = filters)
-                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
-                carouselPage = 1
+                var loadedPage = 1
+                var lastHasNextPage = false
+                var items: List<CarouselFeedItem> = emptyList()
+                while (loadedPage <= CAROUSEL_MAX_WATCHED_SKIP_PAGES) {
+                    val page = source.getCarouselFeed(sectionId = sectionId, page = loadedPage, filters = filters)
+                    if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                    lastHasNextPage = page.hasNextPage
+                    items = filterUnwatchedCarouselItems(
+                        sourceId,
+                        page.items.distinctBy { it.feedItemId },
+                    )
+                    if (items.isNotEmpty() || !page.hasNextPage) break
+                    loadedPage++
+                }
+                carouselPage = loadedPage
                 carouselFilters = filters
-                val items = page.items.distinctBy { it.feedItemId }
                 carouselCleanedIndices.clear()
                 val targetIndex = preferredPlayIndex?.takeIf { it in items.indices } ?: 0
                 _carouselState.update { current ->
@@ -3969,7 +4097,7 @@ class PlayerViewModel @JvmOverloads constructor(
                         feedState = if (items.isEmpty()) CarouselFeedState.Empty else CarouselFeedState.Ready,
                         itemLoading = items.isNotEmpty(),
                         itemError = null,
-                        hasNextPage = page.hasNextPage,
+                        hasNextPage = lastHasNextPage,
                         selectedFeedSectionId = sectionId,
                         isLoadingMore = false,
                         isEntryPlaylistMode = false,
@@ -4051,7 +4179,10 @@ class PlayerViewModel @JvmOverloads constructor(
                     filters = filters,
                 )
                 if (token != carouselSearchToken.get() || !_isCarouselMode.value) return@launch
-                val items = page.items.distinctBy { it.feedItemId }
+                val items = filterUnwatchedCarouselItems(
+                    sourceId,
+                    page.items.distinctBy { it.feedItemId },
+                )
                 _carouselState.update { current ->
                     if (current.sourceId != sourceId) return@update current
                     current.copy(
@@ -4106,7 +4237,9 @@ class PlayerViewModel @JvmOverloads constructor(
             _carouselState.update { it.copy(itemLoading = false, itemError = null) }
             return
         }
-        currentEpisode.value?.let { saveWatchingProgress(it) }
+        if (state.currentIndex != index) {
+            currentEpisode.value?.let { saveWatchingProgress(it) }
+        }
         carouselPlayJob?.cancel()
         getHosterVideoLinksJob?.cancel()
         carouselPrefetchJob?.cancel()
@@ -4127,7 +4260,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 isFavorite = false,
                 downloadState = CarouselDownloadUiState.NotDownloaded,
                 downloadProgress = 0,
-                followEnabled = carouselFollowState[carouselFollowKey(current.sourceId, item.entryUrl)] == true,
+                followEnabled = carouselFollowState[carouselFollowKey(current.sourceId, item.entryUrl)]
+                    ?: carouselPreferences.isFollowing(current.sourceId, item.entryUrl),
             )
         }
         val entryMode = state.isEntryPlaylistMode
@@ -4350,7 +4484,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 downloadState = downloadState,
                 downloadProgress = downloadProgress,
                 followEnabled = item?.let {
-                    carouselFollowState[carouselFollowKey(current.sourceId, it.entryUrl)] == true
+                    carouselFollowState[carouselFollowKey(current.sourceId, it.entryUrl)]
+                        ?: carouselPreferences.isFollowing(current.sourceId, it.entryUrl)
                 } ?: current.followEnabled,
             )
         }

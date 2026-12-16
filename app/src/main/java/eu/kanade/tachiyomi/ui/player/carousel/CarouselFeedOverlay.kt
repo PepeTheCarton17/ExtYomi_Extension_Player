@@ -18,24 +18,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.entries.components.ItemCover
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.CarouselRailAction
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 import tachiyomi.i18n.MR
@@ -90,6 +88,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.math.abs
 
 private const val LONG_PRESS_TIMEOUT_MS = 450L
+private const val CENTER_PAUSE_VISIBLE_MS = 2_000L
 
 private enum class TapSide {
     Left,
@@ -235,6 +234,26 @@ private fun CarouselFeedPager(
         }
     }
 
+    // The UI chrome stays fixed above the pager. Only the real mpv surface is translated with
+    // the active page offset, so swiping moves the video while the overlay does not slide away.
+    LaunchedEffect(state.currentIndex) {
+        latestCallbacks.onVideoDragOffset(0f)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestCallbacks.onVideoDragOffset(0f) }
+    }
+    LaunchedEffect(pagerState, state.currentIndex) {
+        snapshotFlow {
+            val page = pagerState.layoutInfo.visiblePagesInfo
+                .firstOrNull { it.index == state.currentIndex }
+            page?.offset ?: 0
+        }
+            .distinctUntilChanged()
+            .collect { offset ->
+                latestCallbacks.onVideoDragOffset(offset.toFloat())
+            }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         VerticalPager(
             state = pagerState,
@@ -244,12 +263,16 @@ private fun CarouselFeedPager(
         ) { page ->
             val item = state.items.getOrNull(page) ?: return@VerticalPager
             if (page == state.currentIndex) {
-                CarouselActivePage(
-                    state = state,
-                    item = item,
-                    callbacks = callbacks,
-                    onShowQuickActions = { showQuickActions = true },
-                    modifier = Modifier.fillMaxSize(),
+                // Transparent active page: the single mpv surface renders underneath it. Keeping
+                // the gesture surface inside the pager page lets vertical drags reach the pager;
+                // the visible chrome is composed once above the pager and never slides.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .carouselPlaybackGestures(
+                            callbacks = callbacks,
+                            onShowQuickActions = { showQuickActions = true },
+                        ),
                 )
             } else {
                 CarouselInactivePage(
@@ -257,6 +280,16 @@ private fun CarouselFeedPager(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+
+        val activeItem = state.items.getOrNull(state.currentIndex) ?: state.items.firstOrNull()
+        if (activeItem != null) {
+            CarouselActivePage(
+                state = state,
+                item = activeItem,
+                callbacks = callbacks,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         if (state.isLoadingMore) {
@@ -295,7 +328,7 @@ private fun CarouselInactivePage(
             .background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Center,
     ) {
-        val coverUrl = item.coverUrl
+        val coverUrl = item.thumbnailUrl ?: item.coverUrl
         if (coverUrl != null) {
             ItemCover.Book(
                 data = coverUrl,
@@ -326,21 +359,9 @@ private fun CarouselActivePage(
     state: CarouselUiState,
     item: CarouselFeedItem,
     callbacks: CarouselUiCallbacks,
-    onShowQuickActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // Full-page gesture surface. It is drawn behind the controls so buttons win hit-testing,
-        // and it never consumes vertical drags (those belong to the VerticalPager).
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .carouselPlaybackGestures(
-                    callbacks = callbacks,
-                    onShowQuickActions = onShowQuickActions,
-                ),
-        )
-
         // Soft scrims for legibility over the real video surface.
         Box(
             modifier = Modifier
@@ -392,6 +413,7 @@ private fun CarouselActivePage(
 
             CarouselActionRail(
                 state = state,
+                item = item,
                 callbacks = callbacks,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -401,25 +423,34 @@ private fun CarouselActivePage(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = MaterialTheme.padding.medium),
+                    .fillMaxWidth(),
             ) {
-                CarouselCaption(
-                    state = state,
-                    item = item,
-                    callbacks = callbacks,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = RailClearance),
-                )
-                Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
-                CarouselSeekBar(
-                    position = state.playbackPosition,
-                    duration = state.playbackDuration,
-                    buffered = state.bufferedPosition,
-                    onSeek = callbacks::onSeek,
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(horizontal = MaterialTheme.padding.medium),
+                ) {
+                    CarouselCaption(
+                        state = state,
+                        item = item,
+                        callbacks = callbacks,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = RailClearance),
+                    )
+                    Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
+                    CarouselSeekBar(
+                        position = state.playbackPosition,
+                        duration = state.playbackDuration,
+                        buffered = state.bufferedPosition,
+                        onSeek = callbacks::onSeek,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                CarouselBottomNav(
+                    destination = CarouselDestination.Feed,
+                    onSelect = callbacks::onDestinationSelected,
+                    overVideo = true,
                 )
             }
         }
@@ -457,12 +488,6 @@ private fun CarouselTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        IconButton(onClick = callbacks::onOpenSearch) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = stringResource(MR.strings.action_search),
-            )
-        }
         Box {
             IconButton(onClick = { menuExpanded = true }) {
                 Icon(
@@ -511,6 +536,18 @@ private fun CarouselCenterContent(
 ) {
     val loading = state.itemLoading || state.isLoading
     val error = state.itemError
+    var playbackFeedbackVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(state.paused, state.currentIndex, loading, error) {
+        if (loading || error != null) {
+            playbackFeedbackVisible = false
+        } else if (state.paused) {
+            playbackFeedbackVisible = true
+        } else {
+            playbackFeedbackVisible = true
+            delay(CENTER_PAUSE_VISIBLE_MS)
+            playbackFeedbackVisible = false
+        }
+    }
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
@@ -552,7 +589,7 @@ private fun CarouselCenterContent(
                     Text(text = stringResource(AYMR.strings.carousel_retry))
                 }
             }
-            else -> {
+            else -> if (state.paused || playbackFeedbackVisible) {
                 val toggleDescription = if (state.paused) {
                     stringResource(AYMR.strings.action_play)
                 } else {
@@ -578,6 +615,7 @@ private fun CarouselCenterContent(
 @Composable
 private fun CarouselActionRail(
     state: CarouselUiState,
+    item: CarouselFeedItem,
     callbacks: CarouselUiCallbacks,
     modifier: Modifier = Modifier,
 ) {
@@ -590,10 +628,10 @@ private fun CarouselActionRail(
     ) {
         state.config.actions.forEach { action ->
             when (action) {
-                CarouselRailAction.Profile -> CarouselRailButton(
-                    icon = Icons.Default.Person,
-                    contentDescription = stringResource(AYMR.strings.carousel_profile),
-                    onClick = callbacks::onOpenEntry,
+                CarouselRailAction.Profile -> CarouselProfileRailButton(
+                    state = state,
+                    item = item,
+                    callbacks = callbacks,
                 )
                 CarouselRailAction.Library -> CarouselRailButton(
                     icon = if (state.isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -613,6 +651,61 @@ private fun CarouselActionRail(
                     icon = Icons.Default.Share,
                     contentDescription = stringResource(MR.strings.action_share),
                     onClick = callbacks::onShare,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarouselProfileRailButton(
+    state: CarouselUiState,
+    item: CarouselFeedItem,
+    callbacks: CarouselUiCallbacks,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = callbacks::onOpenEntry),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!item.coverUrl.isNullOrBlank()) {
+                ItemCover.Book(
+                    data = item.coverUrl,
+                    modifier = Modifier.size(40.dp),
+                    contentDescription = item.entryTitle,
+                    shape = CircleShape,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = item.entryTitle,
+                    tint = LocalContentColor.current,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        if (state.config.supportsFollow) {
+            val followDescription = if (state.followEnabled) {
+                stringResource(AYMR.strings.carousel_following)
+            } else {
+                stringResource(AYMR.strings.carousel_follow)
+            }
+            IconButton(
+                onClick = callbacks::onToggleFollow,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = followDescription,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -719,55 +812,18 @@ private fun CarouselCaption(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {
-        Row(
+        Text(
+            text = item.entryTitle,
+            style = MaterialTheme.typography.titleSmall,
+            color = LocalContentColor.current,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClick = callbacks::onOpenEntry)
-                .padding(end = MaterialTheme.padding.small),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-        ) {
-            ItemCover.Book(
-                data = item.coverUrl,
-                modifier = Modifier.width(32.dp),
-                contentDescription = item.entryTitle,
-                shape = MaterialTheme.shapes.extraSmall,
-            )
-            Text(
-                text = item.entryTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = LocalContentColor.current,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-        if (state.config.supportsFollow) {
-            val followDescription = if (state.followEnabled) {
-                stringResource(AYMR.strings.carousel_following)
-            } else {
-                stringResource(AYMR.strings.carousel_follow)
-            }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .toggleable(
-                        value = state.followEnabled,
-                        role = Role.Button,
-                        onValueChange = { callbacks.onToggleFollow() },
-                    ),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Icon(
-                    imageVector = if (state.followEnabled) Icons.Default.Check else Icons.Default.PersonAdd,
-                    contentDescription = followDescription,
-                    tint = LocalContentColor.current,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
+                .padding(vertical = MaterialTheme.padding.extraSmall),
+        )
         Text(
             text = item.title,
             style = MaterialTheme.typography.titleMedium,
@@ -779,8 +835,8 @@ private fun CarouselCaption(
         item.description?.takeIf { it.isNotBlank() }?.let { description ->
             Text(
                 text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = LocalContentColor.current.copy(alpha = 0.82f),
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalContentColor.current.copy(alpha = 0.78f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

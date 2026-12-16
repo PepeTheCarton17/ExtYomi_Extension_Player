@@ -248,7 +248,41 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   lanzaba `NetworkOnMainThreadException` y el reproductor no iniciaba el capitulo.
 - Los jobs del carrusel (`reloadCarouselFeed`, busqueda, busqueda al abrir, load more,
   reproduccion de item y prefetch) y la descarga de episodio pasan a `Dispatchers.IO`.
-- Compilacion y verificacion pendientes via GitHub Actions/emulador.
+- Compilado en Actions y verificado en emulador 0.3.84: sin `NetworkOnMainThreadException`;
+  la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
+  YouTube por la IP del centro de datos, ajeno a la app).
+
+## 0.3.85 - Carrusel: video al deslizar, UI fija, historial propio y navegacion
+
+- Swipe vertical: el `VerticalPager` solo pinta la pagina activa transparente y las portadas
+  inactivas; el chrome (top bar, riel, caption, seekbar, nav) se compone una sola vez fijo
+  sobre el pager y se traduce `AniyomiMPVView.translationY` con el offset de la pagina activa,
+  asi se mueve el video y no la UI. Se resetea al asentar/cambiar de item/salir.
+- Boton central de pausa: se autooculta a los 2 s reproduciendo; queda visible en pausa,
+  carga o error; el tap central sigue alternando pausa.
+- Caption/riel/perfil: nombre de entrada/author clickeable en lugar del bloque con portada;
+  descripcion en `bodySmall`; se quita el toggle Seguir del caption; el riel Perfil usa el
+  avatar circular (`coverUrl`) con un `+` rojo debajo para seguir; el raiz de perfil ya no
+  abre una entrada de video sino el canal/perfil (Shorts).
+- Navegacion inferior Inicio/Buscar/Perfil restaurada con `NavigationBar`; Perfil abre un
+  overlay con datos actuales e historial propio del carrusel por entrada; Buscar y Perfil
+  comparten la barra.
+- Historial/filtro propio: `CarouselPreferences` persiste vistos por fuente+entrada+episodio
+  (sin escribir `animehistory`/progreso/seen normal en modo carrusel); el feed y la busqueda
+  filtran vistos y saltan paginas si la pagina queda vacia; el historial de perfil muestra
+  los vistos del carrusel. Follow tambien se persiste en preferencias del carrusel.
+- Perfil real: `MainActivity.openAnimeScreen(..., fromCarousel=true)` abre la `AnimeScreen`
+  real en su propia tarea; atras/volver cierra esa tarea y regresa al `PlayerActivity` con
+  ViewModel/mpv intactos; `onPause`/`onResume` pausan y reanudan el video si estaba en play y
+  se reprograma el prefetch.
+- Subtitulos/WSA: en carrusel retrato se guarda y aplica `sub-scale * 0.55` (se restaura al
+  salir); en WSA no se fuerza `SENSOR_PORTRAIT` (se deja la orientacion de la ventana) y
+  `VideoAspect.Stretch` usa `resources.displayMetrics` en vez de `getRealMetrics`; se pide
+  relayout al cambiar configuracion.
+- Extension Shorts 14.2 en Box-yuzono: feed/busqueda Shorts reales con `PARAMS_SHORTS` y
+  shortsLockupViewModel, filtro de canal, pestana Shorts de canal, entrada=canal/autor con
+  avatar y episodios=shorts del canal, descripcion sin autor duplicado. Compilacion y
+  verificacion pendientes via Actions/emulador.
 
 ## 0.3.82 - Carousel player integrado en el reproductor real (PR #146)
 

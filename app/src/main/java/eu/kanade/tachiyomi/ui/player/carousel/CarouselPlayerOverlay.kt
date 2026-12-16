@@ -19,28 +19,42 @@ fun CarouselPlayerOverlay(
     callbacks: CarouselUiCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    // Only intercept Back while the in-player search screen is visible. Sheets and the feed
-    // itself leave Back to the activity.
-    BackHandler(enabled = state.search.visible) {
-        callbacks.onCloseSearch()
+    // Only intercept Back while the in-player search/profile screen is visible. Sheets and the
+    // feed itself leave Back to the activity.
+    BackHandler(enabled = state.profileVisible || state.search.visible) {
+        if (state.profileVisible) {
+            callbacks.onDestinationSelected(CarouselDestination.Feed)
+        } else {
+            callbacks.onCloseSearch()
+        }
     }
 
     // PlayerControls is composed before this overlay and still hosts the real PlayerSheets in
     // carousel mode. Keep this overlay just below those sheets (while staying above the video
     // surface, which lives in a separate Android view) so the sheets remain visible and clickable.
     Box(modifier = modifier.fillMaxSize().zIndex(-1f)) {
-        if (state.search.visible) {
-            CarouselSearchOverlay(
-                search = state.search,
-                callbacks = callbacks,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            CarouselFeedOverlay(
-                state = state,
-                callbacks = callbacks,
-                modifier = Modifier.fillMaxSize(),
-            )
+        when {
+            state.profileVisible -> {
+                CarouselProfileOverlay(
+                    state = state,
+                    callbacks = callbacks,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            state.search.visible -> {
+                CarouselSearchOverlay(
+                    search = state.search,
+                    callbacks = callbacks,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            else -> {
+                CarouselFeedOverlay(
+                    state = state,
+                    callbacks = callbacks,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

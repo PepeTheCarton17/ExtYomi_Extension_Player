@@ -28,6 +28,25 @@ enum class CarouselDownloadUiState {
     Failed,
 }
 
+enum class CarouselDestination {
+    Feed,
+    Search,
+    Profile,
+}
+
+data class CarouselWatchedItem(
+    val sourceId: Long,
+    val entryUrl: String,
+    val episodeUrl: String,
+    val feedItemId: String,
+    val title: String,
+    val entryTitle: String,
+    val thumbnailUrl: String?,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val watchedAt: Long = 0L,
+)
+
 data class CarouselSearchUiState(
     val visible: Boolean = false,
     val query: String = "",
@@ -70,12 +89,17 @@ data class CarouselUiState(
     val hasNextPage: Boolean = false,
     val isLoadingMore: Boolean = false,
     val isEntryPlaylistMode: Boolean = false,
+    val profileVisible: Boolean = false,
+    val profileHistory: List<CarouselWatchedItem> = emptyList(),
 )
 
 interface CarouselUiCallbacks {
     fun onBack()
     fun onSwitchToClassic()
     fun onOpenEntry()
+    fun onDestinationSelected(destination: CarouselDestination)
+    fun onHistoryItemClick(item: CarouselWatchedItem)
+    fun onVideoDragOffset(offsetY: Float)
     fun onToggleLibrary()
     fun onDownload()
     fun onShare()

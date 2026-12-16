@@ -94,6 +94,7 @@ import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
 import eu.kanade.tachiyomi.ui.player.utils.DownloadSegmentStamps
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
+import eu.kanade.tachiyomi.util.system.DeviceCapabilities
 import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
@@ -140,6 +141,7 @@ class PlayerActivity : BaseActivity() {
     private var externalPlayback = false
     private var externalReturnResult = false
     private var externalResultSent = false
+    private var resumeCarouselOnResume = false
 
     @Volatile
     private var currentPlaybackId = 0
@@ -400,6 +402,7 @@ class PlayerActivity : BaseActivity() {
                             activity = this@PlayerActivity,
                             onBack = { onBackPressedDispatcher.onBackPressed() },
                             onSwitchToClassic = {
+                                binding.player.translationY = 0f
                                 viewModel.stopCarousel()
                                 setupPlayerOrientation()
                             },
@@ -444,6 +447,7 @@ class PlayerActivity : BaseActivity() {
         if (viewModel.isCarouselMode.value) {
             viewModel.onCarouselHostPaused()
         }
+        binding.player.translationY = 0f
         sendExternalResult()
         player.isExiting = true
 
@@ -478,6 +482,9 @@ class PlayerActivity : BaseActivity() {
     override fun onPause() {
         if (viewModel.isCarouselMode.value) {
             viewModel.onCarouselHostPaused()
+            if (!isInPictureInPictureMode) {
+                resumeCarouselOnResume = !viewModel.paused.value
+            }
         }
         viewModel.saveCurrentEpisodeWatchingProgress()
 
@@ -762,6 +769,7 @@ class PlayerActivity : BaseActivity() {
     override fun onResume() {
         if (!player.isExiting) {
             super.onResume()
+            onCarouselActivityResumed()
             return
         }
 
@@ -774,11 +782,30 @@ class PlayerActivity : BaseActivity() {
                 if (it < viewModel.maxVolume) viewModel.changeMPVVolumeTo(100)
             }
         }
+        onCarouselActivityResumed()
+    }
+
+    private fun onCarouselActivityResumed() {
+        if (!viewModel.isCarouselMode.value || isInPictureInPictureMode) return
+        if (resumeCarouselOnResume) {
+            resumeCarouselOnResume = false
+            if (viewModel.paused.value) {
+                viewModel.pauseUnpause()
+            }
+        }
+        viewModel.onCarouselHostResumed()
+    }
+
+    /** Translates the real mpv surface while the user swipes vertically; UI chrome stays fixed. */
+    fun setCarouselVideoTranslationY(offsetY: Float) {
+        binding.player.translationY = offsetY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         if (!isInPictureInPictureMode) {
             viewModel.changeVideoAspect(playerPreferences.aspectState().get())
+            viewModel.onCarouselConfigurationChanged()
+            binding.player.requestLayout()
         } else {
             viewModel.hideControls()
         }
@@ -983,7 +1010,14 @@ class PlayerActivity : BaseActivity() {
 
     private fun setupPlayerOrientation() {
         if (viewModel.isCarouselMode.value) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            // WSA windows often cannot rotate; forcing portrait leaves the surface buffer sized
+            // for a different window and mpv draws an oversized frame. Keep the current window
+            // orientation there and use the real window metrics for aspect ratios.
+            requestedOrientation = if (DeviceCapabilities.isWindowsSubsystemForAndroid) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            }
             return
         }
         if (player.isExiting) return

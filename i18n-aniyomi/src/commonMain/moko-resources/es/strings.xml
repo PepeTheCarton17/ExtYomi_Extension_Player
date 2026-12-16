@@ -943,6 +943,10 @@
     <string name="carousel_quality">Calidad</string>
     <string name="carousel_more">Más</string>
     <string name="carousel_profile">Perfil de la entrada</string>
+    <string name="carousel_nav_profile">Perfil</string>
+    <string name="carousel_history_title">Historial del carrusel</string>
+    <string name="carousel_history_hint">Los videos vistos en este carrusel se ocultan del feed y se guardan solo aquí, sin llenar tu historial normal.</string>
+    <string name="carousel_history_empty">Todavía no hay videos vistos en este carrusel</string>
     <string name="carousel_library">Biblioteca</string>
     <string name="carousel_download">Descargar</string>
     <string name="carousel_share">Compartir</string>

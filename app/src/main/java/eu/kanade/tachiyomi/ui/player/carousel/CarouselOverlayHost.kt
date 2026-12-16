@@ -37,7 +37,26 @@ fun CarouselOverlayHost(
 
             override fun onOpenEntry() {
                 val animeId = viewModel.carouselState.value.entryAnimeId ?: return
-                MainActivity.openAnimeScreen(activity, animeId)
+                MainActivity.openAnimeScreen(activity, animeId, fromCarousel = true)
+            }
+
+            override fun onDestinationSelected(destination: CarouselDestination) {
+                when (destination) {
+                    CarouselDestination.Feed -> {
+                        viewModel.onCarouselSearchClose()
+                        viewModel.onCarouselProfileClose()
+                    }
+                    CarouselDestination.Search -> viewModel.onCarouselSearchOpen()
+                    CarouselDestination.Profile -> viewModel.onCarouselProfileOpen()
+                }
+            }
+
+            override fun onHistoryItemClick(item: CarouselWatchedItem) {
+                viewModel.onCarouselHistoryItemClick(item)
+            }
+
+            override fun onVideoDragOffset(offsetY: Float) {
+                activity.setCarouselVideoTranslationY(offsetY)
             }
 
             override fun onToggleLibrary() {

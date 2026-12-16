@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.ui.entries.anime
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -88,6 +90,7 @@ import uy.kohesive.injekt.api.get
 class AnimeScreen(
     private val animeId: Long,
     val fromSource: Boolean = false,
+    val fromCarousel: Boolean = false,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -96,16 +99,25 @@ class AnimeScreen(
 
     @Composable
     override fun Content() {
+        val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
+        val closeCarouselProfile: () -> Unit = {
+            (context as? Activity)?.finishAndRemoveTask()
+        }
+        if (fromCarousel) {
+            BackHandler(onBack = closeCarouselProfile)
+        }
         if (!ifAnimeSourcesLoaded()) {
             LoadingScreen()
             return
         }
 
-        val navigator = LocalNavigator.currentOrThrow
-        val context = LocalContext.current
         val haptic = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()
         val lifecycleOwner = LocalLifecycleOwner.current
+        val navigateUpAction: () -> Unit = {
+            if (fromCarousel) closeCarouselProfile() else navigator.pop()
+        }
         val screenModel =
             rememberScreenModel { AnimeScreenModel(context, lifecycleOwner.lifecycle, animeId, fromSource) }
 
@@ -140,7 +152,7 @@ class AnimeScreen(
             episodeSwipeEndAction = screenModel.episodeSwipeEndAction,
             showNextEpisodeAirTime = screenModel.showNextEpisodeAirTime,
             alwaysUseExternalPlayer = screenModel.alwaysUseExternalPlayer,
-            navigateUp = navigator::pop,
+            navigateUp = navigateUpAction,
             onEpisodeClicked = { episode, alt ->
                 scope.launchIO {
                     if (screenModel.isTorrentEnabled() && successState.source.isSourceForTorrents()) {
@@ -148,6 +160,9 @@ class AnimeScreen(
                     }
                     val extPlayer = screenModel.alwaysUseExternalPlayer != alt
                     openEpisode(context, episode, extPlayer, successState.anime.source)
+                    if (fromCarousel) {
+                        withContext(Dispatchers.Main) { closeCarouselProfile() }
+                    }
                 }
             },
             onDownloadEpisode = screenModel::runEpisodeDownloadActions.takeIf {

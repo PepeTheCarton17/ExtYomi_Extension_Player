@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -81,7 +80,6 @@ internal fun CarouselSearchOverlay(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding(),
     ) {
         CarouselSearchBar(
@@ -142,6 +140,11 @@ internal fun CarouselSearchOverlay(
                 )
             }
         }
+
+        CarouselBottomNav(
+            destination = CarouselDestination.Search,
+            onSelect = callbacks::onDestinationSelected,
+        )
     }
 
     if (showFilterDialog && filters != null) {
@@ -387,7 +390,7 @@ private fun CarouselSearchResultCard(
             ),
     ) {
         ItemCover.Book(
-            data = item.coverUrl,
+            data = item.thumbnailUrl ?: item.coverUrl,
             modifier = Modifier.fillMaxWidth(),
             contentDescription = item.title,
             shape = MaterialTheme.shapes.medium,
