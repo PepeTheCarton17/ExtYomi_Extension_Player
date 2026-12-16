@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -17,6 +18,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.anime.source.browse.BrowseAnimeSourceScreen
 import eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch.GlobalAnimeSearchScreen
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselLauncher
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -27,6 +29,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 @Composable
 fun Screen.animeSourcesTab(): TabContent {
     val navigator = LocalNavigator.currentOrThrow
+    val context = LocalContext.current
     val screenModel = rememberScreenModel { AnimeSourcesScreenModel() }
     val state by screenModel.state.collectAsState()
 
@@ -53,6 +56,8 @@ fun Screen.animeSourcesTab(): TabContent {
                 },
                 onClickPin = screenModel::togglePin,
                 onLongClickItem = screenModel::showSourceDialog,
+                isCarouselSource = screenModel::isCarouselSource,
+                onOpenCarousel = { source -> CarouselLauncher.openSource(context, source.id) },
             )
 
             state.dialog?.let { dialog ->

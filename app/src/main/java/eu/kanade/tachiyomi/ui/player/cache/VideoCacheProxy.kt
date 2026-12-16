@@ -6,7 +6,17 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.Headers
 import okhttp3.HttpUrl
@@ -25,6 +35,8 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resumeWithException
 
 /**
  * Local HTTP proxy between mpv and the video hosts that keeps the played bytes in a
@@ -68,6 +80,21 @@ class VideoCacheProxy(
         download = { url, headers -> downloadToCache(url, headers, httpClient = prefetchClient) },
         isCached = { store.resource(it.storageKey()).isComplete() },
     )
+
+    // Carousel previews use their own client/dispatcher so stopping them never interrupts the
+    // video being played or its segment prefetching.
+    private val previewClient = client.newBuilder().dispatcher(Dispatcher()).build()
+    private val previewLock = Any()
+    private val previewGeneration = AtomicLong(0)
+
+    @Volatile
+    private var activePreviewJob: Job? = null
+
+    @Volatile
+    private var activePreviewCall: Call? = null
+
+    @Volatile
+    private var activePreviewResponse: Response? = null
 
     /**
      * Returns the URL mpv should open to play [url] through the proxy, or null when the proxy
@@ -380,6 +407,283 @@ class VideoCacheProxy(
                 .filterNot { store.resource(it.storageKey()).isComplete() }
                 .forEach { downloadToCache(it, headers, store.resource(it.storageKey())) }
         }
+    }
+
+    /**
+     * Prefetches the start of a carousel preview into the cache with a separate client/dispatcher.
+     * It stores up to [maxBytes] of a progressive file or up to [maxSegments] segments of a static
+     * HLS playlist. Safe to cancel: stopping cancels the in-flight call and its preview job.
+     *
+     * @return true when the resource was already cached or something usable was stored.
+     */
+    suspend fun prefetchStart(
+        url: String,
+        headers: Headers,
+        cacheKey: String?,
+        maxBytes: Long = 4L * 1024 * 1024,
+        maxSegments: Int = 2,
+    ): Boolean {
+        if (maxBytes <= 0 || maxSegments <= 0 || !cachingEnabled()) return false
+        val httpUrl = url.toHttpUrlOrNull() ?: return false
+        val requestHeaders = forwardedHeaders(headers.associate { (name, value) -> name to value })
+        val resourceKey = cacheKey ?: httpUrl.storageKey()
+        val owner = cacheKey ?: httpUrl.storageKey()
+        val token = previewGeneration.get()
+        val job = currentCoroutineContext()[Job]
+        synchronized(previewLock) { activePreviewJob = job }
+        return try {
+            withContext(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
+                if (isPreviewStale(token, job)) return@withContext false
+                val resource = store.resource(resourceKey)
+                if (resource.hasStart(maxBytes)) return@withContext true
+                previewPrefetch(
+                    url = httpUrl,
+                    headers = requestHeaders,
+                    resource = resource,
+                    owner = owner,
+                    maxBytes = maxBytes,
+                    maxSegments = maxSegments,
+                    token = token,
+                    job = job,
+                    isVariant = false,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "Carousel preview prefetch failed for $url" }
+            false
+        } finally {
+            synchronized(previewLock) {
+                if (activePreviewJob === job) activePreviewJob = null
+            }
+        }
+    }
+
+    private fun isPreviewStale(token: Long, job: Job?): Boolean =
+        token != previewGeneration.get() || job?.isActive == false || !cachingEnabled()
+
+    private suspend fun previewPrefetch(
+        url: HttpUrl,
+        headers: Headers,
+        resource: VideoCacheStore.Resource,
+        owner: String,
+        maxBytes: Long,
+        maxSegments: Int,
+        token: Long,
+        job: Job?,
+        isVariant: Boolean,
+    ): Boolean {
+        if (isPreviewStale(token, job)) return false
+        if (isVariant && resource.hasStart(maxBytes)) return true
+        resource.setOwner(owner)
+        val response = fetchPreview(url, headers)
+        val playlist = try {
+            if (!response.isSuccessful) return false
+            val contentType = response.header("Content-Type")
+            val finalUrl = response.request.url
+            if (isPlaylist(response, contentType, finalUrl)) {
+                CachedPlaylist(finalUrl.toString(), contentType, response.body.string())
+            } else {
+                null
+            }
+        } finally {
+            releasePreview(response)
+        }
+        if (playlist == null) {
+            if (isVariant) return false
+            val downloaded = previewDownloadToCache(url, headers, resource, owner, maxBytes, token, job)
+            return downloaded > 0L || resource.hasStart(maxBytes)
+        }
+        if (!HlsPlaylist.isStatic(playlist.body) || isDrmProtected(playlist.body)) return false
+        if (isPreviewStale(token, job)) return false
+        val finalUrl = playlist.url.toHttpUrl()
+        resource.writePlaylist(playlist)
+        val variant = HlsPlaylist.highestVariant(playlist.body, finalUrl)
+        if (variant != null) {
+            if (isVariant) return false
+            registerOwner(variant, owner)
+            return previewPrefetch(
+                url = variant,
+                headers = headers,
+                resource = store.resource(variant.storageKey()),
+                owner = owner,
+                maxBytes = maxBytes,
+                maxSegments = maxSegments,
+                token = token,
+                job = job,
+                isVariant = true,
+            )
+        }
+        var remainingBytes = maxBytes
+        for (segment in HlsPlaylist.mediaSegments(playlist.body, finalUrl).take(maxSegments)) {
+            if (remainingBytes <= 0L) break
+            currentCoroutineContext().ensureActive()
+            if (isPreviewStale(token, job)) return false
+            registerOwner(segment, owner)
+            val segmentResource = store.resource(segment.storageKey())
+            segmentResource.setOwner(owner)
+            if (segmentResource.isComplete()) continue
+            val downloaded = previewDownloadToCache(
+                url = segment,
+                headers = headers,
+                resource = segmentResource,
+                owner = owner,
+                maxBytes = remainingBytes,
+                token = token,
+                job = job,
+            )
+            if (downloaded > 0L) remainingBytes -= downloaded
+        }
+        return true
+    }
+
+    private fun isDrmProtected(playlist: String): Boolean =
+        playlist.lineSequence().any { line ->
+            val trimmed = line.trim()
+            (trimmed.startsWith("#EXT-X-KEY") || trimmed.startsWith("#EXT-X-SESSION-KEY")) &&
+                !trimmed.contains("METHOD=NONE", ignoreCase = true)
+        }
+
+    private suspend fun previewDownloadToCache(
+        url: HttpUrl,
+        headers: Headers,
+        resource: VideoCacheStore.Resource,
+        owner: String,
+        maxBytes: Long,
+        token: Long,
+        job: Job?,
+    ): Long {
+        if (maxBytes <= 0L || isPreviewStale(token, job)) return 0L
+        resource.setOwner(owner)
+        val response = fetchPreview(url, headers)
+        try {
+            if (!response.isSuccessful) return 0L
+            val length = when (response.code) {
+                PARTIAL_CONTENT -> ByteRange.totalLength(response.header("Content-Range"))
+                OK -> response.body.contentLength().takeIf { it >= 0 }
+                else -> null
+            }
+            if (length == null || length <= 0L) return 0L
+            resource.writeInfo(CachedResourceInfo(length, response.header("Content-Type"), url.toString()))
+            // writeInfo deletes the folder when the length changed, which also drops the owner file.
+            resource.setOwner(owner)
+            val blockSize = resource.blockSize
+            val target = minOf(length, maxBytes)
+            val source = response.body.source()
+            var position = 0L
+            var storedBytes = 0L
+            while (position < target) {
+                currentCoroutineContext().ensureActive()
+                if (isPreviewStale(token, job)) return 0L
+                val blockIndex = position / blockSize
+                val blockLength = resource.blockLength(blockIndex, length)
+                val block = ByteArray(blockLength)
+                val toReadInBlock = minOf(blockLength.toLong(), target - position).toInt()
+                var filled = 0
+                while (filled < toReadInBlock) {
+                    currentCoroutineContext().ensureActive()
+                    if (isPreviewStale(token, job)) return 0L
+                    val read = source.read(block, filled, toReadInBlock - filled)
+                    if (read <= 0) break
+                    filled += read
+                    position += read
+                }
+                when {
+                    filled == blockLength -> {
+                        resource.writeBlock(blockIndex, block, filled)
+                        storedBytes += filled
+                    }
+
+                    filled > 0 -> {
+                        resource.writePartialBlock(blockIndex, block, filled)
+                        storedBytes += filled
+                        break
+                    }
+
+                    else -> break
+                }
+                if (filled < toReadInBlock) break
+            }
+            return storedBytes
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            if (isPreviewStale(token, job)) return 0L
+            logcat(LogPriority.DEBUG, e) { "Couldn't prefetch preview $url" }
+            return 0L
+        } finally {
+            releasePreview(response)
+        }
+    }
+
+    private suspend fun fetchPreview(url: HttpUrl, headers: Headers): Response =
+        previewClient.newCall(upstreamRequest(url, headers, 0)).awaitPreview()
+
+    private fun releasePreview(response: Response) {
+        synchronized(previewLock) {
+            if (activePreviewResponse === response) activePreviewResponse = null
+        }
+        runCatching { response.close() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun Call.awaitPreview(): Response = suspendCancellableCoroutine { continuation ->
+        val previewCall = this
+        synchronized(previewLock) { activePreviewCall = previewCall }
+        continuation.invokeOnCancellation {
+            synchronized(previewLock) {
+                if (activePreviewCall === previewCall) activePreviewCall = null
+            }
+            runCatching { previewCall.cancel() }
+        }
+        previewCall.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    synchronized(previewLock) {
+                        if (activePreviewCall === call) activePreviewCall = null
+                    }
+                    if (continuation.isCancelled) return
+                    continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    synchronized(previewLock) {
+                        if (activePreviewCall === call) activePreviewCall = null
+                        activePreviewResponse = response
+                    }
+                    if (continuation.isActive) {
+                        continuation.resume(response) { response.close() }
+                    } else {
+                        synchronized(previewLock) {
+                            if (activePreviewResponse === response) activePreviewResponse = null
+                        }
+                        runCatching { response.close() }
+                    }
+                }
+            },
+        )
+    }
+
+    /** Cancels running preview prefetches without touching the current playback prefetching. */
+    fun stopPreviewPrefetching() {
+        previewGeneration.incrementAndGet()
+        val call: Call?
+        val response: Response?
+        val job: Job?
+        synchronized(previewLock) {
+            call = activePreviewCall
+            response = activePreviewResponse
+            job = activePreviewJob
+            activePreviewCall = null
+            activePreviewResponse = null
+            activePreviewJob = null
+        }
+        runCatching { call?.cancel() }
+        runCatching { response?.close() }
+        previewClient.dispatcher.cancelAll()
+        job?.cancel()
     }
 
     // Only remembered here: a playlist lists many segments that may never be cached.
@@ -705,6 +1009,16 @@ class VideoCacheProxy(
         /** Stops downloading ahead, if the proxy was ever started. */
         fun stopPrefetching() {
             sharedInstance?.stopPrefetching()
+        }
+
+        /** Stops carousel preview prefetches, if the proxy was ever started. */
+        fun stopPreviewPrefetching() {
+            sharedInstance?.stopPreviewPrefetching()
+        }
+
+        /** Restores the default cache eviction order after leaving carousel mode. */
+        fun resetEvictionGroup(context: Context) {
+            sharedStore(context).evictionGroup = { 0 }
         }
 
         /** Store of the shared proxy, also available while the cache is off so it can be cleared. */

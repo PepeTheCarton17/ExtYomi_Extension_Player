@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.entries.anime.interactor.SetAnimeViewerFlags
+import eu.kanade.domain.entries.anime.interactor.UpdateAnime
 import eu.kanade.domain.items.episode.model.toDbEpisode
 import eu.kanade.domain.source.anime.interactor.GetAnimeIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
@@ -54,6 +55,11 @@ import eu.kanade.presentation.more.settings.screen.player.custombutton.CustomBut
 import eu.kanade.presentation.more.settings.screen.player.custombutton.getButtons
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
+import eu.kanade.tachiyomi.animesource.CarouselConfig
+import eu.kanade.tachiyomi.animesource.CarouselExtensionAction
+import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SerializableHoster.Companion.toHosterList
@@ -75,6 +81,17 @@ import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
 import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
 import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselDownloadUiState
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselFeedState
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselLiveState
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselMaterializer
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselPlaybackCore
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselPrefetcher
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselProgressCore
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselSearchUiState
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselUiState
+import eu.kanade.tachiyomi.ui.player.carousel.buildCarouselEntryItems
+import eu.kanade.tachiyomi.ui.player.carousel.runCarouselCatching
 import eu.kanade.tachiyomi.ui.player.controls.components.IndexedSegment
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.HosterState
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.getChangedAt
@@ -123,10 +140,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -151,6 +172,7 @@ import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.history.anime.interactor.GetNextEpisodes
 import tachiyomi.domain.history.anime.interactor.UpsertAnimeHistory
 import tachiyomi.domain.history.anime.model.AnimeHistoryUpdate
+import tachiyomi.domain.items.episode.interactor.GetEpisode
 import tachiyomi.domain.items.episode.interactor.GetEpisodesByAnimeId
 import tachiyomi.domain.items.episode.interactor.UpdateEpisode
 import tachiyomi.domain.items.episode.model.EpisodeUpdate
@@ -167,6 +189,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
@@ -176,6 +199,14 @@ import kotlin.time.Duration.Companion.seconds
 private const val STALL_TIMEOUT_SECONDS = 30
 private const val PRELOAD_NEXT_EPISODE_PROGRESS = 0.75f
 private const val PRELOAD_NEXT_EPISODE_HOSTERS = 3
+private const val CAROUSEL_HOLD_SPEED_BASE = 2f
+private const val CAROUSEL_HOLD_SPEED_MIN = 0.25f
+private const val CAROUSEL_HOLD_SPEED_MAX = 4f
+private const val CAROUSEL_HOLD_SPEED_DRAG_SENSITIVITY = 0.01f
+private const val CAROUSEL_PREFETCH_NEXT_ITEMS = 1
+private const val CAROUSEL_PREFETCH_DELAY_MS = 800L
+private const val CAROUSEL_PREFETCH_CLEANUP_DISTANCE = 5
+private const val CAROUSEL_SEARCH_RECENT_LIMIT = 8
 
 class PlayerViewModelProviderFactory(
     private val activity: PlayerActivity,
@@ -399,6 +430,38 @@ class PlayerViewModel @JvmOverloads constructor(
     private val _primaryButton = MutableStateFlow<CustomButton?>(null)
     val primaryButton = _primaryButton.asStateFlow()
 
+    // ====== Carousel player state ======
+    private val _isCarouselMode = MutableStateFlow(false)
+    val isCarouselMode: StateFlow<Boolean> = _isCarouselMode.asStateFlow()
+
+    private val _carouselState = MutableStateFlow(CarouselUiState())
+    val carouselState: StateFlow<CarouselUiState> = _carouselState.asStateFlow()
+
+    private var carouselFeedJob: Job? = null
+    private var carouselLoadMoreJob: Job? = null
+    private var carouselSearchJob: Job? = null
+    private var carouselSearchOpenJob: Job? = null
+    private var carouselPlayJob: Job? = null
+    private var carouselPrefetchJob: Job? = null
+    private val carouselFeedToken = AtomicInteger(0)
+    private val carouselSearchToken = AtomicInteger(0)
+    private val carouselPlayToken = AtomicInteger(0)
+    private var carouselPage = 1
+    private var carouselFilters: AnimeFilterList = AnimeFilterList()
+    private val carouselCleanedIndices = ConcurrentHashMap.newKeySet<Int>()
+    private val carouselFollowState = ConcurrentHashMap<String, Boolean>()
+    private val carouselRecentBySource = ConcurrentHashMap<Long, List<String>>()
+    private val carouselMaterializer by lazy { CarouselMaterializer() }
+    private val carouselPrefetcher by lazy { CarouselPrefetcher() }
+    private val updateAnime by lazy { Injekt.get<UpdateAnime>() }
+    private val getEpisodeInteractor by lazy { Injekt.get<GetEpisode>() }
+    private var savedLoopFile: String? = null
+    private var savedAbLoopA: String? = null
+    private var savedAbLoopB: String? = null
+    private var savedLoopStateValid = false
+    private var carouselHoldOriginalSpeed: Float? = null
+    private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
+
     init {
         viewModelScope.launchIO {
             for ((sourceId, change) in trackChoiceWrites) {
@@ -407,6 +470,18 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         viewModelScope.launchIO {
             downloadManager.downloadCompleted.collect { download ->
+                if (isCarouselMode.value) {
+                    _carouselState.update { state ->
+                        if (state.episodeId == download.episode.id) {
+                            state.copy(
+                                downloadState = CarouselDownloadUiState.Downloaded,
+                                downloadProgress = 100,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
                 val episode = currentEpisode.value ?: return@collect
                 if (download.episode.id != episode.id) return@collect
                 if (downloadedSwitchEpisodeId == episode.id) return@collect
@@ -416,6 +491,38 @@ class PlayerViewModel @JvmOverloads constructor(
                 }
             }
         }
+        viewModelScope.launchIO {
+            downloadManager.statusFlow().collect { download ->
+                if (!isCarouselMode.value) return@collect
+                _carouselState.update { state ->
+                    if (state.episodeId != download.episode.id) return@update state
+                    state.copy(
+                        downloadState = download.status.toCarouselDownloadUiState(),
+                        downloadProgress = download.progress.coerceIn(0, 100),
+                    )
+                }
+            }
+        }
+        viewModelScope.launchIO {
+            downloadManager.progressFlow().collect { download ->
+                if (!isCarouselMode.value) return@collect
+                _carouselState.update { state ->
+                    if (state.episodeId != download.episode.id) return@update state
+                    val mapped = download.status.toCarouselDownloadUiState()
+                    state.copy(
+                        downloadState = if (
+                            mapped == CarouselDownloadUiState.NotDownloaded && download.progress > 0
+                        ) {
+                            CarouselDownloadUiState.Downloading
+                        } else {
+                            mapped
+                        },
+                        downloadProgress = download.progress.coerceIn(0, 100),
+                    )
+                }
+            }
+        }
+        observeCarouselLiveState()
         viewModelScope.launchIO {
             try {
                 val buttons = getCustomButtons.getAll()
@@ -1075,6 +1182,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     /** Near the end of the episode, resolve the next one so it opens faster. */
     private fun maybePreloadNextEpisode(position: Float) {
+        if (isCarouselMode.value) return
         if (!playerPreferences.preloadNextEpisode().get()) return
         val duration = duration.value
         if (duration <= 0f || position < duration * PRELOAD_NEXT_EPISODE_PROGRESS) return
@@ -1628,6 +1736,14 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        carouselFeedJob?.cancel()
+        carouselLoadMoreJob?.cancel()
+        carouselSearchJob?.cancel()
+        carouselSearchOpenJob?.cancel()
+        carouselPlayJob?.cancel()
+        carouselPrefetchJob?.cancel()
+        VideoCacheProxy.stopPreviewPrefetching()
+        runCatching { VideoCacheProxy.resetEvictionGroup(activity) }
         VideoCacheProxy.stopPrefetching()
         if (currentEpisode.value != null) {
             saveWatchingProgress(currentEpisode.value!!)
@@ -2115,7 +2231,25 @@ class PlayerViewModel @JvmOverloads constructor(
     fun loadHosters(source: AnimeSource, hosterList: List<Hoster>, hosterIndex: Int, videoIndex: Int) {
         getHosterVideoLinksJob?.cancel()
         getHosterVideoLinksJob = viewModelScope.launchIO {
-            runHosterVideoLinks(source, hosterList, hosterIndex, videoIndex)
+            try {
+                runHosterVideoLinks(source, hosterList, hosterIndex, videoIndex)
+                if (isCarouselMode.value) {
+                    _carouselState.update { state ->
+                        if (state.itemLoading) state.copy(itemLoading = false, itemError = null) else state
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (isCarouselMode.value) {
+                    logcat(LogPriority.ERROR, e) { "Carousel hosters failed" }
+                    _carouselState.update {
+                        it.copy(itemLoading = false, itemError = e.message ?: "Error")
+                    }
+                } else {
+                    throw e
+                }
+            }
         }
     }
 
@@ -2375,7 +2509,13 @@ class PlayerViewModel @JvmOverloads constructor(
             loadThumbnails(resolvedVideo, source)
         }
 
+        if (isCarouselMode.value) {
+            wireCarouselEviction(resolvedVideo)
+        }
         activity.setVideo(resolvedVideo)
+        if (isCarouselMode.value) {
+            scheduleCarouselPrefetchAndCleanup()
+        }
         return true
     }
 
@@ -2537,6 +2677,12 @@ class PlayerViewModel @JvmOverloads constructor(
         currentEp.total_seconds = totalSeconds
 
         episodePosition = seconds
+
+        if (isCarouselMode.value) {
+            // The current chapter loops in carousel mode: keep its position but don't mark it
+            // seen, count watches, auto-download or clear the cache on every loop.
+            return
+        }
 
         val progress = playerPreferences.progressPreference().get()
         val shouldTrack = !incognitoMode || hasTrackers
@@ -2985,6 +3131,9 @@ class PlayerViewModel @JvmOverloads constructor(
             }
         }
 
+        // The carousel loops the current item; skip-ending/next-episode plans don't apply there.
+        if (isCarouselMode.value) return
+
         // Chapters and positions can still belong to the previous video while one is loading
         if (isLoadingEpisode.value) return
 
@@ -3004,7 +3153,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun onSkipIntro() {
-        if (isLoadingEpisode.value) return
+        if (isCarouselMode.value || isLoadingEpisode.value) return
         applyChapterSkipAction(
             chapterSkipPlanner.onButtonPressed(
                 position = pos.value,
@@ -3099,6 +3248,1271 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun setPrimaryCustomButtonTitle(button: CustomButton) {
         _primaryButtonTitle.update { _ -> button.name }
+    }
+
+    // ====== Carousel player ======
+
+    private fun observeCarouselLiveState() {
+        viewModelScope.launch {
+            val playbackFlow = combine(paused, isLoading, playbackSpeed, holdSpeed) { paused, loading, speed, hold ->
+                CarouselPlaybackCore(paused, loading, speed, hold)
+            }
+            val progressFlow = combine(pos, duration, readAhead) { position, duration, readAhead ->
+                CarouselProgressCore(position, duration, readAhead)
+            }
+            combine(
+                playbackFlow,
+                progressFlow,
+                isLoadingEpisode,
+                isEpisodeOnline,
+                isCarouselMode,
+            ) { playback, progress, loadingEpisode, online, inCarousel ->
+                if (!inCarousel) {
+                    null
+                } else {
+                    CarouselLiveState(
+                        paused = playback.paused,
+                        isLoading = playback.isLoading || loadingEpisode,
+                        playbackSpeed = playback.playbackSpeed,
+                        holdSpeed = playback.holdSpeed,
+                        playbackPosition = progress.position,
+                        playbackDuration = progress.duration,
+                        bufferedPosition = progress.readAhead,
+                        isOnlineSource = online,
+                    )
+                }
+            }.collect { live ->
+                if (live == null) return@collect
+                _carouselState.update { state ->
+                    state.copy(
+                        paused = live.paused,
+                        isLoading = live.isLoading,
+                        playbackSpeed = live.playbackSpeed,
+                        holdSpeed = live.holdSpeed,
+                        playbackPosition = live.playbackPosition,
+                        playbackDuration = live.playbackDuration,
+                        bufferedPosition = live.bufferedPosition,
+                        isOnlineSource = live.isOnlineSource,
+                    )
+                }
+            }
+        }
+    }
+
+    fun startCarousel(sourceId: Long) {
+        enterCarouselLoopMode()
+        _isCarouselMode.value = true
+        cancelCarouselJobs()
+        resetCarouselTokens()
+        carouselPage = 1
+        carouselFilters = AnimeFilterList()
+        carouselCleanedIndices.clear()
+        carouselMaterializer.clear()
+
+        val sourceName = sourceManager.get(sourceId)?.name.orEmpty()
+        val recent = carouselRecentBySource[sourceId].orEmpty()
+        _carouselState.value = CarouselUiState(
+            sourceId = sourceId,
+            sourceName = sourceName,
+            feedState = CarouselFeedState.Loading,
+            itemLoading = true,
+            search = CarouselSearchUiState(recentQueries = recent),
+        )
+        val source = sourceManager.get(sourceId)
+        if (sourceManager.isInitialized.value &&
+            (source !is CarouselAnimeSource || !isCarouselSourceAvailable(source))
+        ) {
+            _carouselState.update { it.copy(feedState = CarouselFeedState.Error(null), itemLoading = false) }
+            syncCarouselLiveState()
+            return
+        }
+        reloadCarouselFeed(
+            sourceId = sourceId,
+            sectionId = null,
+            preferredPlayIndex = 0,
+        )
+        syncCarouselLiveState()
+    }
+
+    fun startCarouselEntry(animeId: Long, episodeId: Long, sourceId: Long? = null) {
+        enterCarouselLoopMode()
+        _isCarouselMode.value = true
+        cancelCarouselJobs()
+        resetCarouselTokens()
+        carouselPage = 1
+        carouselFilters = AnimeFilterList()
+        carouselCleanedIndices.clear()
+        carouselMaterializer.clear()
+
+        val anime = currentAnime.value
+        val playlist = currentPlaylist.value.ifEmpty { listOfNotNull(currentEpisode.value) }
+        val items = if (anime != null) buildCarouselEntryItems(anime, playlist) else emptyList()
+        val itemId = anime?.let { "entry:${it.id}:$episodeId" }
+        val currentIndex = items.indexOfFirst { it.feedItemId == itemId }.takeIf { it >= 0 } ?: 0
+        val source = sourceId?.let { sourceManager.get(it) } ?: currentSource.value
+            ?: anime?.let { sourceManager.get(it.source) }
+        val resolvedSourceId = sourceId ?: source?.id ?: currentSource.value?.id ?: anime?.source ?: -1L
+        val sourceName = source?.name ?: currentSource.value?.name.orEmpty()
+        val episode = currentEpisode.value
+        val online = resolveIsOnlineSource(source ?: currentSource.value, anime, episode)
+        val (downloadState, downloadProgress) = currentDownloadSnapshot(anime, episode, resolvedSourceId)
+        val recent = carouselRecentBySource[resolvedSourceId].orEmpty()
+        _carouselState.value = CarouselUiState(
+            sourceId = resolvedSourceId,
+            sourceName = sourceName,
+            config = CarouselConfig(),
+            items = items,
+            currentIndex = currentIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+            feedState = when {
+                anime == null -> CarouselFeedState.Error(null)
+                items.isEmpty() -> CarouselFeedState.Empty
+                else -> CarouselFeedState.Ready
+            },
+            itemLoading = false,
+            itemError = null,
+            entryAnimeId = animeId,
+            episodeId = episodeId,
+            isFavorite = anime?.favorite == true,
+            downloadState = downloadState,
+            downloadProgress = downloadProgress,
+            followEnabled = false,
+            isOnlineSource = online,
+            search = CarouselSearchUiState(recentQueries = recent),
+            availableSections = emptyList(),
+            selectedFeedSectionId = null,
+            hasNextPage = false,
+            isLoadingMore = false,
+            isEntryPlaylistMode = true,
+        )
+        syncCarouselLiveState()
+        if (items.isNotEmpty()) {
+            scheduleCarouselPrefetchAndCleanup()
+        }
+    }
+
+    fun stopCarousel() {
+        val wasCarousel = _isCarouselMode.value
+        cancelCarouselJobs()
+        resetCarouselTokens()
+        if (carouselHoldOriginalSpeed != null) {
+            carouselHoldSpeedEnd()
+        }
+        if (wasCarousel) {
+            currentEpisode.value?.let { saveWatchingProgress(it) }
+            restoreCarouselLoopState()
+        }
+        _isCarouselMode.value = false
+        _carouselState.value = CarouselUiState()
+        carouselCleanedIndices.clear()
+        carouselMaterializer.clear()
+        runCatching { VideoCacheProxy.resetEvictionGroup(activity) }
+    }
+
+    fun onCarouselPageSettled(index: Int) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (index !in state.items.indices) return
+        if (index == state.currentIndex) return
+        playCarouselItem(index)
+    }
+
+    fun onCarouselSearchOpen() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val source = sourceManager.get(state.sourceId) as? CarouselAnimeSource
+        val initialSections = state.availableSections.ifEmpty { state.search.sections }
+        val filters = state.search.filters ?: source?.let { freshCarouselFilters(it) }
+        val recent = state.search.recentQueries.ifEmpty { carouselRecentBySource[state.sourceId].orEmpty() }
+        _carouselState.update { current ->
+            current.copy(
+                search = current.search.copy(
+                    visible = true,
+                    sections = if (initialSections.isNotEmpty()) {
+                        initialSections
+                    } else {
+                        current.search.sections
+                    },
+                    filters = current.search.filters ?: filters,
+                    recentQueries = current.search.recentQueries.ifEmpty { recent },
+                ),
+            )
+        }
+        if (initialSections.isNotEmpty() && filters != null) return
+        carouselSearchOpenJob?.cancel()
+        val sourceId = state.sourceId
+        carouselSearchOpenJob = viewModelScope.launch {
+            try {
+                sourceManager.isInitialized.first { it }
+                val src = sourceManager.get(sourceId) as? CarouselAnimeSource ?: return@launch
+                val loadedSections = if (initialSections.isEmpty()) {
+                    runCatching { src.getCarouselSections() }.getOrElse { e ->
+                        if (e is CancellationException) throw e
+                        emptyList()
+                    }
+                } else {
+                    initialSections
+                }
+                val loadedFilters = filters ?: freshCarouselFilters(src)
+                if (!_isCarouselMode.value || _carouselState.value.sourceId != sourceId) return@launch
+                _carouselState.update { current ->
+                    if (!current.search.visible) return@update current
+                    current.copy(
+                        search = current.search.copy(
+                            sections = current.search.sections.ifEmpty { loadedSections },
+                            filters = current.search.filters ?: loadedFilters,
+                        ),
+                        availableSections = current.availableSections.ifEmpty { loadedSections },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+    }
+
+    fun onCarouselSearchClose() {
+        _carouselState.update { it.copy(search = it.search.copy(visible = false)) }
+    }
+
+    fun onCarouselSearchQueryChange(query: String) {
+        _carouselState.update { it.copy(search = it.search.copy(query = query)) }
+    }
+
+    fun onCarouselSearchSubmit() {
+        launchCarouselSearch()
+    }
+
+    fun onCarouselSearchRecentClick(query: String) {
+        _carouselState.update { it.copy(search = it.search.copy(query = query)) }
+        launchCarouselSearch()
+    }
+
+    fun onCarouselSearchSectionChange(sectionIds: Set<String>) {
+        val hasSearched = _carouselState.value.search.hasSearched
+        _carouselState.update { it.copy(search = it.search.copy(selectedSectionIds = sectionIds)) }
+        if (hasSearched) launchCarouselSearch()
+    }
+
+    fun onCarouselSearchFiltersChange(filters: AnimeFilterList) {
+        val hasSearched = _carouselState.value.search.hasSearched
+        _carouselState.update { it.copy(search = it.search.copy(filters = filters)) }
+        if (hasSearched) launchCarouselSearch()
+    }
+
+    fun onCarouselSearchFilterReset() {
+        val state = _carouselState.value
+        val source = sourceManager.get(state.sourceId) as? CarouselAnimeSource
+        val filters = source?.let { freshCarouselFilters(it) } ?: AnimeFilterList()
+        _carouselState.update { it.copy(search = it.search.copy(filters = filters)) }
+        if (state.search.hasSearched) launchCarouselSearch()
+    }
+
+    fun onCarouselSearchResultClick(index: Int) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (index !in state.search.items.indices) return
+        val items = state.search.items
+        carouselFeedJob?.cancel()
+        carouselLoadMoreJob?.cancel()
+        carouselFeedToken.incrementAndGet()
+        carouselCleanedIndices.clear()
+        _carouselState.update { current ->
+            current.copy(
+                items = items,
+                currentIndex = index,
+                feedState = CarouselFeedState.Ready,
+                hasNextPage = false,
+                isLoadingMore = false,
+                selectedFeedSectionId = null,
+                isEntryPlaylistMode = false,
+                itemLoading = true,
+                itemError = null,
+                search = current.search.copy(visible = false, items = emptyList()),
+            )
+        }
+        playCarouselItem(index)
+    }
+
+    fun onCarouselSelectFeedSection(sectionId: String?) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (state.isEntryPlaylistMode) return
+        _carouselState.update { it.copy(selectedFeedSectionId = sectionId) }
+        reloadCarouselFeed(
+            sourceId = state.sourceId,
+            sectionId = sectionId,
+            preferredPlayIndex = 0,
+        )
+    }
+
+    fun onCarouselLoadMore() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (state.isEntryPlaylistMode || !state.hasNextPage || state.isLoadingMore) return
+        val sourceId = state.sourceId
+        val sectionId = state.selectedFeedSectionId
+        val nextPage = carouselPage + 1
+        val token = carouselFeedToken.get()
+        val filters = carouselFilters
+        _carouselState.update { it.copy(isLoadingMore = true) }
+        carouselLoadMoreJob?.cancel()
+        carouselLoadMoreJob = viewModelScope.launch {
+            try {
+                sourceManager.isInitialized.first { it }
+                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                val source = sourceManager.get(sourceId) as? CarouselAnimeSource
+                    ?: error("Source unavailable")
+                val page = source.getCarouselFeed(
+                    sectionId = sectionId,
+                    page = nextPage,
+                    filters = filters,
+                )
+                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                carouselPage = nextPage
+                _carouselState.update { current ->
+                    val existingIds = current.items.map { it.feedItemId }.toSet()
+                    val appended = page.items
+                        .distinctBy { it.feedItemId }
+                        .filterNot { it.feedItemId in existingIds }
+                    current.copy(
+                        items = current.items + appended,
+                        hasNextPage = page.hasNextPage,
+                        isLoadingMore = false,
+                    )
+                }
+                if (page.items.isNotEmpty()) {
+                    scheduleCarouselPrefetchAndCleanup()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (token == carouselFeedToken.get() && _isCarouselMode.value) {
+                    logcat(LogPriority.WARN, e) { "Carousel load more failed" }
+                    _carouselState.update { it.copy(isLoadingMore = false) }
+                }
+            }
+        }
+    }
+
+    fun onCarouselRetry() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        when {
+            state.feedState is CarouselFeedState.Error || state.feedState is CarouselFeedState.Empty -> {
+                if (state.isEntryPlaylistMode) {
+                    if (state.items.isNotEmpty()) {
+                        playCarouselItem(state.currentIndex.coerceIn(state.items.indices))
+                    } else {
+                        onCarouselRefresh()
+                    }
+                } else {
+                    reloadCarouselFeed(
+                        sourceId = state.sourceId,
+                        sectionId = state.selectedFeedSectionId,
+                        preferredPlayIndex = state.currentIndex,
+                    )
+                }
+            }
+
+            state.itemError != null -> {
+                if (state.items.isNotEmpty()) {
+                    playCarouselItem(state.currentIndex.coerceIn(state.items.indices))
+                }
+            }
+        }
+    }
+
+    fun onCarouselRefresh() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (state.isEntryPlaylistMode) {
+            val anime = currentAnime.value
+            if (anime == null) {
+                _carouselState.update { it.copy(feedState = CarouselFeedState.Error(null), itemLoading = false) }
+                return
+            }
+            val playlist = currentPlaylist.value.ifEmpty { listOfNotNull(currentEpisode.value) }
+            val items = buildCarouselEntryItems(anime, playlist)
+            val target = if (items.isEmpty()) 0 else state.currentIndex.coerceIn(0, items.lastIndex)
+            carouselCleanedIndices.clear()
+            _carouselState.update { current ->
+                current.copy(
+                    items = items,
+                    currentIndex = target,
+                    feedState = if (items.isEmpty()) CarouselFeedState.Empty else CarouselFeedState.Ready,
+                    itemLoading = false,
+                    itemError = null,
+                    availableSections = emptyList(),
+                    selectedFeedSectionId = null,
+                    hasNextPage = false,
+                    isLoadingMore = false,
+                    search = CarouselSearchUiState(recentQueries = current.search.recentQueries),
+                )
+            }
+            if (items.isEmpty()) {
+                scheduleCarouselPrefetchAndCleanup()
+            } else {
+                playCarouselItem(target)
+            }
+            return
+        }
+        reloadCarouselFeed(
+            sourceId = state.sourceId,
+            sectionId = state.selectedFeedSectionId,
+            preferredPlayIndex = state.currentIndex,
+        )
+    }
+
+    fun onCarouselToggleLibrary() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val animeId = state.entryAnimeId ?: return
+        val target = !state.isFavorite
+        _carouselState.update { it.copy(isFavorite = target) }
+        viewModelScope.launchIO {
+            val result = runCarouselCatching { updateAnime.awaitUpdateFavorite(animeId, target) }
+            val success = result.getOrElse { e ->
+                logcat(LogPriority.WARN, e) { "Carousel favorite update failed" }
+                false
+            }
+            if (!isCarouselMode.value) return@launchIO
+            if (!success) {
+                if (_carouselState.value.entryAnimeId == animeId) {
+                    _carouselState.update { it.copy(isFavorite = !target) }
+                }
+                return@launchIO
+            }
+            if (currentAnime.value?.id == animeId) {
+                val refreshed = runCarouselCatching { getAnime.await(animeId) }.getOrNull()
+                if (refreshed != null) {
+                    _currentAnime.update { refreshed }
+                    if (_carouselState.value.entryAnimeId == animeId) {
+                        _carouselState.update { it.copy(isFavorite = refreshed.favorite) }
+                    }
+                }
+            } else if (_carouselState.value.entryAnimeId == animeId) {
+                _carouselState.update { it.copy(isFavorite = target) }
+            }
+        }
+    }
+
+    fun onCarouselDownload() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val animeId = state.entryAnimeId ?: return
+        val episodeId = state.episodeId ?: return
+        if (state.downloadState == CarouselDownloadUiState.Queued ||
+            state.downloadState == CarouselDownloadUiState.Downloading ||
+            state.downloadState == CarouselDownloadUiState.Downloaded
+        ) {
+            return
+        }
+        _carouselState.update { it.copy(downloadState = CarouselDownloadUiState.Queued) }
+        viewModelScope.launch {
+            try {
+                val anime = currentAnime.value?.takeIf { it.id == animeId }
+                    ?: getAnime.await(animeId)
+                if (anime == null) {
+                    updateCarouselDownloadState(episodeId, CarouselDownloadUiState.Failed)
+                    return@launch
+                }
+                val episode = currentEpisode.value?.toDomainEpisode()?.takeIf { it.id == episodeId }
+                    ?: getEpisodeInteractor.await(episodeId)
+                if (episode == null) {
+                    updateCarouselDownloadState(episodeId, CarouselDownloadUiState.Failed)
+                    return@launch
+                }
+                val downloaded = runCarouselCatching {
+                    downloadManager.isEpisodeDownloaded(
+                        episode.name,
+                        episode.scanlator,
+                        anime.title,
+                        anime.source,
+                    )
+                }.getOrDefault(false)
+                if (downloaded) {
+                    updateCarouselDownloadState(episodeId, CarouselDownloadUiState.Downloaded, 100)
+                    return@launch
+                }
+                downloadManager.downloadEpisodes(anime, listOf(episode))
+                updateCarouselDownloadState(episodeId, CarouselDownloadUiState.Queued)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Carousel download failed" }
+                updateCarouselDownloadState(episodeId, CarouselDownloadUiState.Failed)
+            }
+        }
+    }
+
+    fun onCarouselToggleFollow() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (!state.config.supportsFollow) return
+        val item = state.items.getOrNull(state.currentIndex) ?: return
+        val source = sourceManager.get(state.sourceId) as? CarouselAnimeSource ?: return
+        val key = carouselFollowKey(state.sourceId, item.entryUrl)
+        val previous = carouselFollowState[key] ?: state.followEnabled
+        val optimistic = !previous
+        carouselFollowState[key] = optimistic
+        _carouselState.update { it.copy(followEnabled = optimistic) }
+        viewModelScope.launchIO {
+            val result = runCarouselCatching {
+                source.onCarouselAction(item, CarouselExtensionAction.Follow)
+            }
+            val finalState = result.getOrElse { e ->
+                logcat(LogPriority.WARN, e) { "Carousel follow action failed" }
+                previous
+            }
+            carouselFollowState[key] = finalState
+            if (!_isCarouselMode.value) return@launchIO
+            val current = _carouselState.value
+            val currentItem = current.items.getOrNull(current.currentIndex)
+            if (current.sourceId == state.sourceId && currentItem?.entryUrl == item.entryUrl) {
+                _carouselState.update { it.copy(followEnabled = finalState) }
+            }
+        }
+    }
+
+    fun carouselHoldSpeedStart() {
+        if (!_isCarouselMode.value) return
+        if (carouselHoldOriginalSpeed != null) return
+        carouselHoldOriginalSpeed = playbackSpeed.value
+        carouselHoldCurrentSpeed = CAROUSEL_HOLD_SPEED_BASE
+        applyCarouselHoldSpeed(carouselHoldCurrentSpeed)
+    }
+
+    fun carouselHoldSpeedChange(delta: Float) {
+        if (!_isCarouselMode.value) return
+        if (carouselHoldOriginalSpeed == null) return
+        carouselHoldCurrentSpeed = (carouselHoldCurrentSpeed + delta * CAROUSEL_HOLD_SPEED_DRAG_SENSITIVITY)
+            .coerceIn(CAROUSEL_HOLD_SPEED_MIN, CAROUSEL_HOLD_SPEED_MAX)
+        applyCarouselHoldSpeed(carouselHoldCurrentSpeed)
+    }
+
+    fun carouselHoldSpeedEnd() {
+        val original = carouselHoldOriginalSpeed
+        carouselHoldOriginalSpeed = null
+        if (original != null) {
+            runCatching { MPVLib.setPropertyDouble("speed", original.toDouble()) }
+            playbackSpeed.update { original }
+        }
+        _holdSpeed.value = null
+        if (_isCarouselMode.value) {
+            _carouselState.update { it.copy(holdSpeed = null) }
+        }
+    }
+
+    fun onCarouselHostPaused() {
+        carouselPrefetchJob?.cancel()
+        carouselPrefetchJob = null
+        runCatching { VideoCacheProxy.stopPreviewPrefetching() }
+        carouselSearchToken.incrementAndGet()
+        carouselSearchJob?.cancel()
+        carouselSearchOpenJob?.cancel()
+        if (_isCarouselMode.value) {
+            _carouselState.update { state ->
+                if (state.search.isLoading) {
+                    state.copy(search = state.search.copy(isLoading = false))
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    private fun applyCarouselHoldSpeed(speed: Float) {
+        val clamped = speed.coerceIn(CAROUSEL_HOLD_SPEED_MIN, CAROUSEL_HOLD_SPEED_MAX)
+        carouselHoldCurrentSpeed = clamped
+        runCatching { MPVLib.setPropertyDouble("speed", clamped.toDouble()) }
+        _holdSpeed.value = clamped
+        playbackSpeed.update { clamped }
+        if (_isCarouselMode.value) {
+            _carouselState.update { it.copy(holdSpeed = clamped) }
+        }
+    }
+
+    private fun cancelCarouselJobs() {
+        carouselFeedJob?.cancel()
+        carouselLoadMoreJob?.cancel()
+        carouselSearchJob?.cancel()
+        carouselSearchOpenJob?.cancel()
+        carouselPlayJob?.cancel()
+        carouselPrefetchJob?.cancel()
+        carouselPrefetchJob = null
+        runCatching { VideoCacheProxy.stopPreviewPrefetching() }
+    }
+
+    private fun resetCarouselTokens() {
+        carouselPlayToken.incrementAndGet()
+        carouselFeedToken.incrementAndGet()
+        carouselSearchToken.incrementAndGet()
+        getHosterVideoLinksJob?.cancel()
+    }
+
+    private fun enterCarouselLoopMode() {
+        if (!savedLoopStateValid) {
+            savedLoopFile = runCatching { MPVLib.getPropertyString("loop-file") }.getOrNull()
+            savedAbLoopA = runCatching { MPVLib.getPropertyString("ab-loop-a") }.getOrNull()
+            savedAbLoopB = runCatching { MPVLib.getPropertyString("ab-loop-b") }.getOrNull()
+            savedLoopStateValid = true
+        }
+        runCatching { MPVLib.setPropertyString("loop-file", "inf") }
+    }
+
+    private fun restoreCarouselLoopState() {
+        if (!savedLoopStateValid) return
+        val loopFile = savedLoopFile ?: "no"
+        val abA = savedAbLoopA ?: "no"
+        val abB = savedAbLoopB ?: "no"
+        runCatching { MPVLib.setPropertyString("loop-file", loopFile) }
+        runCatching { MPVLib.setPropertyString("ab-loop-a", abA) }
+        runCatching { MPVLib.setPropertyString("ab-loop-b", abB) }
+        savedLoopFile = null
+        savedAbLoopA = null
+        savedAbLoopB = null
+        savedLoopStateValid = false
+    }
+
+    private fun isCarouselSourceAvailable(source: CarouselAnimeSource): Boolean {
+        val disabled = sourcePreferences.disabledAnimeSources().get()
+        if (source.id.toString() in disabled) return false
+        val enabledLanguages = sourcePreferences.enabledLanguages().get()
+        if (source.lang !in enabledLanguages && "all" !in enabledLanguages) return false
+        return true
+    }
+
+    private fun freshCarouselFilters(source: CarouselAnimeSource): AnimeFilterList = try {
+        source.getFilterList()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.WARN, e) { "Carousel filters failed" }
+        AnimeFilterList()
+    }
+
+    private fun reloadCarouselFeed(sourceId: Long, sectionId: String?, preferredPlayIndex: Int?) {
+        carouselFeedJob?.cancel()
+        carouselLoadMoreJob?.cancel()
+        carouselPrefetchJob?.cancel()
+        carouselPrefetchJob = null
+        runCatching { VideoCacheProxy.stopPreviewPrefetching() }
+        carouselPage = 1
+        val token = carouselFeedToken.incrementAndGet()
+        _carouselState.update { current ->
+            current.copy(
+                sourceId = sourceId,
+                feedState = CarouselFeedState.Loading,
+                itemLoading = true,
+                itemError = null,
+                isLoadingMore = false,
+                hasNextPage = false,
+                selectedFeedSectionId = sectionId,
+                isEntryPlaylistMode = false,
+            )
+        }
+        carouselFeedJob = viewModelScope.launch {
+            try {
+                sourceManager.isInitialized.first { it }
+                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                val animeSource = sourceManager.get(sourceId)
+                val source = animeSource as? CarouselAnimeSource
+                if (source == null || !isCarouselSourceAvailable(source)) {
+                    if (token == carouselFeedToken.get() && _isCarouselMode.value) {
+                        _carouselState.update {
+                            it.copy(
+                                sourceName = animeSource?.name ?: it.sourceName,
+                                feedState = CarouselFeedState.Error(null),
+                                itemLoading = false,
+                                isLoadingMore = false,
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val config = runCatching { source.carouselConfig }.getOrElse { e ->
+                    if (e is CancellationException) throw e
+                    CarouselConfig()
+                }
+                val filters = freshCarouselFilters(source)
+                val sections = try {
+                    source.getCarouselSections()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logcat(LogPriority.WARN, e) { "Carousel sections failed" }
+                    emptyList()
+                }
+                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                _carouselState.update {
+                    it.copy(
+                        sourceName = source.name,
+                        config = config,
+                        availableSections = sections,
+                    )
+                }
+                val page = source.getCarouselFeed(sectionId = sectionId, page = 1, filters = filters)
+                if (token != carouselFeedToken.get() || !_isCarouselMode.value) return@launch
+                carouselPage = 1
+                carouselFilters = filters
+                val items = page.items.distinctBy { it.feedItemId }
+                carouselCleanedIndices.clear()
+                val targetIndex = preferredPlayIndex?.takeIf { it in items.indices } ?: 0
+                _carouselState.update { current ->
+                    current.copy(
+                        sourceId = sourceId,
+                        sourceName = source.name,
+                        config = config,
+                        availableSections = sections,
+                        items = items,
+                        currentIndex = targetIndex,
+                        feedState = if (items.isEmpty()) CarouselFeedState.Empty else CarouselFeedState.Ready,
+                        itemLoading = items.isNotEmpty(),
+                        itemError = null,
+                        hasNextPage = page.hasNextPage,
+                        selectedFeedSectionId = sectionId,
+                        isLoadingMore = false,
+                        isEntryPlaylistMode = false,
+                    )
+                }
+                if (items.isNotEmpty()) {
+                    playCarouselItem(targetIndex)
+                } else {
+                    _carouselState.update { it.copy(itemLoading = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (token == carouselFeedToken.get() && _isCarouselMode.value) {
+                    logcat(LogPriority.WARN, e) { "Carousel feed failed" }
+                    _carouselState.update {
+                        it.copy(
+                            feedState = CarouselFeedState.Error(e.message),
+                            itemLoading = false,
+                            isLoadingMore = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchCarouselSearch() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val sourceId = state.sourceId
+        val initializedSource = sourceManager.get(sourceId)
+        if (sourceManager.isInitialized.value &&
+            (initializedSource !is CarouselAnimeSource || !isCarouselSourceAvailable(initializedSource))
+        ) {
+            _carouselState.update {
+                it.copy(search = it.search.copy(isLoading = false, hasSearched = true, error = "Source unavailable"))
+            }
+            return
+        }
+        val query = state.search.query.trim()
+        val sectionIds = state.search.selectedSectionIds
+        val existingFilters = state.search.filters
+        if (query.isNotEmpty()) {
+            recordCarouselRecentQuery(sourceId, query)
+        }
+        val token = carouselSearchToken.incrementAndGet()
+        carouselSearchJob?.cancel()
+        _carouselState.update { current ->
+            current.copy(
+                search = current.search.copy(
+                    isLoading = true,
+                    hasSearched = true,
+                    error = null,
+                ),
+            )
+        }
+        carouselSearchJob = viewModelScope.launch {
+            try {
+                sourceManager.isInitialized.first { it }
+                if (token != carouselSearchToken.get() || !_isCarouselMode.value) return@launch
+                val source = sourceManager.get(sourceId) as? CarouselAnimeSource
+                    ?: error("Source unavailable")
+                if (!isCarouselSourceAvailable(source)) error("Source unavailable")
+                val filters = existingFilters ?: freshCarouselFilters(source)
+                if (existingFilters == null) {
+                    _carouselState.update { current ->
+                        if (current.sourceId == sourceId) {
+                            current.copy(search = current.search.copy(filters = filters))
+                        } else {
+                            current
+                        }
+                    }
+                }
+                val page = source.searchCarousel(
+                    query = query,
+                    sectionIds = sectionIds,
+                    page = 1,
+                    filters = filters,
+                )
+                if (token != carouselSearchToken.get() || !_isCarouselMode.value) return@launch
+                val items = page.items.distinctBy { it.feedItemId }
+                _carouselState.update { current ->
+                    if (current.sourceId != sourceId) return@update current
+                    current.copy(
+                        search = current.search.copy(
+                            isLoading = false,
+                            hasSearched = true,
+                            items = items,
+                            error = null,
+                        ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (token == carouselSearchToken.get() && _isCarouselMode.value) {
+                    logcat(LogPriority.WARN, e) { "Carousel search failed" }
+                    _carouselState.update { current ->
+                        current.copy(
+                            search = current.search.copy(
+                                isLoading = false,
+                                hasSearched = true,
+                                items = emptyList(),
+                                error = e.message ?: "Search failed",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun recordCarouselRecentQuery(sourceId: Long, query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        val updated = (
+            listOf(trimmed) + carouselRecentBySource[sourceId].orEmpty()
+                .filterNot { it.equals(trimmed, ignoreCase = true) }
+            )
+            .take(CAROUSEL_SEARCH_RECENT_LIMIT)
+        carouselRecentBySource[sourceId] = updated
+        _carouselState.update { current ->
+            if (current.sourceId != sourceId) return@update current
+            current.copy(search = current.search.copy(recentQueries = updated))
+        }
+    }
+
+    private fun playCarouselItem(index: Int) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val item = state.items.getOrNull(index)
+        if (item == null) {
+            _carouselState.update { it.copy(itemLoading = false, itemError = null) }
+            return
+        }
+        currentEpisode.value?.let { saveWatchingProgress(it) }
+        carouselPlayJob?.cancel()
+        getHosterVideoLinksJob?.cancel()
+        carouselPrefetchJob?.cancel()
+        carouselPrefetchJob = null
+        runCatching { VideoCacheProxy.stopPreviewPrefetching() }
+        thumbnailFetchJob?.cancel()
+        dismissSheet()
+        resetState()
+        pause()
+        val token = carouselPlayToken.incrementAndGet()
+        _carouselState.update { current ->
+            current.copy(
+                currentIndex = index,
+                itemLoading = true,
+                itemError = null,
+                entryAnimeId = null,
+                episodeId = null,
+                isFavorite = false,
+                downloadState = CarouselDownloadUiState.NotDownloaded,
+                downloadProgress = 0,
+                followEnabled = carouselFollowState[carouselFollowKey(current.sourceId, item.entryUrl)] == true,
+            )
+        }
+        val entryMode = state.isEntryPlaylistMode
+        carouselPlayJob = viewModelScope.launch {
+            try {
+                if (!isCarouselPlayActive(token)) return@launch
+                if (entryMode) {
+                    playEntryCarouselItem(token, index, item)
+                } else {
+                    playRemoteCarouselItem(token, index, item)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (isCarouselPlayActive(token)) {
+                    logcat(LogPriority.ERROR, e) { "Carousel item failed: ${item.feedItemId}" }
+                    _carouselState.update { current ->
+                        if (current.currentIndex != index) return@update current
+                        current.copy(itemLoading = false, itemError = e.message ?: "Error")
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun playEntryCarouselItem(token: Int, index: Int, item: CarouselFeedItem) {
+        val anime = currentAnime.value ?: error("No anime loaded")
+        val playlist = currentPlaylist.value.ifEmpty { listOfNotNull(currentEpisode.value) }
+        val episode = playlist.getOrNull(index)?.takeIf { it.url == item.episodeUrl }
+            ?: playlist.firstOrNull { it.url == item.episodeUrl }
+            ?: error("Episode not found")
+        val epId = episode.id ?: error("Episode without id")
+        if (!isCarouselPlayActive(token)) return
+        val sameEpisode = currentEpisode.value?.id == epId && currentAnime.value?.id == anime.id
+        if (sameEpisode) {
+            val source = currentSource.value ?: sourceManager.getOrStub(anime.source)
+            val existingHosters = currentHosterList
+            if (existingHosters != null && existingHosters.isNotEmpty()) {
+                updateCarouselLoadedMetadata(token, index, anime.id, epId, source, anime, currentEpisode.value)
+                loadHosters(source, existingHosters, qualityIndex.first, qualityIndex.second)
+                scheduleCarouselPrefetchAndCleanup()
+            } else {
+                val domainEpisode = episode.toDomainEpisode() ?: error("Episode not available")
+                val hosters = loadCarouselHosters(source, domainEpisode, anime)
+                if (!isCarouselPlayActive(token)) return
+                if (hosters.isEmpty()) {
+                    _carouselState.update {
+                        it.copy(itemLoading = false, itemError = "No hosters", currentIndex = index)
+                    }
+                    return
+                }
+                currentHosterList = hosters
+                updateCarouselLoadedMetadata(token, index, anime.id, epId, source, anime, episode)
+                loadHosters(source, hosters, -1, -1)
+                scheduleCarouselPrefetchAndCleanup()
+            }
+            return
+        }
+
+        val (initResult, initStatus) = init(anime.id, epId, "", -1, -1)
+        if (!isCarouselPlayActive(token)) return
+        if (initStatus.isFailure) {
+            val error = initStatus.exceptionOrNull() ?: IllegalStateException("Could not play chapter")
+            logcat(LogPriority.ERROR, error) { "Carousel entry init failed: ${item.feedItemId}" }
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = error.message ?: "Error", currentIndex = index)
+            }
+            return
+        }
+        if (!initStatus.getOrDefault(false)) {
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = "Could not load episode", currentIndex = index)
+            }
+            return
+        }
+        val hosters = initResult.hosterList ?: currentHosterList
+        if (hosters.isNullOrEmpty()) {
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = "No hosters", currentIndex = index)
+            }
+            return
+        }
+        val source = currentSource.value ?: sourceManager.getOrStub(anime.source)
+        val loadedAnime = currentAnime.value ?: anime
+        val loadedEpisode = currentEpisode.value ?: episode
+        updateCarouselLoadedMetadata(
+            token = token,
+            index = index,
+            entryAnimeId = loadedAnime.id,
+            episodeId = loadedEpisode.id ?: epId,
+            source = source,
+            anime = loadedAnime,
+            episode = loadedEpisode,
+        )
+        loadHosters(source, hosters, initResult.videoIndex.first, initResult.videoIndex.second)
+        scheduleCarouselPrefetchAndCleanup()
+    }
+
+    private suspend fun playRemoteCarouselItem(token: Int, index: Int, item: CarouselFeedItem) {
+        val sourceId = _carouselState.value.sourceId
+        sourceManager.isInitialized.first { it }
+        if (!isCarouselPlayActive(token)) return
+        val source = sourceManager.get(sourceId) as? CarouselAnimeSource
+        if (source == null || !isCarouselSourceAvailable(source)) {
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = "Source unavailable", currentIndex = index)
+            }
+            return
+        }
+        val config = runCatching { source.carouselConfig }.getOrElse { e ->
+            if (e is CancellationException) throw e
+            CarouselConfig()
+        }
+        _carouselState.update { if (it.config != config) it.copy(config = config) else it }
+        val (animeId, episodeId) = withContext(Dispatchers.IO) {
+            carouselMaterializer.materialize(source, item)
+        }
+        if (!isCarouselPlayActive(token)) return
+        val (initResult, initStatus) = init(animeId, episodeId, "", -1, -1)
+        if (!isCarouselPlayActive(token)) return
+        if (initStatus.isFailure) {
+            val error = initStatus.exceptionOrNull() ?: IllegalStateException("Could not play chapter")
+            logcat(LogPriority.ERROR, error) { "Carousel remote init failed: ${item.feedItemId}" }
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = error.message ?: "Error", currentIndex = index)
+            }
+            return
+        }
+        if (!initStatus.getOrDefault(false)) {
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = "Could not load episode", currentIndex = index)
+            }
+            return
+        }
+        val hosters = initResult.hosterList ?: currentHosterList
+        if (hosters.isNullOrEmpty()) {
+            _carouselState.update {
+                it.copy(itemLoading = false, itemError = "No hosters", currentIndex = index)
+            }
+            return
+        }
+        val loadedSource = currentSource.value ?: source
+        val loadedAnime = currentAnime.value
+        val loadedEpisode = currentEpisode.value
+        updateCarouselLoadedMetadata(
+            token = token,
+            index = index,
+            entryAnimeId = loadedAnime?.id ?: animeId,
+            episodeId = loadedEpisode?.id ?: episodeId,
+            source = loadedSource,
+            anime = loadedAnime,
+            episode = loadedEpisode,
+        )
+        loadHosters(loadedSource, hosters, initResult.videoIndex.first, initResult.videoIndex.second)
+        scheduleCarouselPrefetchAndCleanup()
+    }
+
+    private suspend fun loadCarouselHosters(
+        source: AnimeSource,
+        episode: tachiyomi.domain.items.episode.model.Episode,
+        anime: Anime,
+    ): List<Hoster> = try {
+        EpisodeLoader.getHosters(episode, anime, source)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logcat(LogPriority.ERROR, e) { "Carousel hosters failed" }
+        emptyList()
+    }
+
+    private fun isCarouselPlayActive(token: Int): Boolean =
+        token == carouselPlayToken.get() && _isCarouselMode.value
+
+    private fun syncCarouselLiveState() {
+        if (!_isCarouselMode.value) return
+        _carouselState.update { state ->
+            state.copy(
+                paused = paused.value,
+                isLoading = isLoading.value || isLoadingEpisode.value,
+                playbackSpeed = playbackSpeed.value,
+                holdSpeed = holdSpeed.value,
+                playbackPosition = pos.value,
+                playbackDuration = duration.value,
+                bufferedPosition = readAhead.value,
+                isOnlineSource = isEpisodeOnline.value,
+            )
+        }
+    }
+
+    private fun updateCarouselLoadedMetadata(
+        token: Int,
+        index: Int,
+        entryAnimeId: Long,
+        episodeId: Long,
+        source: AnimeSource?,
+        anime: Anime?,
+        episode: Episode?,
+    ) {
+        if (!isCarouselPlayActive(token)) return
+        val resolvedAnime = anime ?: currentAnime.value
+        val resolvedEpisode = episode ?: currentEpisode.value
+        val resolvedSource = source ?: currentSource.value
+        val online = resolveIsOnlineSource(resolvedSource, resolvedAnime, resolvedEpisode)
+        val (downloadState, downloadProgress) = currentDownloadSnapshot(
+            anime = resolvedAnime,
+            episode = resolvedEpisode,
+            sourceId = resolvedSource?.id ?: resolvedAnime?.source ?: -1L,
+        )
+        val item = _carouselState.value.items.getOrNull(index)
+        _carouselState.update { current ->
+            current.copy(
+                currentIndex = index,
+                feedState = CarouselFeedState.Ready,
+                itemLoading = false,
+                itemError = null,
+                entryAnimeId = entryAnimeId,
+                episodeId = episodeId,
+                isFavorite = resolvedAnime?.favorite == true,
+                isOnlineSource = online,
+                downloadState = downloadState,
+                downloadProgress = downloadProgress,
+                followEnabled = item?.let {
+                    carouselFollowState[carouselFollowKey(current.sourceId, it.entryUrl)] == true
+                } ?: current.followEnabled,
+            )
+        }
+    }
+
+    private fun resolveIsOnlineSource(source: AnimeSource?, anime: Anime?, episode: Episode?): Boolean {
+        if (source !is AnimeHttpSource) return false
+        val domainEpisode = episode?.toDomainEpisode()
+        return if (anime != null && domainEpisode != null) {
+            !EpisodeLoader.isDownload(domainEpisode, anime)
+        } else {
+            true
+        }
+    }
+
+    private fun currentDownloadSnapshot(
+        anime: Anime?,
+        episode: Episode?,
+        sourceId: Long,
+    ): Pair<CarouselDownloadUiState, Int> {
+        if (anime == null || episode == null) {
+            return CarouselDownloadUiState.NotDownloaded to 0
+        }
+        val resolvedSourceId = sourceId.takeIf { it != -1L } ?: anime.source
+        val downloaded = runCatching {
+            downloadManager.isEpisodeDownloaded(
+                episode.name,
+                episode.scanlator,
+                anime.title,
+                resolvedSourceId,
+            )
+        }.getOrDefault(false)
+        if (downloaded) return CarouselDownloadUiState.Downloaded to 100
+        val episodeId = episode.id
+        val queued = if (episodeId != null) {
+            runCatching { downloadManager.getQueuedDownloadOrNull(episodeId) }.getOrNull()
+        } else {
+            null
+        }
+        if (queued != null) {
+            val mapped = queued.status.toCarouselDownloadUiState()
+            val state = if (mapped == CarouselDownloadUiState.NotDownloaded) {
+                CarouselDownloadUiState.Queued
+            } else {
+                mapped
+            }
+            return state to queued.progress.coerceIn(0, 100)
+        }
+        return CarouselDownloadUiState.NotDownloaded to 0
+    }
+
+    private fun updateCarouselDownloadState(
+        episodeId: Long,
+        downloadState: CarouselDownloadUiState,
+        progress: Int? = null,
+    ) {
+        if (!_isCarouselMode.value) return
+        _carouselState.update { current ->
+            if (current.episodeId != episodeId) return@update current
+            current.copy(
+                downloadState = downloadState,
+                downloadProgress = progress ?: current.downloadProgress,
+            )
+        }
+    }
+
+    private fun AnimeDownload.State.toCarouselDownloadUiState(): CarouselDownloadUiState = when (this) {
+        AnimeDownload.State.QUEUE -> CarouselDownloadUiState.Queued
+        AnimeDownload.State.DOWNLOADING -> CarouselDownloadUiState.Downloading
+        AnimeDownload.State.DOWNLOADED -> CarouselDownloadUiState.Downloaded
+        AnimeDownload.State.ERROR -> CarouselDownloadUiState.Failed
+        AnimeDownload.State.NOT_DOWNLOADED -> CarouselDownloadUiState.NotDownloaded
+    }
+
+    private fun carouselFollowKey(sourceId: Long, entryUrl: String): String = "$sourceId|$entryUrl"
+
+    private fun wireCarouselEviction(video: Video) {
+        runCatching {
+            val cacheKey = videoCacheKey(video)?.takeIf { it.isNotEmpty() } ?: return@runCatching
+            val sourceId = currentSource.value?.id ?: return@runCatching
+            val episodeUrl = currentEpisode.value?.url.orEmpty()
+            if (episodeUrl.isEmpty()) return@runCatching
+            val otherUrls = LinkedHashSet<String>()
+            _carouselState.value.items.forEach { otherUrls.add(it.episodeUrl) }
+            currentPlaylist.value.forEach { otherUrls.add(it.url) }
+            otherUrls.remove(episodeUrl)
+            otherUrls.remove("")
+            VideoCacheProxy.preferEvictingOtherVideos(
+                context = activity,
+                sourceId = sourceId,
+                episodeUrl = episodeUrl,
+                playingKey = cacheKey,
+                otherEpisodeUrls = otherUrls,
+            )
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            logcat(LogPriority.WARN, e) { "Could not set carousel cache eviction order" }
+        }
+    }
+
+    @Synchronized
+    private fun scheduleCarouselPrefetchAndCleanup() {
+        carouselPrefetchJob?.cancel()
+        carouselPrefetchJob = null
+        runCatching { VideoCacheProxy.stopPreviewPrefetching() }
+        if (!_isCarouselMode.value) return
+        cleanupOldCarouselPreviews()
+        val state = _carouselState.value
+        if (state.itemLoading) return
+        val sourceId = state.sourceId
+        val nextItems = state.items.drop(state.currentIndex + 1).take(CAROUSEL_PREFETCH_NEXT_ITEMS)
+        if (nextItems.isEmpty()) return
+        val proxy = VideoCacheProxy.shared(activity) ?: return
+        val token = carouselPlayToken.get()
+        val sourceReady = sourceManager.get(sourceId) as? CarouselAnimeSource
+        if (sourceReady != null && !isCarouselSourceAvailable(sourceReady)) return
+        carouselPrefetchJob = viewModelScope.launch {
+            try {
+                delay(CAROUSEL_PREFETCH_DELAY_MS)
+                sourceManager.isInitialized.first { it }
+                if (!isCarouselMode.value || carouselPlayToken.get() != token) return@launch
+                for (item in nextItems) {
+                    currentCoroutineContext().ensureActive()
+                    if (!isCarouselMode.value || carouselPlayToken.get() != token) return@launch
+                    val currentState = _carouselState.value
+                    if (currentState.itemLoading) return@launch
+                    val expectedNext = currentState.items.getOrNull(currentState.currentIndex + 1)
+                    if (expectedNext?.feedItemId != item.feedItemId) return@launch
+                    runCarouselCatching {
+                        carouselPrefetcher.prefetchItem(proxy, sourceId, item)
+                    }.onFailure { e ->
+                        logcat(LogPriority.WARN, e) { "Carousel prefetch failed: ${item.feedItemId}" }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Carousel prefetch failed" }
+            }
+        }
+    }
+
+    private fun cleanupOldCarouselPreviews() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val sourceId = state.sourceId
+        val items = state.items
+        if (sourceId == -1L || items.isEmpty()) return
+        val cutoff = state.currentIndex - CAROUSEL_PREFETCH_CLEANUP_DISTANCE
+        if (cutoff < 0) return
+        val protectedUrls = items.drop(state.currentIndex).map { it.episodeUrl }.toSet()
+        for (index in 0..minOf(cutoff, items.lastIndex)) {
+            if (!carouselCleanedIndices.add(index)) continue
+            val episodeUrl = items[index].episodeUrl
+            if (episodeUrl.isBlank() || episodeUrl in protectedUrls) continue
+            runCatching {
+                VideoCacheProxy.clearEpisodes(activity, sourceId, listOf(episodeUrl))
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                logcat(LogPriority.WARN, e) { "Could not clear carousel preview $episodeUrl" }
+            }
+        }
     }
 
     sealed class Event {

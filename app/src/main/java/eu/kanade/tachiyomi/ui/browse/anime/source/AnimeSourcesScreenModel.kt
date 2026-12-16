@@ -9,6 +9,8 @@ import eu.kanade.domain.source.anime.interactor.ToggleAnimeSource
 import eu.kanade.domain.source.anime.interactor.ToggleAnimeSourcePin
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.anime.AnimeSourceUiModel
+import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
+import eu.kanade.tachiyomi.animesource.CarouselConfig
 import eu.kanade.tachiyomi.source.manga.DownloadedSourceIds
 import eu.kanade.tachiyomi.util.system.LAST_USED_KEY
 import eu.kanade.tachiyomi.util.system.LOCAL_SOURCE_KEY
@@ -26,6 +28,7 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.anime.model.AnimeSource
 import tachiyomi.domain.source.anime.model.Pin
+import tachiyomi.domain.source.anime.service.AnimeSourceManager
 import tachiyomi.source.local.entries.anime.LocalAnimeSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -37,6 +40,7 @@ class AnimeSourcesScreenModel(
     private val getEnabledAnimeSources: GetEnabledAnimeSources = Injekt.get(),
     private val toggleSource: ToggleAnimeSource = Injekt.get(),
     private val toggleSourcePin: ToggleAnimeSourcePin = Injekt.get(),
+    private val sourceManager: AnimeSourceManager = Injekt.get(),
 ) : StateScreenModel<AnimeSourcesScreenModel.State>(State()) {
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
@@ -119,6 +123,17 @@ class AnimeSourcesScreenModel(
 
     fun closeDialog() {
         mutableState.update { it.copy(dialog = null) }
+    }
+
+    /**
+     * Returns true only when the loaded (non-stub) source implements [CarouselAnimeSource] and
+     * exposes a valid [CarouselConfig]. Extension code is untrusted, so any failure maps to false.
+     */
+    fun isCarouselSource(sourceId: Long): Boolean {
+        val source = runCatching { sourceManager.get(sourceId) }.getOrNull()
+        if (source !is CarouselAnimeSource) return false
+        val config: CarouselConfig? = runCatching { source.carouselConfig }.getOrNull()
+        return config != null
     }
 
     sealed interface Event {

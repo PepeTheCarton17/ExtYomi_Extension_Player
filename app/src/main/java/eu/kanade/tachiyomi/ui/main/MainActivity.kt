@@ -671,6 +671,15 @@ class MainActivity : BaseActivity() {
             return true
         }
 
+        if (intent.action == ACTION_OPEN_ANIME) {
+            val animeId = intent.getLongExtra(Constants.ANIME_EXTRA, -1L)
+            if (animeId <= 0L) return false
+            navigator.popUntilRoot()
+            navigator.push(AnimeScreen(animeId, fromSource = true))
+            ready = true
+            return true
+        }
+
         val notificationId = intent.getIntExtra("notificationId", -1)
         if (notificationId > -1) {
             NotificationReceiver.dismissNotification(
@@ -809,6 +818,7 @@ class MainActivity : BaseActivity() {
 
     companion object {
         const val ACTION_EXTERNAL_SHARE = "eu.kanade.tachiyomi.EXTERNAL_SHARE"
+        const val ACTION_OPEN_ANIME = "eu.kanade.tachiyomi.OPEN_ANIME_FROM_CAROUSEL"
         const val INTENT_SEARCH = "eu.kanade.tachiyomi.SEARCH"
         const val INTENT_ANIMESEARCH = "eu.kanade.tachiyomi.ANIMESEARCH"
         const val INTENT_SEARCH_QUERY = "query"
@@ -819,6 +829,15 @@ class MainActivity : BaseActivity() {
         const val SAVED_STATE_EPISODE_KEY = "saved_state_episode_key"
 
         private var externalPlayerResult: ActivityResultLauncher<Intent>? = null
+
+        fun openAnimeScreen(context: Context, animeId: Long) {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_OPEN_ANIME
+                putExtra(Constants.ANIME_EXTRA, animeId)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            context.startActivity(intent)
+        }
 
         suspend fun startPlayerActivity(
             context: Context,

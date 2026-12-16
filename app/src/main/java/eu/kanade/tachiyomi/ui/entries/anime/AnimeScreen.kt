@@ -43,6 +43,8 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.formatEpisodeNumber
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
+import eu.kanade.tachiyomi.animesource.CarouselConfig
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.torrent.service.TorrentServerService
@@ -59,12 +61,15 @@ import eu.kanade.tachiyomi.ui.entries.anime.track.AnimeTrackInfoDialogHomeScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.library.anime.AnimeLibraryTab
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselLauncher
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
@@ -72,10 +77,13 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.items.episode.model.Episode
+import tachiyomi.domain.source.anime.service.AnimeSourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 class AnimeScreen(
     private val animeId: Long,
@@ -139,7 +147,7 @@ class AnimeScreen(
                         TorrentServerService.start()
                     }
                     val extPlayer = screenModel.alwaysUseExternalPlayer != alt
-                    openEpisode(context, episode, extPlayer)
+                    openEpisode(context, episode, extPlayer, successState.anime.source)
                 }
             },
             onDownloadEpisode = screenModel::runEpisodeDownloadActions.takeIf {
@@ -176,7 +184,12 @@ class AnimeScreen(
             onContinueWatching = {
                 scope.launchIO {
                     val extPlayer = screenModel.alwaysUseExternalPlayer
-                    continueWatching(context, screenModel.getNextUnseenEpisode(), extPlayer)
+                    continueWatching(
+                        context,
+                        screenModel.getNextUnseenEpisode(),
+                        extPlayer,
+                        successState.anime.source,
+                    )
                 }
             },
             onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
@@ -216,7 +229,7 @@ class AnimeScreen(
                 scope.launchIO {
                     val episode = screenModel.getNextUnseenEpisode(it.anime)
                     episode?.let { ep ->
-                        openEpisode(context, ep, screenModel.alwaysUseExternalPlayer)
+                        openEpisode(context, ep, screenModel.alwaysUseExternalPlayer, it.anime.source)
                     }
                 }
             },
@@ -408,11 +421,28 @@ class AnimeScreen(
         context: Context,
         unseenEpisode: Episode?,
         useExternalPlayer: Boolean,
+        sourceId: Long,
     ) {
-        if (unseenEpisode != null) openEpisode(context, unseenEpisode, useExternalPlayer)
+        if (unseenEpisode != null) openEpisode(context, unseenEpisode, useExternalPlayer, sourceId)
     }
 
-    private suspend fun openEpisode(context: Context, episode: Episode, useExternalPlayer: Boolean) {
+    private suspend fun openEpisode(
+        context: Context,
+        episode: Episode,
+        useExternalPlayer: Boolean,
+        sourceId: Long,
+    ) {
+        if (!useExternalPlayer && isCarouselSource(sourceId)) {
+            withContext(Dispatchers.Main) {
+                CarouselLauncher.openEntryEpisode(
+                    context,
+                    sourceId,
+                    episode.animeId,
+                    episode.id,
+                )
+            }
+            return
+        }
         withIOContext {
             MainActivity.startPlayerActivity(
                 context,
@@ -421,6 +451,14 @@ class AnimeScreen(
                 useExternalPlayer,
             )
         }
+    }
+
+    private fun isCarouselSource(sourceId: Long): Boolean {
+        val source = runCatching {
+            Injekt.get<AnimeSourceManager>().get(sourceId)
+        }.getOrNull() as? CarouselAnimeSource ?: return false
+        val config: CarouselConfig? = runCatching { source.carouselConfig }.getOrNull()
+        return config != null
     }
 
     private fun getAnimeUrl(anime_: Anime?, source_: AnimeSource?): String? {
