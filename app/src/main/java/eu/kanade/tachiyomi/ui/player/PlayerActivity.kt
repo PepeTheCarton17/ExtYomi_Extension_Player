@@ -372,7 +372,8 @@ class PlayerActivity : BaseActivity() {
                     PlayerControls(
                         viewModel = viewModel,
                         onBackPress = {
-                            if (isPipSupportedAndEnabled && player.paused == false &&
+                            if (isPipSupportedAndEnabled &&
+                                player.paused == false &&
                                 playerPreferences.pipOnExit().get()
                             ) {
                                 enterPictureInPictureMode(createPipParams())
