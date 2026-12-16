@@ -1,0 +1,105 @@
+package eu.kanade.tachiyomi.ui.player.carousel
+
+import eu.kanade.tachiyomi.animesource.CarouselConfig
+import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.CarouselSection
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+
+sealed interface CarouselFeedState {
+    data object Loading : CarouselFeedState
+    data object Ready : CarouselFeedState
+    data object Empty : CarouselFeedState
+    data class Error(val message: String? = null) : CarouselFeedState
+}
+
+enum class CarouselPlayerSheet {
+    Speed,
+    Subtitles,
+    Audio,
+    Quality,
+    More,
+}
+
+enum class CarouselDownloadUiState {
+    NotDownloaded,
+    Queued,
+    Downloading,
+    Downloaded,
+    Failed,
+}
+
+data class CarouselSearchUiState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val isLoading: Boolean = false,
+    val hasSearched: Boolean = false,
+    val items: List<CarouselFeedItem> = emptyList(),
+    val error: String? = null,
+    val sections: List<CarouselSection> = emptyList(),
+    val selectedSectionIds: Set<String> = emptySet(),
+    val filters: AnimeFilterList? = null,
+    val recentQueries: List<String> = emptyList(),
+)
+
+data class CarouselUiState(
+    val sourceId: Long = -1L,
+    val sourceName: String = "",
+    val config: CarouselConfig = CarouselConfig(),
+    val items: List<CarouselFeedItem> = emptyList(),
+    val currentIndex: Int = 0,
+    val feedState: CarouselFeedState = CarouselFeedState.Loading,
+    val itemLoading: Boolean = false,
+    val itemError: String? = null,
+    val entryAnimeId: Long? = null,
+    val episodeId: Long? = null,
+    val isFavorite: Boolean = false,
+    val downloadState: CarouselDownloadUiState = CarouselDownloadUiState.NotDownloaded,
+    val downloadProgress: Int = 0,
+    val followEnabled: Boolean = false,
+    val paused: Boolean = false,
+    val isLoading: Boolean = false,
+    val playbackSpeed: Float = 1f,
+    val holdSpeed: Float? = null,
+    val isOnlineSource: Boolean = true,
+    val playbackPosition: Float = 0f,
+    val playbackDuration: Float = 0f,
+    val bufferedPosition: Float = 0f,
+    val search: CarouselSearchUiState = CarouselSearchUiState(),
+    val availableSections: List<CarouselSection> = emptyList(),
+    val selectedFeedSectionId: String? = null,
+    val hasNextPage: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val isEntryPlaylistMode: Boolean = false,
+)
+
+interface CarouselUiCallbacks {
+    fun onBack()
+    fun onSwitchToClassic()
+    fun onOpenEntry()
+    fun onToggleLibrary()
+    fun onDownload()
+    fun onShare()
+    fun onToggleFollow()
+    fun onTogglePause()
+    fun onSeek(position: Float)
+    fun onSeekBy(seconds: Int)
+    fun onOpenSheet(sheet: CarouselPlayerSheet)
+    fun onOpenQuickActions()
+    fun onOpenSearch()
+    fun onCloseSearch()
+    fun onSearchQueryChange(query: String)
+    fun onSearchSubmit()
+    fun onSearchRecentClick(query: String)
+    fun onSearchResultClick(index: Int)
+    fun onSearchSectionChange(sectionIds: Set<String>)
+    fun onSearchFiltersChange(filters: AnimeFilterList)
+    fun onSearchFilterReset()
+    fun onSelectFeedSection(sectionId: String?)
+    fun onPageSettled(index: Int)
+    fun onLoadMore()
+    fun onRetry()
+    fun onRefreshFeed()
+    fun onHoldSpeedStart()
+    fun onHoldSpeedDrag(delta: Float)
+    fun onHoldSpeedEnd()
+}

@@ -44,6 +44,12 @@ import android.view.View
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -76,6 +82,8 @@ import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.home.HeroPreviewRegistry
 import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselLauncher
+import eu.kanade.tachiyomi.ui.player.carousel.CarouselOverlayHost
 import eu.kanade.tachiyomi.ui.player.controls.PlayerControls
 import eu.kanade.tachiyomi.ui.player.external.ExternalPlayback
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
@@ -155,6 +163,7 @@ class PlayerActivity : BaseActivity() {
     private var restoreAudioFocus: () -> Unit = {}
 
     private var pipRect: Rect? = null
+    private var isInPipMode by mutableStateOf(false)
     val isPipSupportedAndEnabled by lazy {
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
             playerPreferences.enablePip().get()
@@ -249,8 +258,29 @@ class PlayerActivity : BaseActivity() {
         val hostList = intent.extras?.getString("hostList") ?: ""
         val hostIndex = intent.extras?.getInt("hostIndex") ?: -1
         val vidIndex = intent.extras?.getInt("vidIndex") ?: -1
+        val carouselSourceId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_SOURCE_ID, -1L)
+        val carouselEntryAnimeId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_ENTRY_ANIME_ID, -1L)
         // A hero preview hands off the exact second it was showing.
         requestedStartPositionMs = intent.extras?.getLong("position", -1L)?.takeIf { it >= 0 }
+
+        // A normal episode intent arriving while the carousel is active must leave carousel mode
+        // first so the loop/overlay does not leak into classic playback.
+        if (carouselSourceId == -1L && viewModel.isCarouselMode.value) {
+            viewModel.stopCarousel()
+            setupPlayerOrientation()
+        }
+
+        // Direct carousel launch from the Sources entry: no local anime/episode IDs yet.
+        if (carouselSourceId != -1L &&
+            (carouselEntryAnimeId == -1L || animeId == -1L || episodeId == -1L)
+        ) {
+            viewModel.saveCurrentEpisodeWatchingProgress()
+            lifecycleScope.launchNonCancellable {
+                viewModel.startCarousel(carouselSourceId)
+            }
+            return
+        }
+
         if (animeId == -1L || episodeId == -1L) {
             finish()
             return
@@ -268,13 +298,16 @@ class PlayerActivity : BaseActivity() {
             viewModel.updateIsLoadingHosters(true)
 
             val initResult = viewModel.init(animeId, episodeId, hostList, hostIndex, vidIndex)
-            if (!initResult.second.getOrDefault(false)) {
+            val initSucceeded = initResult.second.getOrDefault(false)
+            if (!initSucceeded) {
                 val exception = initResult.second.exceptionOrNull() ?: IllegalStateException(
                     "Unknown error",
                 )
                 withUIContext {
                     setInitialEpisodeError(exception)
                 }
+            } else if (carouselSourceId != -1L && carouselEntryAnimeId != -1L) {
+                viewModel.startCarouselEntry(animeId, episodeId, carouselSourceId)
             }
 
             viewModel.updateIsLoadingHosters(false)
@@ -334,27 +367,45 @@ class PlayerActivity : BaseActivity() {
 
         binding.controls.setContent {
             TachiyomiTheme {
-                PlayerControls(
-                    viewModel = viewModel,
-                    onBackPress = {
-                        if (isPipSupportedAndEnabled && player.paused == false && playerPreferences.pipOnExit().get()) {
-                            enterPictureInPictureMode(createPipParams())
-                        } else {
-                            finish()
-                        }
-                    },
-                    modifier = Modifier.onGloballyPositioned {
-                        pipRect = run {
-                            val boundsInWindow = it.boundsInWindow()
-                            Rect(
-                                boundsInWindow.left.toInt(),
-                                boundsInWindow.top.toInt(),
-                                boundsInWindow.right.toInt(),
-                                boundsInWindow.bottom.toInt(),
-                            )
-                        }
-                    },
-                )
+                val carouselMode by viewModel.isCarouselMode.collectAsState()
+                Box(Modifier.fillMaxSize()) {
+                    PlayerControls(
+                        viewModel = viewModel,
+                        onBackPress = {
+                            if (isPipSupportedAndEnabled && player.paused == false &&
+                                playerPreferences.pipOnExit().get()
+                            ) {
+                                enterPictureInPictureMode(createPipParams())
+                            } else {
+                                finish()
+                            }
+                        },
+                        modifier = Modifier.onGloballyPositioned {
+                            pipRect = run {
+                                val boundsInWindow = it.boundsInWindow()
+                                Rect(
+                                    boundsInWindow.left.toInt(),
+                                    boundsInWindow.top.toInt(),
+                                    boundsInWindow.right.toInt(),
+                                    boundsInWindow.bottom.toInt(),
+                                )
+                            }
+                        },
+                        carouselMode = carouselMode,
+                    )
+                    if (carouselMode && !isInPipMode) {
+                        CarouselOverlayHost(
+                            viewModel = viewModel,
+                            activity = this@PlayerActivity,
+                            onBack = { onBackPressedDispatcher.onBackPressed() },
+                            onSwitchToClassic = {
+                                viewModel.stopCarousel()
+                                setupPlayerOrientation()
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
 
@@ -389,6 +440,9 @@ class PlayerActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        if (viewModel.isCarouselMode.value) {
+            viewModel.onCarouselHostPaused()
+        }
         sendExternalResult()
         player.isExiting = true
 
@@ -421,6 +475,9 @@ class PlayerActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        if (viewModel.isCarouselMode.value) {
+            viewModel.onCarouselHostPaused()
+        }
         viewModel.saveCurrentEpisodeWatchingProgress()
 
         if (isInPictureInPictureMode) {
@@ -887,6 +944,7 @@ class PlayerActivity : BaseActivity() {
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        isInPipMode = isInPictureInPictureMode
         if (!isInPictureInPictureMode) {
             pipReceiver?.let {
                 unregisterReceiver(pipReceiver)
@@ -923,6 +981,10 @@ class PlayerActivity : BaseActivity() {
     }
 
     private fun setupPlayerOrientation() {
+        if (viewModel.isCarouselMode.value) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            return
+        }
         if (player.isExiting) return
         requestedOrientation = when (playerPreferences.defaultPlayerOrientationType().get()) {
             PlayerOrientation.Free -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -1585,6 +1647,7 @@ class PlayerActivity : BaseActivity() {
     }
 
     private fun endFile(eofReached: Boolean) {
+        if (viewModel.isCarouselMode.value) return
         if (!eofReached) return
         // A fallback source that ends almost immediately never really played (it decoded to nothing,
         // e.g. a broken stream). Move on to the next candidate source instead of sitting on a black

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.domain.source.anime.model.AnimeSource
 import tachiyomi.domain.source.anime.model.Pin
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
 import tachiyomi.presentation.core.components.material.padding
@@ -46,6 +48,8 @@ fun AnimeSourcesScreen(
     onClickItem: (AnimeSource, Listing) -> Unit,
     onClickPin: (AnimeSource) -> Unit,
     onLongClickItem: (AnimeSource) -> Unit,
+    isCarouselSource: (Long) -> Boolean = { false },
+    onOpenCarousel: (AnimeSource) -> Unit = {},
 ) {
     when {
         state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
@@ -85,6 +89,8 @@ fun AnimeSourcesScreen(
                             onClickItem = onClickItem,
                             onLongClickItem = onLongClickItem,
                             onClickPin = onClickPin,
+                            isCarouselSource = isCarouselSource,
+                            onOpenCarousel = onOpenCarousel,
                         )
                     }
                 }
@@ -116,6 +122,8 @@ private fun AnimeSourceItem(
     onClickItem: (AnimeSource, Listing) -> Unit,
     onLongClickItem: (AnimeSource) -> Unit,
     onClickPin: (AnimeSource) -> Unit,
+    isCarouselSource: (Long) -> Boolean,
+    onOpenCarousel: (AnimeSource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BaseAnimeSourceItem(
@@ -124,6 +132,19 @@ private fun AnimeSourceItem(
         onClickItem = { onClickItem(source, Listing.Popular) },
         onLongClickItem = { onLongClickItem(source) },
         action = {
+            val showCarousel = !source.isStub &&
+                source.id != LocalAnimeSource.ID &&
+                !DownloadedSourceIds.isDownloadedAnimeSource(source.id) &&
+                isCarouselSource(source.id)
+            if (showCarousel) {
+                IconButton(onClick = { onOpenCarousel(source) }) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlayCircle,
+                        contentDescription = stringResource(AYMR.strings.carousel_open),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             if (source.supportsLatest) {
                 TextButton(onClick = { onClickItem(source, Listing.Latest) }) {
                     Text(
