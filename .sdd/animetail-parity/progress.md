@@ -222,6 +222,27 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.82 - Carousel player integrado en el reproductor real (PR #146)
+
+- `CarouselAnimeSource : AnimeCatalogueSource` opcional en `source-api` (feed, secciones,
+  busqueda, follow, config de riel); `LIB_VERSION_MAX` a 17. Boton de carrusel en Fuentes
+  solo para fuentes que declaran la interfaz; tap normal conserva el catalogo clasico.
+- Overlay vertical sobre el unico `AniyomiMPVView` en `PlayerActivity`; `PlayerControls`
+  mantiene las hojas reales y oculta controles clasicos en carrusel. Cambio a reproductor
+  normal restaura loop/orientacion; swipe derecha-izquierda abre la `AnimeScreen` real;
+  seleccionar episodio desde una entrada carousel abre el carrusel con la playlist de esa
+  entrada. Sin indicador "Repitiendo"; velocidad de hold arriba; Seguir como toggle pequeno
+  bajo el perfil; riel con Perfil/Biblioteca/Descargar/Compartir y hojas reales de
+  velocidad/subtitulos/audio/calidad/Mas; busqueda con apartados, Filtrar y
+  `SourceFilterAnimeDialog`.
+- Sesion carrusel en `PlayerViewModel`: guarda/restaura `loop-file`/A-B, neutraliza
+  autoplay/skip/preload/marcado repetido en bucle, materializa entradas remotas con
+  `NetworkToLocalAnime`/`SyncEpisodesWithSource`, descarga/biblioteca/follow reales.
+- Cache: `VideoCacheProxy.prefetchStart` suspend/cancelable con cliente preview separado,
+  clave canonica, precarga de siguientes inicios, eviccion cableada y limpieza de previews
+  antiguas tras avanzar; `CarouselPrefetcher` y cancelacion en pausa/salida.
+- Solo compilacion y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.81 - Recuadro de acciones extra junto a la ultima entrada seleccionada
 
 - El recuadro con anclar, agrupar/desagrupar en serie, portada del grupo y asignar
