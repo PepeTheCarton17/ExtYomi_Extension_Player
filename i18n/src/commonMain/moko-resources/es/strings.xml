@@ -520,6 +520,10 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_79_1">Repositorios: los repositorios de novelas ya no aparecen en los repositorios de manga. Sus huellas de confianza se guardan por separado y las entradas antiguas duplicadas se limpian automáticamente.</string>
+    <string name="changelog_0_3_79_2">Subtítulos: la lista de fuentes del reproductor ahora incluye las fuentes importadas o descargadas en el lector de novelas. Ajustes &gt; Reproductor &gt; Subtítulos incluye ahora un gestor de fuentes de subtítulos para importar, descargar y borrar fuentes.</string>
+    <string name="changelog_0_3_79_3">Subtítulos: nueva opción de subtítulos automáticos. Actívala globalmente en Ajustes &gt; Reproductor &gt; Subtítulos o sobrescríbela para una sola serie desde los ajustes de esa serie. Cuando un episodio no tiene pistas de subtítulos, se añade automáticamente el mejor resultado de OpenSubtitles.</string>
+    <string name="changelog_0_3_79_4">Reproductor: la hoja Más incluye ahora Repetir capítulo indefinidamente y un bucle A-B donde puedes indicar inicio y fin en segundos, aplicarlo o desactivarlo.</string>
     <string name="changelog_0_3_78_1">Nuevo historial de cambios: después de cada actualización, la aplicación muestra las novedades en tu idioma.</string>
     <string name="changelog_0_3_78_2">Biblioteca: al seleccionar uno o varios elementos, las acciones disponibles aparecen ahora automáticamente como una lista vertical cuando el modo lista está activado, sin el botón \"Más\".</string>
     <string name="changelog_0_3_78_3">Ajustes &gt; Explorar: el contador de repositorios de extensiones de novela ahora incluye todos los formatos de repositorio de novela compatibles.</string>

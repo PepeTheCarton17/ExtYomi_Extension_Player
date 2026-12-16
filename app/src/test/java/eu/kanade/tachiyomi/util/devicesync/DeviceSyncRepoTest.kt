@@ -6,6 +6,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import mihon.domain.extensionrepo.anime.repository.AnimeExtensionRepoRepository
 import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
@@ -79,6 +80,8 @@ class DeviceSyncRepoTest {
     private fun sourcePreferences(pref: Preference<Set<String>>): SourcePreferences {
         val preferences = mockk<SourcePreferences>(relaxed = true)
         every { preferences.novelExtensionRepos() } returns pref
+        every { preferences.novelRepoFingerprints() } returns emptySet()
+        every { preferences.snapshotNovelRepoFingerprints() } returns emptyMap()
         return preferences
     }
 
@@ -105,6 +108,7 @@ class DeviceSyncRepoTest {
         animeRepo: AnimeExtensionRepoRepository = mockk(relaxed = true),
         mangaRepo: MangaExtensionRepoRepository = mockk(relaxed = true),
         repoService: ExtensionRepoService = mockk(relaxed = true),
+        preferences: SourcePreferences = sourcePreferences(novelPref),
     ): DeviceSyncSnapshotApplier = DeviceSyncSnapshotApplier(
         store = store,
         animeRepository = mockk(relaxed = true),
@@ -119,7 +123,7 @@ class DeviceSyncRepoTest {
         libraryPreferences = mockk(relaxed = true),
         animeRepoRepository = animeRepo,
         mangaRepoRepository = mangaRepo,
-        sourcePreferences = sourcePreferences(novelPref),
+        sourcePreferences = preferences,
         repoService = repoService,
     )
 
@@ -289,8 +293,15 @@ class DeviceSyncRepoTest {
         val novelPref = novelPreference(mutableNovel)
         val mangaRepo = mockk<MangaExtensionRepoRepository>(relaxed = true)
         val repoService = mockk<ExtensionRepoService>(relaxed = true)
+        val preferences = sourcePreferences(novelPref)
         coEvery { repoService.fetchRepoDetails(url) } returnsMany listOf<ExtensionRepo?>(null, repo(url))
-        val app = applier(store, novelPref, mangaRepo = mangaRepo, repoService = repoService)
+        val app = applier(
+            store,
+            novelPref,
+            mangaRepo = mangaRepo,
+            repoService = repoService,
+            preferences = preferences,
+        )
         val delta = DeviceSyncRepoDelta(
             op = REPO_OP_ADD,
             kind = REPO_KIND_NOVEL,
@@ -304,10 +315,12 @@ class DeviceSyncRepoTest {
         assertTrue(app.applyRepoDelta(delta, "peer"))
         assertEquals(setOf(url), mutableNovel)
         coVerify(exactly = 0) { mangaRepo.upsertRepo(any()) }
+        verify(exactly = 0) { preferences.rememberNovelRepoFingerprint(any(), any()) }
 
-        // Metadata is retried off the inbox path and only enriches the stored repo.
+        // Metadata is retried off the inbox path and only enriches the stored fingerprint.
         assertEquals(1, app.refreshRepoDetails())
-        coVerify(exactly = 1) { mangaRepo.upsertRepo(any()) }
+        verify(exactly = 1) { preferences.rememberNovelRepoFingerprint(url, "fingerprint-$url") }
+        coVerify(exactly = 0) { mangaRepo.upsertRepo(any()) }
     }
 
     @Test

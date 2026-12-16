@@ -222,6 +222,27 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.79 - Repos de novela separados, fuentes/subtitulos automaticos y bucles
+
+- Repositorios: los repos APK de novela ya no se guardan como filas espejo en la tabla de repos
+  de manga. Su huella de confianza vive en `novel_repo_fingerprints` y `TrustMangaExtension` la
+  consulta junto a la tabla de manga. La migracion `163f` mueve las huellas de espejos antiguos
+  y borra esas filas; backups/restauracion y sync de dispositivos ya no las tratan como manga.
+- Fuentes de subtitulos: el selector de tipografia del reproductor incluye las fuentes
+  importadas/descargadas en el lector de novelas (`NovelFontStore`) ademas de las de mpv-config.
+  `PlayerActivity` copia ambas fuentes a la carpeta de fuentes de mpv y limpia copias obsoletas.
+  Ajustes > Reproductor > Subtitulos reutiliza el gestor de fuentes de novela para importar,
+  descargar (Google Fonts), seleccionar y borrar fuentes de subtitulos.
+- Subtitulos automaticos: nueva preferencia global `pref_auto_subtitles` (por defecto
+  desactivada) y override por serie (`pref_auto_subtitles_series_enabled/disabled`) con una
+  cuarta pestana en los ajustes de episodios/temporadas. Si un episodio termina de cargar sin
+  pistas de subtitulos y esta activo para la serie, se busca en OpenSubtitles y se anade/autoselecciona
+  el mejor resultado una vez por episodio/video, en silencio si falla.
+- Reproductor > Mas: seccion "Repetir y bucle" con interruptor de `loop-file=inf/no` para repetir
+  el capitulo indefinidamente y bucle A-B en segundos (`ab-loop-a`/`ab-loop-b`) con botones para
+  fijar A/B en la posicion actual, aplicar (valida y limita al final) o "Sin bucle".
+- Solo compilacion y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.78 - Changelog localizado, repos y X/Twitter
 
 - Changelog en la app al abrir tras actualizar: dialogo desplazable con los cambios legibles de

@@ -19,6 +19,22 @@ class MangaExtensionRepoRestorer(
         val canonicalBase = ExtensionRepoUrl.normalize(backupRepo.baseUrl)
         if (canonicalBase.isBlank()) return
 
+        // Old backups may include novel repos mirrored into the manga repo list. Restore their trust
+        // fingerprint into preferences without recreating a manga table row.
+        val novelRepos = sourcePreferences.novelExtensionRepos().get()
+            .map(ExtensionRepoUrl::normalize)
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (canonicalBase in novelRepos) {
+            if (backupRepo.signingKeyFingerprint.isNotBlank()) {
+                sourcePreferences.rememberNovelRepoFingerprint(canonicalBase, backupRepo.signingKeyFingerprint)
+            }
+            backupRepo.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { sourceUrl ->
+                sourcePreferences.rememberRepoSourceUrlIfAbsent(canonicalBase, sourceUrl)
+            }
+            return
+        }
+
         val dbRepos = repository.getAll()
         val canonicalRows = dbRepos.filter { ExtensionRepoUrl.normalize(it.baseUrl) == canonicalBase }
         val fingerprintMatches = dbRepos.filter { it.signingKeyFingerprint == backupRepo.signingKeyFingerprint }

@@ -85,6 +85,7 @@ import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
 import eu.kanade.tachiyomi.ui.player.utils.DownloadSegmentStamps
+import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
 import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
@@ -539,17 +540,65 @@ class PlayerActivity : BaseActivity() {
         // TODO: I think this is a bad hack.
         //  We need to find a way to let MPV directly access our fonts directory.
         CoroutineScope(Dispatchers.IO).launchIO {
-            val fontsDirectory = MpvEnvironment.fontsDirectory(mpvDir)
+            try {
+                val fontsDirectory = MpvEnvironment.fontsDirectory(mpvDir)
 
-            storageManager.getFontsDirectory()?.listFiles()?.forEach { font ->
-                val outFile = fontsDirectory.createFile(font.name)
-                outFile?.let {
-                    font.openInputStream().copyTo(it.openOutputStream())
+                val legacyFiles = runCatching {
+                    storageManager.getFontsDirectory()?.listFiles()?.toList().orEmpty()
+                }.onFailure {
+                    logcat(LogPriority.WARN, it) { "Failed to list mpv-config fonts" }
+                }.getOrDefault(emptyList())
+                val storedFiles = runCatching {
+                    NovelFontStore(applicationContext).storedFontFiles()
+                }.onFailure {
+                    logcat(LogPriority.WARN, it) { "Failed to list stored fonts" }
+                }.getOrDefault(emptyList())
+
+                val wantedNames = HashSet<String>()
+                legacyFiles.forEach { font -> font.name?.let(wantedNames::add) }
+                storedFiles.forEach { file -> wantedNames.add(file.name) }
+
+                // The fonts dir is an internal copy: drop files whose source font was deleted.
+                runCatching {
+                    fontsDirectory.listFiles().orEmpty().forEach { existing ->
+                        if (existing.name?.let { it in wantedNames } != true) {
+                            existing.delete()
+                        }
+                    }
+                }.onFailure {
+                    logcat(LogPriority.WARN, it) { "Failed to clean stale mpv fonts" }
                 }
-            }
 
-            MPVLib.setPropertyString("sub-fonts-dir", fontsDirectory.filePath!!)
-            MPVLib.setPropertyString("osd-fonts-dir", fontsDirectory.filePath!!)
+                legacyFiles.forEach { font ->
+                    val name = font.name ?: return@forEach
+                    runCatching {
+                        val outFile = fontsDirectory.createFile(name) ?: return@runCatching
+                        font.openInputStream().use { input ->
+                            outFile.openOutputStream().use { output -> input.copyTo(output) }
+                        }
+                    }.onFailure {
+                        logcat(LogPriority.WARN, it) { "Failed to copy font $name" }
+                    }
+                }
+
+                storedFiles.forEach { file ->
+                    runCatching {
+                        val outFile = fontsDirectory.createFile(file.name) ?: return@runCatching
+                        file.inputStream().use { input ->
+                            outFile.openOutputStream().use { output -> input.copyTo(output) }
+                        }
+                    }.onFailure {
+                        logcat(LogPriority.WARN, it) { "Failed to copy stored font ${file.name}" }
+                    }
+                }
+
+                fontsDirectory.filePath?.let { path ->
+                    MPVLib.setPropertyString("sub-fonts-dir", path)
+                    MPVLib.setPropertyString("osd-fonts-dir", path)
+                }
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "Failed to copy fonts directory" }
+            }
         }
     }
 

@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import logcat.LogPriority
-import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
 import mihon.domain.extensionrepo.model.ExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import mihon.domain.extensionrepo.service.ExtensionRepoService
@@ -39,7 +38,6 @@ class NovelExtensionReposScreenModel(
     private val preferences: SourcePreferences = Injekt.get(),
     private val extensionManager: MangaExtensionManager = Injekt.get(),
     private val repoService: ExtensionRepoService = Injekt.get(),
-    private val mangaRepoRepository: MangaExtensionRepoRepository = Injekt.get(),
     private val pluginManager: NovelPluginManager = Injekt.get(),
     private val networkHelper: NetworkHelper = Injekt.get(),
 ) : StateScreenModel<RepoScreenState>(RepoScreenState.Loading) {
@@ -156,7 +154,7 @@ class NovelExtensionReposScreenModel(
         }
         preferences.novelExtensionRepos().getAndSet { it + url }
         preferences.rememberRepoSourceUrl(url, pastedUrl)
-        // Trust is decided against the manga repo table, so register the real fingerprint here.
+        // Trust fingerprints live in preferences, never as mirror rows in the manga repo table.
         registerTrustFingerprint(url)
         runCatching { extensionManager.findAvailableExtensions() }
         _events.send(RepoEvent.Added)
@@ -205,17 +203,18 @@ class NovelExtensionReposScreenModel(
     }
 
     /**
-     * Novel extensions install through the manga pipeline, whose `TrustMangaExtension` only trusts
-     * fingerprints stored in the manga repo table. A novel repo kept solely as a plain URL therefore
-     * leaves every extension untrusted and its languages disabled. Fetching repo.json and upserting
-     * it into that table grants the same auto-trust as adding the repo from "Manga repos".
+     * Novel extensions install through the manga pipeline, whose `TrustMangaExtension` trusts
+     * fingerprints from the manga repo table plus [SourcePreferences.novelRepoFingerprints]. A
+     * novel repo kept solely as a plain URL would otherwise leave every extension untrusted and its
+     * languages disabled. Fetching repo.json and remembering its fingerprint in preferences grants
+     * the same auto-trust without adding a mirror row to the manga repo table.
      */
     private suspend fun registerTrustFingerprint(baseUrl: String) {
         val repo = runCatching { repoService.fetchRepoDetails(baseUrl) }
             .getOrNull()
             ?.takeIf { it.signingKeyFingerprint.isNotBlank() }
             ?: return
-        runCatching { mangaRepoRepository.upsertRepo(repo) }
+        runCatching { preferences.rememberNovelRepoFingerprint(baseUrl, repo.signingKeyFingerprint) }
             .onFailure { error ->
                 logcat(LogPriority.WARN, error) { "Failed to register novel repo fingerprint for $baseUrl" }
             }
@@ -229,6 +228,7 @@ class NovelExtensionReposScreenModel(
             preferences.novelIReaderRepos().getAndSet { it - baseUrl }
             preferences.novelShosetsuRepos().getAndSet { it - baseUrl }
             preferences.forgetRepoSourceUrl(baseUrl)
+            preferences.forgetNovelRepoFingerprint(baseUrl)
             runCatching { extensionManager.findAvailableExtensions() }
             refreshJsPlugins()
         }

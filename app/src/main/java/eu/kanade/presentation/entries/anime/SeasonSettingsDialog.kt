@@ -84,6 +84,7 @@ fun SeasonSettingsDialog(
             stringResource(MR.strings.action_filter),
             stringResource(MR.strings.action_sort),
             stringResource(MR.strings.action_display),
+            stringResource(AYMR.strings.pref_player_auto_subtitles),
         ),
         tabOverflowMenuContent = { closeMenu ->
             DropdownMenuItem(
@@ -144,6 +145,9 @@ fun SeasonSettingsDialog(
                         displayMode = anime?.seasonDisplayMode ?: 0L,
                         displayModeChange = onDisplayModeChanged,
                     )
+                }
+                3 -> {
+                    AutoSubtitlesSettingsPage(anime)
                 }
             }
         }

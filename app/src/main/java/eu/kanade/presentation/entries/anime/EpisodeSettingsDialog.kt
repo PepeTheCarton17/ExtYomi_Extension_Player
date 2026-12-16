@@ -67,6 +67,7 @@ fun EpisodeSettingsDialog(
             stringResource(MR.strings.action_filter),
             stringResource(MR.strings.action_sort),
             stringResource(MR.strings.action_display),
+            stringResource(AYMR.strings.pref_player_auto_subtitles),
         ),
         tabOverflowMenuContent = { closeMenu ->
             DropdownMenuItem(
@@ -115,6 +116,9 @@ fun EpisodeSettingsDialog(
                         episodeGridView = anime?.episodeGridView() ?: false,
                         onEpisodeGridViewChanged = onEpisodeGridViewChanged,
                     )
+                }
+                3 -> {
+                    AutoSubtitlesSettingsPage(anime)
                 }
             }
         }

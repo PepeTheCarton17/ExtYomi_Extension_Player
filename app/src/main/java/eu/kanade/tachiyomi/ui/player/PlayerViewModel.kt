@@ -89,6 +89,7 @@ import eu.kanade.tachiyomi.ui.player.loader.RememberedTracks
 import eu.kanade.tachiyomi.ui.player.loader.RememberedTracksStore
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
+import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.ui.player.utils.AniSkipApi
 import eu.kanade.tachiyomi.ui.player.utils.ChapterSkipMode
 import eu.kanade.tachiyomi.ui.player.utils.ChapterSkipPlanner
@@ -362,6 +363,12 @@ class PlayerViewModel @JvmOverloads constructor(
     val dialogShown = MutableStateFlow<Dialogs>(Dialogs.None)
 
     private val subtitleProvider: SubtitleProvider = OpenSubtitlesProvider()
+    private val subtitlePreferences: SubtitlePreferences = Injekt.get()
+
+    // Automatic subtitle guard: key of the episode/video already attempted (or in flight).
+    private val autoSubtitleLock = Any()
+    private var autoSubtitleAttemptKey: String? = null
+    private var autoSubtitleJob: Job? = null
 
     // OpenSubtitles search dialog state; null means hidden.
     private val _openSubtitlesState = MutableStateFlow<OpenSubtitlesUiState?>(null)
@@ -572,6 +579,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         updateIsLoadingEpisode(false)
         setPausedState()
+        maybeAutoDownloadSubtitle()
     }
 
     /** The tracks last picked in this source, unless remembering them is turned off. */
@@ -738,38 +746,7 @@ class PlayerViewModel @JvmOverloads constructor(
     fun downloadOpenSubtitle(subtitle: RemoteSubtitle) {
         viewModelScope.launchIO {
             try {
-                val bytes = subtitleProvider.download(subtitle)
-
-                val dir = File(cachePath, "opensubtitles").apply { mkdirs() }
-                val extension = subtitle.format.ifBlank { "srt" }
-                val base = subtitle.fileName.ifBlank { "subtitle" }
-                    .substringBeforeLast('.')
-                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    .take(80)
-                val file = File(dir, "${System.currentTimeMillis()}_$base.$extension")
-                file.writeBytes(bytes)
-
-                withUIContext {
-                    // Build args without empty trailing values (mpv positional args).
-                    val args = mutableListOf("sub-add", file.path, "select")
-                    if (subtitle.fileName.isNotBlank()) {
-                        args.add(subtitle.fileName)
-                        if (subtitle.languageCode.isNotBlank()) args.add(subtitle.languageCode)
-                    }
-                    MPVLib.command(args.toTypedArray())
-
-                    // Explicitly select the freshly added track and make sure subs are visible,
-                    // instead of relying only on the "select" flag.
-                    val newSid = lastSubtitleTrackId()
-                    if (newSid != null) {
-                        MPVLib.setPropertyBoolean("sub-visibility", true)
-                        activity.player.sid = newSid
-                        updateSubtitle(newSid, activity.player.secondarySid)
-                    }
-                    logcat(LogPriority.INFO) {
-                        "OpenSubtitles added ${file.name} (${file.length()} bytes), sid=$newSid"
-                    }
-                }
+                attachRemoteSubtitle(subtitle)
                 loadTracks()
 
                 _openSubtitlesState.update { null }
@@ -780,6 +757,87 @@ class PlayerViewModel @JvmOverloads constructor(
                 logcat(LogPriority.ERROR, e) { "OpenSubtitles download failed" }
                 withUIContext {
                     activity.toast(activity.stringResource(AYMR.strings.player_opensubtitles_error))
+                }
+            }
+        }
+    }
+
+    /** Downloads [subtitle], writes it to the cache and adds/selects it in mpv. */
+    private suspend fun attachRemoteSubtitle(subtitle: RemoteSubtitle) {
+        val bytes = subtitleProvider.download(subtitle)
+
+        val dir = File(cachePath, "opensubtitles").apply { mkdirs() }
+        val extension = subtitle.format.ifBlank { "srt" }
+        val base = subtitle.fileName.ifBlank { "subtitle" }
+            .substringBeforeLast('.')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+        val file = File(dir, "${System.currentTimeMillis()}_$base.$extension")
+        file.writeBytes(bytes)
+
+        withUIContext {
+            // Build args without empty trailing values (mpv positional args).
+            val args = mutableListOf("sub-add", file.path, "select")
+            if (subtitle.fileName.isNotBlank()) {
+                args.add(subtitle.fileName)
+                if (subtitle.languageCode.isNotBlank()) args.add(subtitle.languageCode)
+            }
+            MPVLib.command(args.toTypedArray())
+
+            // Explicitly select the freshly added track and make sure subs are visible,
+            // instead of relying only on the "select" flag.
+            val newSid = lastSubtitleTrackId()
+            if (newSid != null) {
+                MPVLib.setPropertyBoolean("sub-visibility", true)
+                activity.player.sid = newSid
+                updateSubtitle(newSid, activity.player.secondarySid)
+            }
+            logcat(LogPriority.INFO) {
+                "OpenSubtitles added ${file.name} (${file.length()} bytes), sid=$newSid"
+            }
+        }
+    }
+
+    /**
+     * When an episode finishes loading without any subtitle track and automatic subtitles are on
+     * for its series, fetches and attaches the most downloaded OpenSubtitles match once per
+     * anime+episode+video. Failures are logged silently; the manual dialog state is untouched.
+     */
+    private fun maybeAutoDownloadSubtitle() {
+        if (subtitleTracks.value.isNotEmpty()) return
+        val anime = currentAnime.value ?: return
+        val episode = currentEpisode.value ?: return
+        val video = currentVideo.value ?: return
+        val seriesKey = subtitlePreferences.seriesKey(anime.id, anime.url)
+        if (!subtitlePreferences.isAutoSubtitlesEnabled(seriesKey)) return
+
+        val episodeKey = episode.id?.toString()?.takeIf { it.isNotBlank() } ?: episode.url
+        val videoKey = video.videoUrl.ifBlank { video.videoTitle }
+        val attemptKey = "$seriesKey|$episodeKey|$videoKey"
+
+        synchronized(autoSubtitleLock) {
+            if (autoSubtitleAttemptKey == attemptKey) return
+            autoSubtitleJob?.cancel()
+            autoSubtitleAttemptKey = attemptKey
+            autoSubtitleJob = viewModelScope.launchIO {
+                try {
+                    val results = subtitleProvider.search(
+                        query = anime.title,
+                        languages = openSubtitlesLanguages(),
+                        season = null,
+                        episode = episode.episode_number.takeIf { it > 0f }?.toInt(),
+                    )
+                    val best = results.firstOrNull() ?: return@launchIO
+                    if (subtitleTracks.value.isNotEmpty()) return@launchIO
+                    attachRemoteSubtitle(best)
+                    loadTracks()
+                    withUIContext {
+                        activity.toast(activity.stringResource(AYMR.strings.player_opensubtitles_added))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logcat(LogPriority.ERROR, e) { "Automatic OpenSubtitles download failed" }
                 }
             }
         }

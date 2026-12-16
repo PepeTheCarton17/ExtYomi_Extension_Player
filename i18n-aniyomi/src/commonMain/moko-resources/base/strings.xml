@@ -224,6 +224,24 @@
     <string name="pref_player_subtitle_whitelist_info">Whitelist for subtitles. If a whitelist is defined, the first subtitle that contains a whitelisted word will be used. Multiple values can be delimited by a comma.</string>
     <string name="pref_player_subtitle_blacklist">Blacklist</string>
     <string name="pref_player_subtitle_blacklist_info">Blacklist for subtitles. If a blacklist is defined, all subtitles that contains a blacklisted word will be filtered out. Multiple values can be delimited by a comma.</string>
+    <string name="pref_player_subtitle_fonts">Subtitle fonts</string>
+    <string name="pref_player_auto_subtitles">Automatic subtitles</string>
+    <string name="pref_player_auto_subtitles_summary">Automatically search and add a subtitle from OpenSubtitles when an episode has no subtitle tracks. Applies to every series unless overridden for one.</string>
+    <string name="player_auto_subtitles_series">Automatic subtitles for this series</string>
+    <string name="player_auto_subtitles_global_state">Global setting: %1$s</string>
+    <string name="player_auto_subtitles_on">On</string>
+    <string name="player_auto_subtitles_off">Off</string>
+    <string name="player_loop_section_title">Repeat and loop</string>
+    <string name="player_loop_repeat_episode">Repeat episode indefinitely</string>
+    <string name="player_loop_ab_title">A-B loop (seconds)</string>
+    <string name="player_loop_a">Start (A)</string>
+    <string name="player_loop_b">End (B)</string>
+    <string name="player_loop_set_a_here">Set A here</string>
+    <string name="player_loop_set_b_here">Set B here</string>
+    <string name="player_loop_apply">Apply loop</string>
+    <string name="player_loop_reset">No loop</string>
+    <string name="player_loop_invalid">Enter valid start and end seconds (end must be greater than start)</string>
+    <string name="player_loop_active">Looping %1$s s to %2$s s</string>
     <!-- Player settings - Audio -->
     <string name="pref_player_audio">Audio</string>
     <string name="pref_player_audio_summary">Preferred languages, pitch correction, audio channels</string>

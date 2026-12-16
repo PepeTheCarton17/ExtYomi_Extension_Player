@@ -17,7 +17,6 @@
 
 package eu.kanade.tachiyomi.ui.player.controls.components.panels
 
-import android.annotation.SuppressLint
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.yubyf.truetypeparser.TTFFile
@@ -67,6 +67,7 @@ import eu.kanade.tachiyomi.ui.player.controls.CARDS_MAX_WIDTH
 import eu.kanade.tachiyomi.ui.player.controls.panelCardsColors
 import eu.kanade.tachiyomi.ui.player.settings.SubtitleJustification
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
 import `is`.xyz.mpv.MPVLib
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
@@ -80,40 +81,47 @@ import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-@SuppressLint("MutableCollectionMutableState")
 @Composable
 fun SubtitleSettingsTypographyCard(
     modifier: Modifier = Modifier,
 ) {
     val preferences = remember { Injekt.get<SubtitlePreferences>() }
     val storageManager = remember { Injekt.get<StorageManager>() }
+    val context = LocalContext.current
+    val fontStore = remember(context) { NovelFontStore(context.applicationContext) }
     var isExpanded by remember { mutableStateOf(true) }
 
-    val fontsDir = storageManager.getFontsDirectory()
-    val fonts by remember { mutableStateOf(mutableListOf(preferences.subtitleFont().defaultValue())) }
-    var fontsLoadingIndicator: (@Composable () -> Unit)? by remember {
-        val indicator: (@Composable () -> Unit) = {
-            CircularProgressIndicator(Modifier.size(32.dp))
-        }
-        mutableStateOf(indicator)
+    val defaultFont = remember { preferences.subtitleFont().defaultValue() }
+    var fonts by remember { mutableStateOf(listOf(defaultFont)) }
+    var fontsLoading by remember { mutableStateOf(true) }
+    val fontsLoadingIndicator: @Composable () -> Unit = {
+        CircularProgressIndicator(Modifier.size(32.dp))
     }
     LaunchedEffect(Unit) {
-        if (fontsDir == null) {
-            fontsLoadingIndicator = null
-            return@LaunchedEffect
-        }
-        withContext(Dispatchers.IO) {
-            fontsDir.listFiles()?.filter { file ->
-                file.name?.lowercase()?.matches(FONT_EXTENSION_REGEX) == true
-            }?.mapNotNull {
-                runCatching { TTFFile.open(it.openInputStream()).families.values.first() }.getOrNull()
-            }?.let {
-                fonts.addAll(
-                    it.distinct(),
-                )
+        val loaded = withContext(Dispatchers.IO) {
+            val options = linkedSetOf<String>()
+            options.add(preferences.subtitleFont().get())
+            options.add(defaultFont)
+            runCatching {
+                fontStore.installedFonts().forEach { font ->
+                    options.add(fontStore.mpvFamilyName(font))
+                }
             }
-            fontsLoadingIndicator = null
+            runCatching {
+                storageManager.getFontsDirectory()?.listFiles()?.filter { file ->
+                    file.name?.lowercase()?.matches(FONT_EXTENSION_REGEX) == true
+                }?.mapNotNull { file ->
+                    runCatching {
+                        file.openInputStream().use { input ->
+                            TTFFile.open(input).families.values.first()
+                        }
+                    }.getOrNull()
+                }?.let { options.addAll(it) }
+            }
+            options.filter { it.isNotBlank() }
         }
+        fonts = loaded
+        fontsLoading = false
     }
 
     ExpandableCard(
@@ -254,7 +262,7 @@ fun SubtitleSettingsTypographyCard(
                         preferences.subtitleFont().set(it)
                         MPVLib.setPropertyString("sub-font", it)
                     },
-                    leadingIcon = fontsLoadingIndicator,
+                    leadingIcon = if (fontsLoading) fontsLoadingIndicator else null,
                 )
             }
             SliderItem(

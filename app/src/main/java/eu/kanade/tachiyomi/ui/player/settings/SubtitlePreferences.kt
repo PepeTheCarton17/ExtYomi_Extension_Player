@@ -51,6 +51,54 @@ class SubtitlePreferences(
     fun subtitlesDelay() = preferenceStore.getInt("pref_subtitles_delay", 0)
     fun subtitlesSpeed() = preferenceStore.getFloat("pref_subtitles_speed", 1f)
     fun subtitlesSecondaryDelay() = preferenceStore.getInt("pref_subtitles_secondary_delay", 0)
+
+    fun autoSubtitles() = preferenceStore.getBoolean("pref_auto_subtitles", false)
+    fun autoSubtitlesSeriesEnabled() = preferenceStore.getStringSet(
+        "pref_auto_subtitles_series_enabled",
+        emptySet(),
+    )
+    fun autoSubtitlesSeriesDisabled() = preferenceStore.getStringSet(
+        "pref_auto_subtitles_series_disabled",
+        emptySet(),
+    )
+
+    /** Whether automatic subtitles apply to the series identified by [seriesKey]. */
+    fun isAutoSubtitlesEnabled(seriesKey: String): Boolean {
+        val key = seriesKey.takeIf { it.isNotBlank() } ?: return autoSubtitles().get()
+        if (key in autoSubtitlesSeriesEnabled().get()) return true
+        if (key in autoSubtitlesSeriesDisabled().get()) return false
+        return autoSubtitles().get()
+    }
+
+    /**
+     * Overrides automatic subtitles for [seriesKey]. When [enabled] matches the global setting the
+     * override is cleared instead of stored, so later global changes still apply to this series.
+     */
+    fun setAutoSubtitlesForSeries(seriesKey: String, enabled: Boolean) {
+        if (seriesKey.isBlank()) return
+        val enabledPref = autoSubtitlesSeriesEnabled()
+        val disabledPref = autoSubtitlesSeriesDisabled()
+        val enabledSet = enabledPref.get() - seriesKey
+        val disabledSet = disabledPref.get() - seriesKey
+        when {
+            enabled == autoSubtitles().get() -> {
+                enabledPref.set(enabledSet)
+                disabledPref.set(disabledSet)
+            }
+            enabled -> {
+                enabledPref.set(enabledSet + seriesKey)
+                disabledPref.set(disabledSet)
+            }
+            else -> {
+                enabledPref.set(enabledSet)
+                disabledPref.set(disabledSet + seriesKey)
+            }
+        }
+    }
+
+    /** Stable identifier for a series: its id when available, otherwise its URL. */
+    fun seriesKey(animeId: Long?, url: String?): String =
+        animeId?.takeIf { it > 0 }?.toString() ?: url.orEmpty()
 }
 
 enum class SubtitleJustification(

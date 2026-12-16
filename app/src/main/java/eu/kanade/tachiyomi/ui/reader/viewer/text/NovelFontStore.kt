@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import com.yubyf.truetypeparser.TTFFile
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,6 +80,36 @@ class NovelFontStore(private val context: Context) {
 
     /** Looks [id] up among the built-ins and the installed fonts; null when it no longer exists. */
     fun resolve(id: String): NovelFont? = allFonts().firstOrNull { it.id == id }
+
+    /** The stored file of an installed font, or null for built-ins or missing fonts. */
+    fun fontFile(font: NovelFont): File? = if (font.isBuiltIn) null else fileFor(font.id)
+
+    /** Files of the fonts the user imported or downloaded, ready to be handed to mpv. */
+    fun storedFontFiles(): List<File> = listFontFiles()
+
+    /**
+     * The family name mpv has to look up for [font] (`sub-font`). Built-ins map to mpv's generic
+     * families; stored fonts use the family name embedded in the font file, falling back to the
+     * display name when the file can't be parsed.
+     */
+    fun mpvFamilyName(font: NovelFont): String {
+        if (font.isBuiltIn) {
+            return when (font.id) {
+                SERIF.id -> "Serif"
+                SANS.id -> "Sans Serif"
+                MONO.id -> "Monospace"
+                else -> font.name
+            }
+        }
+        val parsed = fontFile(font)?.let { file ->
+            runCatching {
+                file.inputStream().use { input ->
+                    TTFFile.open(input).families.values.first()
+                }
+            }.getOrNull()
+        }
+        return parsed?.takeIf { it.isNotBlank() } ?: font.name.ifBlank { font.id }
+    }
 
     /**
      * The `@font-face` rule that makes [font] available to the WebView, or an empty string for the

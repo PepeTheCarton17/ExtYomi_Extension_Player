@@ -52,4 +52,5 @@ val migrations: List<Migration>
         BottomNavTabsMigration(),
         NovelLibraryTabMigration(),
         NormalizeExtensionReposMigration(),
+        SeparateNovelReposMigration(),
     )

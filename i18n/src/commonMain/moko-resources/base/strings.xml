@@ -902,6 +902,10 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_79_1">Repositories: novel repositories no longer appear in Manga repositories. Their trust fingerprints are now stored separately and old mirrored entries are cleaned automatically.</string>
+    <string name="changelog_0_3_79_2">Subtitles: the player font list now includes the fonts you imported or downloaded in the novel reader. Settings &gt; Player &gt; Subtitles now has a subtitle font manager to import, download and delete fonts.</string>
+    <string name="changelog_0_3_79_3">Subtitles: new automatic subtitles option. Enable it globally in Settings &gt; Player &gt; Subtitles or override it for a single series from that series&apos; settings. When an episode has no subtitle tracks, the best OpenSubtitles result is added automatically.</string>
+    <string name="changelog_0_3_79_4">Player: the More sheet now has Repeat episode indefinitely and an A-B loop where you can set the start and end in seconds, apply it, or disable it.</string>
     <string name="changelog_0_3_78_1">New update changelog: after each update, the app shows what changed in your language.</string>
     <string name="changelog_0_3_78_2">Library: selecting one or more items now shows the available actions automatically as a vertical list when list mode is enabled, without the \"More\" button.</string>
     <string name="changelog_0_3_78_3">Settings &gt; Explore: the novel extension repository counter now includes all supported novel repository formats.</string>

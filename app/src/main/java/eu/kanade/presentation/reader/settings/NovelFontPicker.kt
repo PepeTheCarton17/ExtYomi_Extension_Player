@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.ui.reader.viewer.text.GoogleFont
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFont
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
@@ -69,6 +70,7 @@ internal fun NovelFontManagerDialog(
     fontStore: NovelFontStore,
     onSelect: (NovelFont) -> Unit,
     onDismiss: () -> Unit,
+    titleRes: StringResource = AYMR.strings.novel_fonts,
 ) {
     var showGoogleFonts by remember { mutableStateOf(false) }
     var installed by remember { mutableStateOf(fontStore.installedFonts()) }
@@ -117,7 +119,7 @@ internal fun NovelFontManagerDialog(
                         }
                         Text(
                             text = stringResource(
-                                if (showGoogleFonts) AYMR.strings.novel_font_google else AYMR.strings.novel_fonts,
+                                if (showGoogleFonts) AYMR.strings.novel_font_google else titleRes,
                             ),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier

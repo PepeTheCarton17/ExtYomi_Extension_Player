@@ -78,8 +78,8 @@ internal object DeviceSyncRepoReader {
             .getOrDefault(emptyList())
             .map { normalizeRepoUrl(it.baseUrl) }
             .filter { it.isNotBlank() }
-            // Adding a novel repo also mirrors its fingerprint into the manga table. That mirror
-            // belongs to the novel section; counting it here would send four events for one edit.
+            // Defensive for data written before novel repos stopped mirroring into the manga
+            // table: a URL listed as a novel repo belongs to the novel section only.
             .minus(novel)
             .toSet()
         return mapOf(

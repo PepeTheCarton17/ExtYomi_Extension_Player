@@ -165,6 +165,46 @@ class SourcePreferences(
         repoSourceUrls().getAndSet { it - key - trimmed - baseUrl }
     }
 
+    /**
+     * Base URL -> signing key fingerprint for novel APK repositories. Novel repos are stored as
+     * plain URLs, so their trust fingerprints live here instead of as mirror rows in the manga
+     * extension repo table. This map is local-only: it never crosses the device-sync link.
+     */
+    private fun novelRepoFingerprintsByBaseUrl() = preferenceStore.getObject(
+        key = "novel_repo_fingerprints",
+        defaultValue = emptyMap<String, String>(),
+        serializer = { fingerprints ->
+            fingerprints.toSortedMap().entries.joinToString("\n") { (base, fingerprint) ->
+                "${encodeUrlPart(base)}\t${encodeUrlPart(fingerprint)}"
+            }
+        },
+        deserializer = { raw ->
+            raw.lineSequence().mapNotNull { line ->
+                val parts = line.split("\t", limit = 2)
+                if (parts.size != 2) return@mapNotNull null
+                runCatching { decodeUrlPart(parts[0]) to decodeUrlPart(parts[1]) }.getOrNull()
+            }.toMap()
+        },
+    )
+
+    fun rememberNovelRepoFingerprint(baseUrl: String, fingerprint: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        val value = fingerprint.trim()
+        if (key.isEmpty() || value.isEmpty()) return
+        novelRepoFingerprintsByBaseUrl().getAndSet { it + (key to value) }
+    }
+
+    fun forgetNovelRepoFingerprint(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        val trimmed = baseUrl.trim()
+        novelRepoFingerprintsByBaseUrl().getAndSet { it - key - trimmed - baseUrl }
+    }
+
+    fun novelRepoFingerprints(): Set<String> =
+        novelRepoFingerprintsByBaseUrl().get().values.filter { it.isNotBlank() }.toSet()
+
+    fun snapshotNovelRepoFingerprints(): Map<String, String> = novelRepoFingerprintsByBaseUrl().get()
+
     private fun encodeUrlPart(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun decodeUrlPart(value: String): String = URLDecoder.decode(value, "UTF-8")

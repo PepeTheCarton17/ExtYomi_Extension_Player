@@ -222,15 +222,20 @@ class DeviceSyncSnapshotApplier(
     private suspend fun applyNovelRepoUrls(urls: List<String>, op: String): Boolean {
         val normalized = urls.toSet()
         if (op == REPO_OP_ADD) {
-            // The URL is the synced state; the fingerprint mirror is only an enrichment. A repo
-            // host that WSA cannot validate with TLS must never hold the inbox event hostage.
+            // The URL is the synced state; the fingerprint is local trust metadata stored in
+            // preferences, never a manga repo mirror row. A repo host that WSA cannot validate with
+            // TLS must never hold the inbox event hostage.
             normalized.forEach { url ->
                 runCatching { repoService.fetchRepoDetails(url) }.getOrNull()?.let { repo ->
-                    runCatching { mangaRepoRepository.upsertRepo(repo) }
+                    if (repo.signingKeyFingerprint.isNotBlank()) {
+                        runCatching {
+                            sourcePreferences.rememberNovelRepoFingerprint(url, repo.signingKeyFingerprint)
+                        }
+                    }
                 }
             }
         }
-        return runCatching {
+        val updated = runCatching {
             sourcePreferences.novelExtensionRepos().getAndSet { current ->
                 if (op == REPO_OP_REMOVE) {
                     // Stored URLs may still have a trailing slash; compare normalized forms.
@@ -240,6 +245,12 @@ class DeviceSyncSnapshotApplier(
                 }
             }
         }.isSuccess
+        if (updated && op == REPO_OP_REMOVE) {
+            normalized.forEach { url ->
+                runCatching { sourcePreferences.forgetNovelRepoFingerprint(url) }
+            }
+        }
+        return updated
     }
 
     /**
@@ -269,16 +280,17 @@ class DeviceSyncSnapshotApplier(
             .map(::normalizeRepoUrl)
             .filter { it.isNotBlank() }
             .toSet()
+        val storedNovelFingerprints = runCatching { sourcePreferences.snapshotNovelRepoFingerprints() }
+            .getOrDefault(emptyMap())
         val anime = runCatching { animeRepoRepository.getAll() }.getOrDefault(emptyList())
         val manga = runCatching { mangaRepoRepository.getAll() }.getOrDefault(emptyList())
-        val mangaByUrl = manga.associateBy { normalizeRepoUrl(it.baseUrl) }
 
         val candidates = mutableListOf<Pair<String, String>>()
         anime.filter { it.signingKeyFingerprint.isBlank() }.forEach { candidates += it.baseUrl to REPO_KIND_ANIME }
         manga.filter { it.signingKeyFingerprint.isBlank() && normalizeRepoUrl(it.baseUrl) !in novelUrls }
             .forEach { candidates += it.baseUrl to REPO_KIND_MANGA }
         novelUrls.filter { url ->
-            mangaByUrl[url]?.signingKeyFingerprint?.isBlank() != false
+            storedNovelFingerprints[url].isNullOrBlank()
         }.forEach { candidates += it to REPO_KIND_NOVEL }
 
         var refreshed = 0
@@ -286,7 +298,11 @@ class DeviceSyncSnapshotApplier(
             val detail = runCatching { repoService.fetchRepoDetails(url) }.getOrNull() ?: return@forEach
             val stored = when (kind) {
                 REPO_KIND_ANIME -> runCatching { animeRepoRepository.upsertRepo(detail) }.isSuccess
-                else -> runCatching { mangaRepoRepository.upsertRepo(detail) }.isSuccess
+                REPO_KIND_MANGA -> runCatching { mangaRepoRepository.upsertRepo(detail) }.isSuccess
+                REPO_KIND_NOVEL -> runCatching {
+                    sourcePreferences.rememberNovelRepoFingerprint(url, detail.signingKeyFingerprint)
+                }.isSuccess
+                else -> false
             }
             if (stored) refreshed++
         }

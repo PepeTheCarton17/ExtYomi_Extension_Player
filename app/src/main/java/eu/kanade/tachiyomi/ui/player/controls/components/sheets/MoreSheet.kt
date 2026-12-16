@@ -259,6 +259,7 @@ fun MoreSheet(
                     )
                 }
             }
+            PlayerLoopSection(modifier = Modifier.fillMaxWidth())
         }
     }
 }
