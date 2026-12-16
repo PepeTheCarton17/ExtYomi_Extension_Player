@@ -86,10 +86,13 @@ class VideoCacheProxy(
     private val previewClient = client.newBuilder().dispatcher(Dispatcher()).build()
     private val previewLock = Any()
     private val previewGeneration = AtomicLong(0)
+
     @Volatile
     private var activePreviewJob: Job? = null
+
     @Volatile
     private var activePreviewCall: Call? = null
+
     @Volatile
     private var activePreviewResponse: Response? = null
 

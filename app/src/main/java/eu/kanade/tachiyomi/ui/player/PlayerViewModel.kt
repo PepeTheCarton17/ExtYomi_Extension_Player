@@ -4086,8 +4086,10 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun recordCarouselRecentQuery(sourceId: Long, query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
-        val updated = (listOf(trimmed) + carouselRecentBySource[sourceId].orEmpty()
-            .filterNot { it.equals(trimmed, ignoreCase = true) })
+        val updated = (
+            listOf(trimmed) + carouselRecentBySource[sourceId].orEmpty()
+                .filterNot { it.equals(trimmed, ignoreCase = true) }
+            )
             .take(CAROUSEL_SEARCH_RECENT_LIMIT)
         carouselRecentBySource[sourceId] = updated
         _carouselState.update { current ->

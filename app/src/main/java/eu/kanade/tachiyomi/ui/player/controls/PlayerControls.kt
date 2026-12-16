@@ -302,8 +302,10 @@ fun PlayerControls(
                     val currentPlayerUpdate by viewModel.playerUpdate.collectAsState()
                     val liveHoldSpeed by viewModel.holdSpeed.collectAsState()
                     val aspectRatio by playerPreferences.aspectState().collectAsState()
+                    val keepPlayerUpdate = currentPlayerUpdate is PlayerUpdates.DoubleSpeed ||
+                        currentPlayerUpdate is PlayerUpdates.None
                     LaunchedEffect(currentPlayerUpdate, aspectRatio) {
-                        if (currentPlayerUpdate is PlayerUpdates.DoubleSpeed || currentPlayerUpdate is PlayerUpdates.None) {
+                        if (keepPlayerUpdate) {
                             return@LaunchedEffect
                         }
                         delay(2000)

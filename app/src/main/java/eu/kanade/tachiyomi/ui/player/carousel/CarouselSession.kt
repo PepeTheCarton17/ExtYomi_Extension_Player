@@ -6,7 +6,6 @@ import eu.kanade.domain.items.episode.interactor.SyncEpisodesWithSource
 import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.model.SAnime
-import eu.kanade.tachiyomi.data.database.models.anime.Episode as DbEpisode
 import kotlinx.coroutines.CancellationException
 import tachiyomi.domain.entries.anime.interactor.GetAnimeByUrlAndSourceId
 import tachiyomi.domain.entries.anime.interactor.NetworkToLocalAnime
@@ -15,6 +14,7 @@ import tachiyomi.domain.items.episode.interactor.GetEpisodeByUrlAndAnimeId
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
+import eu.kanade.tachiyomi.data.database.models.anime.Episode as DbEpisode
 
 internal suspend fun <T> runCarouselCatching(block: suspend () -> T): Result<T> = try {
     Result.success(block())
