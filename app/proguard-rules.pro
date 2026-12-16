@@ -4,6 +4,19 @@
 -keep,allowoptimization class tachiyomi.**
 -keep,allowoptimization class mihon.**
 
+# CarouselAnimeSource extension API must keep its exact binary shape in release builds.
+# Without this R8 inlines/removes getters, default-arg constructors and companion accessors
+# used by extensions, so extension loading fails with NoSuchMethodError and the app never
+# marks the installed extension as installed.
+-keep class eu.kanade.tachiyomi.animesource.CarouselAnimeSource { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselConfig { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselRailAction { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselRailAction$Companion { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselExtensionAction { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselSection { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselFeedItem { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselPage { *; }
+
 # Keep common dependencies used in extensions
 -keep,allowoptimization class androidx.preference.** { public protected *; }
 -keep,allowoptimization class android.content.** { *; }

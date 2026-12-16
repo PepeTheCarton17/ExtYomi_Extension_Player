@@ -6,6 +6,18 @@
 -keep class eu.kanade.tachiyomi.animesource.online.** { public protected *; }
 -keep class eu.kanade.tachiyomi.animesource.** extends eu.kanade.tachiyomi.animesource.AnimeSource { public protected *; }
 
+# CarouselAnimeSource is implemented by extensions loaded at runtime. R8 must keep the binary
+# API intact (constructors, default-arg bridges, getters and companion members); otherwise a
+# release build strips/mangles it and extensions fail to load with NoSuchMethodError.
+-keep class eu.kanade.tachiyomi.animesource.CarouselAnimeSource { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselConfig { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselRailAction { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselRailAction$Companion { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselExtensionAction { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselSection { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselFeedItem { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselPage { *; }
+
 # Extensions that use a local HTTP server (HttpServer) bundle NanoHTTPD; R8 must not strip it.
 -keep class fi.iki.elonen.** { *; }
 

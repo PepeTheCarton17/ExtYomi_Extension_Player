@@ -520,6 +520,8 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_83_1">Corrección de extensiones del carrusel: la optimización de release ya no elimina ni altera la API CarouselAnimeSource que usan las extensiones en tiempo de ejecución. Extensiones como Shorts ahora cargan correctamente y se marcan como instaladas en ExtYomi.</string>
+    <string name="changelog_0_3_83_2">Si ya instalaste Shorts 14.1, solo actualiza a esta versión y vuelve a abrir ExtYomi; la extensión se detectará sin reinstalarla.</string>
     <string name="changelog_0_3_82_1">Reproductor carrusel: las extensiones que implementen la nueva capacidad CarouselAnimeSource (extensions-lib 17) pueden abrir un feed vertical de capítulos reproducibles directamente desde Fuentes con el nuevo botón de carrusel. El catálogo normal y el reproductor clásico no cambian para el resto de fuentes.</string>
     <string name="changelog_0_3_82_2">Feed carrusel: desliza arriba/abajo para cambiar de capítulo, derecha a izquierda para abrir la entrada real de anime, vuelve al reproductor normal desde el menú, usa el riel de acciones (entrada, biblioteca, descargar, compartir), seguir debajo del perfil, busca con apartados y filtros y abre las hojas reales del reproductor para velocidad, subtítulos, audio, calidad y Más.</string>
     <string name="changelog_0_3_82_3">Reproducción y caché: el carrusel usa la única instancia de mpv, repite el capítulo actual manteniendo limpio el reproductor clásico, precarga el inicio de los siguientes elementos del feed con cancelación y borra las previews antiguas al avanzar.</string>

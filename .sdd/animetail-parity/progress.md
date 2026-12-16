@@ -222,6 +222,23 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.83 - API de carrusel preservada en R8 para extensiones
+
+- Corregido el reconocimiento de extensiones del carrusel (Shorts): el manifiesto de la
+  extension ya declaraba `tachiyomi.animeextension` y ExtYomi la detectaba, pero R8 del APK
+  release eliminaba/inlineaba miembros de `CarouselAnimeSource` (`CarouselRailAction.Companion`,
+  constructores con argumentos por defecto, getters y campos) y al instanciar `Shorts` se
+  producia `NoSuchMethodError`; `AnimeExtensionLoader` devolvia Error y la extension quedaba
+  fuera de instaladas.
+- `source-api/consumer-proguard.pro` y `app/proguard-rules.pro` ahora preservan sin
+  optimizacion la API publica `eu.kanade.tachiyomi.animesource.Carousel*` (interfaz,
+  `CarouselConfig`, `CarouselRailAction` + Companion, `CarouselExtensionAction`,
+  `CarouselSection`, `CarouselFeedItem`, `CarouselPage`).
+- Reproducido en emulador 0.3.82 con Shorts 14.1: `NoSuchMethodError` en
+  `CarouselRailAction$Companion.getDefaultActions()`, `Extension load error: Shorts` y la
+  extension no queda registrada como instalada.
+- Compilacion y verificacion de 0.3.83 pendientes via GitHub Actions/emulador.
+
 ## 0.3.82 - Carousel player integrado en el reproductor real (PR #146)
 
 - `CarouselAnimeSource : AnimeCatalogueSource` opcional en `source-api` (feed, secciones,

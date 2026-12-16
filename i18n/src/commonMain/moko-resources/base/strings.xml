@@ -902,6 +902,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_83_1">Carousel extensions fix: release optimization no longer strips or alters the CarouselAnimeSource API that extensions use at runtime. Extensions such as Shorts now load correctly and are marked as installed in ExtYomi.</string>
+    <string name="changelog_0_3_83_2">If you already installed Shorts 14.1, just update to this version and reopen ExtYomi; the extension will be detected without reinstalling it.</string>
     <string name="changelog_0_3_82_1">Carousel player: extensions that implement the new CarouselAnimeSource capability (extensions-lib 17) can open a vertical feed of playable chapters directly from Sources with the new carousel button. The normal catalogue and classic player remain unchanged for all other sources.</string>
     <string name="changelog_0_3_82_2">Carousel feed: swipe up/down to change chapters, right-to-left to open the real anime entry, switch back to the normal player from the menu, use the action rail (entry, library, download, share), follow below the profile, search with sections and filters, and open the real player sheets for speed, subtitles, audio, quality and More.</string>
     <string name="changelog_0_3_82_3">Playback and cache: the carousel uses the single mpv instance, repeats the current chapter while keeping classic controls clean, prefetches the start of the next feed items with cancellation, and clears old previews after scrolling past them.</string>
