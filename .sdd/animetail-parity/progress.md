@@ -222,6 +222,17 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.80 - Acciones extra de biblioteca en recuadro compacto
+
+- Corregido el modo de acciones de biblioteca: ya no muestra todas las acciones como una
+  lista vertical de pantalla completa. La barra inferior mantiene en linea horizontal marcar
+  como leido/no leido, descargar y eliminar; anclar, agrupar/desagrupar en serie, portada del
+  grupo (cuando aplica) y asignar categorias van en un recuadro pequeno sobre la barra,
+  alineado a la derecha y con botones compactos de icono + etiqueta en dos columnas.
+- La preferencia de Ajustes > Apariencia se renombra a "Acciones extra de biblioteca en
+  recuadro compacto" (misma clave `pref_library_actions_as_list` para conservar la eleccion).
+- Solo compilacion y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.79 - Repos de novela separados, fuentes/subtitulos automaticos y bucles
 
 - Repositorios: los repos APK de novela ya no se guardan como filas espejo en la tabla de repos

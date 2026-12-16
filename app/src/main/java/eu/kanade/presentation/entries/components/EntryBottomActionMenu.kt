@@ -7,26 +7,22 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.ZeroCornerSize
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.LabelOff
@@ -36,7 +32,6 @@ import androidx.compose.material.icons.outlined.BookmarkRemove
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Input
 import androidx.compose.material.icons.outlined.Layers
@@ -60,10 +55,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.domain.ui.UiPreferences
@@ -337,91 +334,84 @@ fun LibraryBottomActionMenu(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             val uiPreferences = remember { Injekt.get<UiPreferences>() }
-            val listMode by uiPreferences.libraryActionsAsList().collectAsState()
-            if (listMode) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(
-                            WindowInsets.navigationBars
-                                .only(WindowInsetsSides.Bottom),
-                        ),
-                ) {
-                    val maxListHeight = maxHeight * 0.6f
-                    LibraryActionList(
+            val compactActions by uiPreferences.libraryActionsAsList().collectAsState()
+            val scope = rememberCoroutineScope()
+            val haptic = LocalHapticFeedback.current
+            val confirm = remember { mutableStateListOf(false, false, false, false, false) }
+            var resetJob: Job? = remember { null }
+            val onLongClickItem: (Int) -> Unit = { toConfirmIndex ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                confirm.indices.forEach { i -> confirm[i] = i == toConfirmIndex }
+                resetJob?.cancel()
+                resetJob = scope.launch {
+                    delay(1.seconds)
+                    if (isActive) confirm[toConfirmIndex] = false
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .only(WindowInsetsSides.Bottom),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            ) {
+                if (compactActions) {
+                    LibraryExtraActionsBox(
                         pinned = pinned,
                         grouped = grouped,
                         hasGroupCover = hasGroupCover,
-                        isManga = isManga,
                         onPinClicked = onPinClicked,
                         onUngroupClicked = onUngroupClicked,
                         onGroupIntoSeriesClicked = onGroupIntoSeriesClicked,
                         onSetGroupCoverClicked = onSetGroupCoverClicked,
                         onRemoveGroupCoverClicked = onRemoveGroupCoverClicked,
                         onChangeCategoryClicked = onChangeCategoryClicked,
-                        onMarkAsViewedClicked = onMarkAsViewedClicked,
-                        onMarkAsUnviewedClicked = onMarkAsUnviewedClicked,
-                        onDownloadClicked = onDownloadClicked,
-                        onDeleteClicked = onDeleteClicked,
-                        modifier = Modifier
-                            .heightIn(max = maxListHeight)
-                            .verticalScroll(rememberScrollState()),
                     )
-                }
-            } else {
-                val scope = rememberCoroutineScope()
-                val haptic = LocalHapticFeedback.current
-                val confirm = remember { mutableStateListOf(false, false, false, false, false) }
-                var resetJob: Job? = remember { null }
-                val onLongClickItem: (Int) -> Unit = { toConfirmIndex ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    confirm.indices.forEach { i -> confirm[i] = i == toConfirmIndex }
-                    resetJob?.cancel()
-                    resetJob = scope.launch {
-                        delay(1.seconds)
-                        if (isActive) confirm[toConfirmIndex] = false
-                    }
                 }
                 Row(
-                    modifier = Modifier
-                        .windowInsetsPadding(
-                            WindowInsets.navigationBars
-                                .only(WindowInsetsSides.Bottom),
-                        )
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
-                        title = stringResource(if (pinned) MR.strings.action_unpin else MR.strings.action_pin),
-                        icon = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        toConfirm = false,
-                        onLongClick = onPinClicked,
-                        onClick = onPinClicked,
-                    )
-                    Button(
-                        title = stringResource(
-                            if (grouped) MR.strings.action_ungroup else MR.strings.action_group_into_series,
-                        ),
-                        icon = if (grouped) Icons.Outlined.LayersClear else Icons.Outlined.Layers,
-                        toConfirm = false,
-                        onLongClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
-                        onClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
-                    )
-                    if (onSetGroupCoverClicked != null) {
+                    if (!compactActions) {
                         Button(
-                            title = stringResource(MR.strings.action_group_cover),
-                            icon = Icons.Outlined.Image,
+                            title = stringResource(if (pinned) MR.strings.action_unpin else MR.strings.action_pin),
+                            icon = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                             toConfirm = false,
-                            onLongClick = if (hasGroupCover) onRemoveGroupCoverClicked else onSetGroupCoverClicked,
-                            onClick = onSetGroupCoverClicked,
+                            onLongClick = onPinClicked,
+                            onClick = onPinClicked,
+                        )
+                        Button(
+                            title = stringResource(
+                                if (grouped) MR.strings.action_ungroup else MR.strings.action_group_into_series,
+                            ),
+                            icon = if (grouped) Icons.Outlined.LayersClear else Icons.Outlined.Layers,
+                            toConfirm = false,
+                            onLongClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
+                            onClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
+                        )
+                        if (onSetGroupCoverClicked != null) {
+                            Button(
+                                title = stringResource(MR.strings.action_group_cover),
+                                icon = Icons.Outlined.Image,
+                                toConfirm = false,
+                                onLongClick = if (hasGroupCover) {
+                                    onRemoveGroupCoverClicked
+                                } else {
+                                    onSetGroupCoverClicked
+                                },
+                                onClick = onSetGroupCoverClicked,
+                            )
+                        }
+                        Button(
+                            title = stringResource(MR.strings.action_move_category),
+                            icon = Icons.AutoMirrored.Outlined.Label,
+                            toConfirm = confirm[0],
+                            onLongClick = { onLongClickItem(0) },
+                            onClick = onChangeCategoryClicked,
                         )
                     }
-                    Button(
-                        title = stringResource(MR.strings.action_move_category),
-                        icon = Icons.AutoMirrored.Outlined.Label,
-                        toConfirm = confirm[0],
-                        onLongClick = { onLongClickItem(0) },
-                        onClick = onChangeCategoryClicked,
-                    )
                     val viewed = if (isManga) MR.strings.action_mark_as_read else AYMR.strings.action_mark_as_seen
                     Button(
                         title = stringResource(viewed),
@@ -469,126 +459,93 @@ fun LibraryBottomActionMenu(
     }
 }
 
-/** Vertical list variant of the library actions, chosen in Appearance. */
+/** Small box with the extra library actions, shown above the horizontal action bar. */
 @Composable
-private fun LibraryActionList(
+private fun LibraryExtraActionsBox(
     pinned: Boolean,
     grouped: Boolean,
     hasGroupCover: Boolean,
-    isManga: Boolean,
     onPinClicked: () -> Unit,
     onUngroupClicked: () -> Unit,
     onGroupIntoSeriesClicked: () -> Unit,
     onSetGroupCoverClicked: (() -> Unit)?,
     onRemoveGroupCoverClicked: () -> Unit,
     onChangeCategoryClicked: () -> Unit,
-    onMarkAsViewedClicked: () -> Unit,
-    onMarkAsUnviewedClicked: () -> Unit,
-    onDownloadClicked: ((DownloadAction) -> Unit)?,
-    onDeleteClicked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = MaterialTheme.padding.small,
-                vertical = MaterialTheme.padding.small,
-            ),
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        LibraryActionRow(
-            title = stringResource(if (pinned) MR.strings.action_unpin else MR.strings.action_pin),
-            icon = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-            onClick = onPinClicked,
-            onLongClick = onPinClicked,
-        )
-        LibraryActionRow(
-            title = stringResource(
-                if (grouped) MR.strings.action_ungroup else MR.strings.action_group_into_series,
-            ),
-            icon = if (grouped) Icons.Outlined.LayersClear else Icons.Outlined.Layers,
-            onClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
-            onLongClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
-        )
-        if (onSetGroupCoverClicked != null) {
-            LibraryActionRow(
-                title = stringResource(MR.strings.action_group_cover),
-                icon = Icons.Outlined.Image,
-                onClick = onSetGroupCoverClicked,
-                onLongClick = if (hasGroupCover) onRemoveGroupCoverClicked else onSetGroupCoverClicked,
+        FlowRow(
+            modifier = Modifier.padding(MaterialTheme.padding.small),
+            maxItemsInEachRow = 2,
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+        ) {
+            LibraryCompactAction(
+                title = stringResource(if (pinned) MR.strings.action_unpin else MR.strings.action_pin),
+                icon = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                onClick = onPinClicked,
+                onLongClick = onPinClicked,
             )
-        }
-        if (hasGroupCover) {
-            LibraryActionRow(
-                title = stringResource(MR.strings.action_remove_group_cover),
-                icon = Icons.Outlined.HideImage,
-                onClick = onRemoveGroupCoverClicked,
+            LibraryCompactAction(
+                title = stringResource(
+                    if (grouped) MR.strings.action_ungroup else MR.strings.action_group_into_series,
+                ),
+                icon = if (grouped) Icons.Outlined.LayersClear else Icons.Outlined.Layers,
+                onClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
+                onLongClick = if (grouped) onUngroupClicked else onGroupIntoSeriesClicked,
             )
-        }
-        LibraryActionRow(
-            title = stringResource(MR.strings.action_move_category),
-            icon = Icons.AutoMirrored.Outlined.Label,
-            onClick = onChangeCategoryClicked,
-        )
-        LibraryActionRow(
-            title = stringResource(if (isManga) MR.strings.action_mark_as_read else AYMR.strings.action_mark_as_seen),
-            icon = Icons.Outlined.DoneAll,
-            onClick = onMarkAsViewedClicked,
-        )
-        LibraryActionRow(
-            title = stringResource(
-                if (isManga) MR.strings.action_mark_as_unread else AYMR.strings.action_mark_as_unseen,
-            ),
-            icon = Icons.Outlined.RemoveDone,
-            onClick = onMarkAsUnviewedClicked,
-        )
-        if (onDownloadClicked != null) {
-            var downloadExpanded by remember { mutableStateOf(false) }
-            Box {
-                LibraryActionRow(
-                    title = stringResource(MR.strings.action_download),
-                    icon = Icons.Outlined.Download,
-                    onClick = { downloadExpanded = true },
-                )
-                EntryDownloadDropdownMenu(
-                    expanded = downloadExpanded,
-                    onDismissRequest = { downloadExpanded = false },
-                    onDownloadClicked = onDownloadClicked,
-                    isManga = isManga,
+            if (onSetGroupCoverClicked != null) {
+                LibraryCompactAction(
+                    title = stringResource(MR.strings.action_group_cover),
+                    icon = Icons.Outlined.Image,
+                    onClick = onSetGroupCoverClicked,
+                    onLongClick = if (hasGroupCover) onRemoveGroupCoverClicked else onSetGroupCoverClicked,
                 )
             }
+            LibraryCompactAction(
+                title = stringResource(MR.strings.action_move_category),
+                icon = Icons.AutoMirrored.Outlined.Label,
+                onClick = onChangeCategoryClicked,
+            )
         }
-        LibraryActionRow(
-            title = stringResource(MR.strings.action_delete),
-            icon = Icons.Outlined.Delete,
-            onClick = onDeleteClicked,
-        )
     }
 }
 
 @Composable
-private fun LibraryActionRow(
+private fun LibraryCompactAction(
     title: String,
     icon: ImageVector,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
+    Column(
+        modifier = modifier
             .minimumInteractiveComponentSize()
+            .clip(MaterialTheme.shapes.small)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
             .padding(
-                horizontal = MaterialTheme.padding.medium,
-                vertical = MaterialTheme.padding.mediumSmall,
+                horizontal = MaterialTheme.padding.small,
+                vertical = MaterialTheme.padding.extraSmall,
             ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.medium),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {
         Icon(imageVector = icon, contentDescription = null)
-        Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

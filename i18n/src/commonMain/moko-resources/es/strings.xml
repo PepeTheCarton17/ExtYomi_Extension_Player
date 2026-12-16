@@ -520,6 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_80_1">Biblioteca: con las acciones extra compactas activadas, anclar, agrupar en serie, portada del grupo y asignar categorías aparecen ahora en un recuadro pequeño sobre la barra, mientras que marcar como leído/no leído, descargar y eliminar siguen en la línea horizontal como antes.</string>
     <string name="changelog_0_3_79_1">Repositorios: los repositorios de novelas ya no aparecen en los repositorios de manga. Sus huellas de confianza se guardan por separado y las entradas antiguas duplicadas se limpian automáticamente.</string>
     <string name="changelog_0_3_79_2">Subtítulos: la lista de fuentes del reproductor ahora incluye las fuentes importadas o descargadas en el lector de novelas. Ajustes &gt; Reproductor &gt; Subtítulos incluye ahora un gestor de fuentes de subtítulos para importar, descargar y borrar fuentes.</string>
     <string name="changelog_0_3_79_3">Subtítulos: nueva opción de subtítulos automáticos. Actívala globalmente en Ajustes &gt; Reproductor &gt; Subtítulos o sobrescríbela para una sola serie desde los ajustes de esa serie. Cuando un episodio no tiene pistas de subtítulos, se añade automáticamente el mejor resultado de OpenSubtitles.</string>

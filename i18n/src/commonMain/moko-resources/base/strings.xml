@@ -902,6 +902,7 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_80_1">Library: with compact extra actions enabled, pin, group into series, group cover and set categories now appear in a small box above the bar, while mark as read/unread, download and delete stay in the horizontal line as before.</string>
     <string name="changelog_0_3_79_1">Repositories: novel repositories no longer appear in Manga repositories. Their trust fingerprints are now stored separately and old mirrored entries are cleaned automatically.</string>
     <string name="changelog_0_3_79_2">Subtitles: the player font list now includes the fonts you imported or downloaded in the novel reader. Settings &gt; Player &gt; Subtitles now has a subtitle font manager to import, download and delete fonts.</string>
     <string name="changelog_0_3_79_3">Subtitles: new automatic subtitles option. Enable it globally in Settings &gt; Player &gt; Subtitles or override it for a single series from that series&apos; settings. When an episode has no subtitle tracks, the best OpenSubtitles result is added automatically.</string>
