@@ -14,8 +14,10 @@ import eu.kanade.presentation.library.components.FolderBadge
 import eu.kanade.presentation.library.components.FolderCover
 import eu.kanade.presentation.library.components.GlobalSearchItem
 import eu.kanade.presentation.library.components.LanguageBadge
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.presentation.library.components.PinnedBadge
 import eu.kanade.presentation.library.components.UnviewedBadge
+import eu.kanade.presentation.library.components.librarySelectionAnchor
 import eu.kanade.tachiyomi.ui.library.manga.MangaLibraryItem
 import tachiyomi.domain.entries.manga.model.MangaCover
 import tachiyomi.domain.library.manga.LibraryManga
@@ -29,6 +31,7 @@ internal fun MangaLibraryList(
     containerHeight: Int,
     contentPadding: PaddingValues,
     selection: List<LibraryManga>,
+    selectionAnchor: LibrarySelectionAnchorState? = null,
     onClick: (LibraryManga) -> Unit,
     onLongClick: (LibraryManga) -> Unit,
     onClickContinueReading: ((LibraryManga) -> Unit)?,
@@ -76,6 +79,7 @@ internal fun MangaLibraryList(
             }
             val manga = libraryItem.libraryManga.manga
             EntryListItem(
+                modifier = Modifier.librarySelectionAnchor(selectionAnchor, libraryItem.libraryManga.id),
                 isSelected = selection.fastAny { it.id == libraryItem.libraryManga.id },
                 title = manga.title,
                 coverData = MangaCover(

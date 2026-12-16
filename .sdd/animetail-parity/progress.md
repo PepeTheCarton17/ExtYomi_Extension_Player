@@ -222,6 +222,22 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Se retira el permiso privilegiado UPDATE_PACKAGES_WITHOUT_USER_ACTION del manifest; no era
   utilizable por una app normal y solo anadia avisos de instalacion.
 
+## 0.3.81 - Recuadro de acciones extra junto a la ultima entrada seleccionada
+
+- El recuadro con anclar, agrupar/desagrupar en serie, portada del grupo y asignar
+  categorias ya no vive en la barra horizontal inferior ni la agranda: es un `Popup`
+  independiente (`LibrarySelectionActionsPopup`) anclado a la ultima entrada seleccionada.
+  Se coloca debajo de ella si cabe, si no a su derecha o izquierda, y como ultimo recurso
+  encima; evita tapar la barra inferior midiendo su borde superior.
+- `LibrarySelectionAnchorState` + `Modifier.librarySelectionAnchor` registran la ultima
+  entrada seleccionada (click, rango, seleccionar todo/invertir con fallback a la ultima de
+  la seleccion) y los limites en ventana de su item en las rejillas y lista de manga,
+  novela y anime (los tres modos de visualizacion). Si el item sale de pantalla el recuadro
+  se oculta hasta que vuelve a estar visible.
+- La barra inferior conserva en linea horizontal marcar como leido/no leido, descargar y
+  eliminar; en modo normal sigue mostrando todas las acciones como antes. Solo compilacion
+  y APKs; sin pruebas en la app por indicacion del usuario.
+
 ## 0.3.80 - Acciones extra de biblioteca en recuadro compacto
 
 - Corregido el modo de acciones de biblioteca: ya no muestra todas las acciones como una

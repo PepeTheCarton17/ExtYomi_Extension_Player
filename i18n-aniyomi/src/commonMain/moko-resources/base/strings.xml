@@ -870,7 +870,7 @@
     <string name="pref_explore_group_media">Group by type</string>
     <string name="pref_explore_group_media_summary">Sources, extensions and migrate share one tab each, swiping between anime, manga and novels</string>
     <string name="pref_library_actions_as_list">Compact library extra actions</string>
-    <string name="pref_library_actions_as_list_summary">Shows pin, group into series and set categories in a small box above the horizontal action bar</string>
+    <string name="pref_library_actions_as_list_summary">Shows pin, group into series and set categories in a small floating box next to or below the last selected entry</string>
     <string name="home_feed_carousel_rows">Carousel rows</string>
     <string name="home_feed_carousel_rows_summary">Peeking cards that slide as a carousel; turn off for the classic row</string>
     <string name="pref_category_explore">Explore</string>

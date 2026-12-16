@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.presentation.library.components.GlobalSearchItem
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.tachiyomi.ui.library.anime.AnimeLibraryItem
 import tachiyomi.domain.library.anime.LibraryAnime
 import tachiyomi.domain.library.model.LibraryDisplayMode
@@ -34,6 +35,7 @@ fun AnimeLibraryPager(
     contentPadding: PaddingValues,
     hasActiveFilters: Boolean,
     selectedAnime: List<LibraryAnime>,
+    selectionAnchor: LibrarySelectionAnchorState? = null,
     searchQuery: String?,
     onGlobalSearchClicked: () -> Unit,
     getDisplayMode: (Int) -> PreferenceMutableState<LibraryDisplayMode>,
@@ -85,6 +87,7 @@ fun AnimeLibraryPager(
                         containerHeight = containerHeightPx,
                         contentPadding = contentPadding,
                         selection = selectedAnime,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickAnime,
                         onClickContinueWatching = onClickContinueWatching,
                         onOpenFolder = onOpenFolder,
@@ -101,6 +104,7 @@ fun AnimeLibraryPager(
                         columns = columns,
                         contentPadding = contentPadding,
                         selection = selectedAnime,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickAnime,
                         onLongClick = onLongClickAnime,
                         onClickContinueWatching = onClickContinueWatching,
@@ -120,6 +124,7 @@ fun AnimeLibraryPager(
                         columns = columns,
                         contentPadding = contentPadding,
                         selection = selectedAnime,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickAnime,
                         onClickContinueWatching = onClickContinueWatching,
                         onOpenFolder = onOpenFolder,

@@ -24,6 +24,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -39,10 +41,12 @@ import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.entries.components.LibraryBottomActionMenu
+import eu.kanade.presentation.entries.components.LibrarySelectionActionsPopup
 import eu.kanade.presentation.library.DeleteLibraryEntryDialog
 import eu.kanade.presentation.library.anime.AnimeLibraryContent
 import eu.kanade.presentation.library.anime.AnimeLibrarySettingsDialog
 import eu.kanade.presentation.library.components.FolderActionsDialog
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.presentation.library.components.LibraryToolbar
 import eu.kanade.presentation.library.components.RenameFolderDialog
 import eu.kanade.presentation.library.components.SeriesGroupDialog
@@ -80,6 +84,7 @@ import tachiyomi.presentation.core.screens.EmptyScreenAction
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.entries.anime.isLocal
 import uy.kohesive.injekt.injectLazy
+import kotlin.math.roundToInt
 
 data object AnimeLibraryTab : Tab {
 
@@ -116,6 +121,8 @@ data object AnimeLibraryTab : Tab {
         val state by screenModel.state.collectAsState()
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val selectionAnchorState = remember { LibrarySelectionAnchorState() }
+        var bottomBarTop by remember { mutableStateOf<Int?>(null) }
 
         // Custom cover picker for a selected series group.
         var pendingCoverSeries by remember { mutableStateOf<String?>(null) }
@@ -196,6 +203,43 @@ data object AnimeLibraryTab : Tab {
             }
         } else {
             null
+        }
+
+        val onToggleSelection: (LibraryAnime) -> Unit = { anime ->
+            val wasSelected = state.selection.any { it.id == anime.id }
+            screenModel.toggleSelection(anime)
+            if (!wasSelected) {
+                selectionAnchorState.anchor(anime.id)
+            }
+        }
+        val onToggleRangeSelection: (LibraryAnime) -> Unit = { anime ->
+            screenModel.toggleRangeSelection(anime)
+            selectionAnchorState.anchor(anime.id)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        val pinnedSelection = state.selection.isNotEmpty() &&
+            state.selection.fastAll { it.id.toString() in state.pinnedIds }
+        val groupedSelection = state.selection.isNotEmpty() &&
+            state.selection.fastAll { it.id in state.seriesIds }
+        val hasGroupCoverSelection = screenModel.selectionHasSeriesCover()
+        val onSetGroupCoverClicked: (() -> Unit)? = screenModel.selectedSingleSeriesName()?.let { name ->
+            {
+                pendingCoverSeries = name
+                groupCoverPicker.launch("image/*")
+            }
+        }
+        val onRemoveGroupCoverClicked: () -> Unit = {
+            screenModel.selectedSingleSeriesName()?.let(screenModel::removeSeriesCover)
+        }
+
+        LaunchedEffect(state.selection) {
+            val anchorId = selectionAnchorState.anchorId
+            when {
+                state.selection.isEmpty() -> selectionAnchorState.clear()
+                anchorId == null || state.selection.none { it.id == anchorId } -> {
+                    selectionAnchorState.anchor(state.selection.last().id)
+                }
+            }
         }
 
         Scaffold(
@@ -289,6 +333,9 @@ data object AnimeLibraryTab : Tab {
             },
             bottomBar = {
                 LibraryBottomActionMenu(
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        bottomBarTop = coordinates.boundsInWindow().top.roundToInt()
+                    },
                     visible = state.selectionMode,
                     onChangeCategoryClicked = screenModel::openChangeCategoryDialog,
                     onMarkAsViewedClicked = { screenModel.markSeenSelection(true) },
@@ -299,20 +346,11 @@ data object AnimeLibraryTab : Tab {
                     onPinClicked = screenModel::togglePinSelection,
                     onGroupIntoSeriesClicked = screenModel::openGroupIntoSeriesDialog,
                     onUngroupClicked = screenModel::ungroupSelection,
-                    onSetGroupCoverClicked = screenModel.selectedSingleSeriesName()?.let { name ->
-                        {
-                            pendingCoverSeries = name
-                            groupCoverPicker.launch("image/*")
-                        }
-                    },
-                    onRemoveGroupCoverClicked = {
-                        screenModel.selectedSingleSeriesName()?.let(screenModel::removeSeriesCover)
-                    },
-                    pinned = state.selection.isNotEmpty() &&
-                        state.selection.fastAll { it.id.toString() in state.pinnedIds },
-                    grouped = state.selection.isNotEmpty() &&
-                        state.selection.fastAll { it.id in state.seriesIds },
-                    hasGroupCover = screenModel.selectionHasSeriesCover(),
+                    onSetGroupCoverClicked = onSetGroupCoverClicked,
+                    onRemoveGroupCoverClicked = onRemoveGroupCoverClicked,
+                    pinned = pinnedSelection,
+                    grouped = groupedSelection,
+                    hasGroupCover = hasGroupCoverSelection,
                     isManga = false,
                 )
             },
@@ -328,6 +366,7 @@ data object AnimeLibraryTab : Tab {
                         categories = listOf(folderCategory),
                         searchQuery = null,
                         selection = state.selection,
+                        selectionAnchor = selectionAnchorState,
                         contentPadding = contentPadding,
                         currentPage = { 0 },
                         hasActiveFilters = false,
@@ -337,11 +376,8 @@ data object AnimeLibraryTab : Tab {
                         onOpenFolder = {},
                         onFolderLongClick = {},
                         onContinueWatchingClicked = onContinueWatching,
-                        onToggleSelection = screenModel::toggleSelection,
-                        onToggleRangeSelection = {
-                            screenModel.toggleRangeSelection(it)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
+                        onToggleSelection = onToggleSelection,
+                        onToggleRangeSelection = onToggleRangeSelection,
                         onRefresh = { false },
                         onGlobalSearchClicked = {},
                         getNumberOfAnimeForCategory = { null },
@@ -370,6 +406,7 @@ data object AnimeLibraryTab : Tab {
                         categories = state.categories,
                         searchQuery = state.searchQuery,
                         selection = state.selection,
+                        selectionAnchor = selectionAnchorState,
                         contentPadding = contentPadding,
                         currentPage = { screenModel.activeCategoryIndex },
                         hasActiveFilters = state.hasActiveFilters,
@@ -381,11 +418,8 @@ data object AnimeLibraryTab : Tab {
                         onOpenFolder = screenModel::openFolder,
                         onFolderLongClick = screenModel::showFolderActionsDialog,
                         onContinueWatchingClicked = onContinueWatching,
-                        onToggleSelection = screenModel::toggleSelection,
-                        onToggleRangeSelection = {
-                            screenModel.toggleRangeSelection(it)
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
+                        onToggleSelection = onToggleSelection,
+                        onToggleRangeSelection = onToggleRangeSelection,
                         onRefresh = onClickRefresh,
                         onGlobalSearchClicked = {
                             navigator.push(
@@ -403,6 +437,21 @@ data object AnimeLibraryTab : Tab {
                 }
             }
         }
+
+        LibrarySelectionActionsPopup(
+            visible = state.selectionMode && state.dialog == null,
+            anchorState = selectionAnchorState,
+            bottomBarTop = bottomBarTop,
+            pinned = pinnedSelection,
+            grouped = groupedSelection,
+            hasGroupCover = hasGroupCoverSelection,
+            onPinClicked = screenModel::togglePinSelection,
+            onUngroupClicked = screenModel::ungroupSelection,
+            onGroupIntoSeriesClicked = screenModel::openGroupIntoSeriesDialog,
+            onSetGroupCoverClicked = onSetGroupCoverClicked,
+            onRemoveGroupCoverClicked = onRemoveGroupCoverClicked,
+            onChangeCategoryClicked = screenModel::openChangeCategoryDialog,
+        )
 
         val onDismissRequest = screenModel::closeDialog
         when (val dialog = state.dialog) {

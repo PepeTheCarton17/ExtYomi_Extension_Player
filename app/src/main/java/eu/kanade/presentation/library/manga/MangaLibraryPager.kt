@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import eu.kanade.core.preference.PreferenceMutableState
 import eu.kanade.presentation.library.components.GlobalSearchItem
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.tachiyomi.ui.library.manga.MangaLibraryItem
 import tachiyomi.domain.library.manga.LibraryManga
 import tachiyomi.domain.library.model.LibraryDisplayMode
@@ -34,6 +35,7 @@ fun MangaLibraryPager(
     contentPadding: PaddingValues,
     hasActiveFilters: Boolean,
     selectedManga: List<LibraryManga>,
+    selectionAnchor: LibrarySelectionAnchorState? = null,
     searchQuery: String?,
     onGlobalSearchClicked: () -> Unit,
     getDisplayMode: (Int) -> PreferenceMutableState<LibraryDisplayMode>,
@@ -85,6 +87,7 @@ fun MangaLibraryPager(
                         containerHeight = containerHeightPx,
                         contentPadding = contentPadding,
                         selection = selectedManga,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickManga,
                         onLongClick = onLongClickManga,
                         onClickContinueReading = onClickContinueReading,
@@ -101,6 +104,7 @@ fun MangaLibraryPager(
                         columns = columns,
                         contentPadding = contentPadding,
                         selection = selectedManga,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickManga,
                         onLongClick = onLongClickManga,
                         onClickContinueReading = onClickContinueReading,
@@ -120,6 +124,7 @@ fun MangaLibraryPager(
                         columns = columns,
                         contentPadding = contentPadding,
                         selection = selectedManga,
+                        selectionAnchor = selectionAnchor,
                         onClick = onClickManga,
                         onLongClick = onLongClickManga,
                         onClickContinueReading = onClickContinueReading,

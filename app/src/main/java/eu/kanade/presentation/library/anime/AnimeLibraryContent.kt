@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import eu.kanade.core.preference.PreferenceMutableState
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.presentation.library.components.LibraryTabs
 import eu.kanade.tachiyomi.ui.library.LocalUnifiedLibraryEdges
 import eu.kanade.tachiyomi.ui.library.anime.AnimeLibraryItem
@@ -32,6 +33,7 @@ fun AnimeLibraryContent(
     categories: List<Category>,
     searchQuery: String?,
     selection: List<LibraryAnime>,
+    selectionAnchor: LibrarySelectionAnchorState? = null,
     contentPadding: PaddingValues,
     currentPage: () -> Int,
     hasActiveFilters: Boolean,
@@ -112,6 +114,7 @@ fun AnimeLibraryContent(
                 contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
                 hasActiveFilters = hasActiveFilters,
                 selectedAnime = selection,
+                selectionAnchor = selectionAnchor,
                 searchQuery = searchQuery,
                 onGlobalSearchClicked = onGlobalSearchClicked,
                 getDisplayMode = getDisplayMode,

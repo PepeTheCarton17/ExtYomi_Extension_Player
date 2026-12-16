@@ -12,9 +12,11 @@ import eu.kanade.presentation.library.components.FolderBadge
 import eu.kanade.presentation.library.components.FolderCover
 import eu.kanade.presentation.library.components.LanguageBadge
 import eu.kanade.presentation.library.components.LazyLibraryGrid
+import eu.kanade.presentation.library.components.LibrarySelectionAnchorState
 import eu.kanade.presentation.library.components.PinnedBadge
 import eu.kanade.presentation.library.components.UnviewedBadge
 import eu.kanade.presentation.library.components.globalSearchItem
+import eu.kanade.presentation.library.components.librarySelectionAnchor
 import eu.kanade.tachiyomi.ui.library.anime.AnimeLibraryItem
 import tachiyomi.domain.entries.anime.model.AnimeCover
 import tachiyomi.domain.library.anime.LibraryAnime
@@ -25,6 +27,7 @@ internal fun AnimeLibraryComfortableGrid(
     columns: Int,
     contentPadding: PaddingValues,
     selection: List<LibraryAnime>,
+    selectionAnchor: LibrarySelectionAnchorState? = null,
     onClick: (LibraryAnime) -> Unit,
     onLongClick: (LibraryAnime) -> Unit,
     onClickContinueWatching: ((LibraryAnime) -> Unit)?,
@@ -63,6 +66,7 @@ internal fun AnimeLibraryComfortableGrid(
             }
             val anime = libraryItem.libraryAnime.anime
             EntryComfortableGridItem(
+                modifier = Modifier.librarySelectionAnchor(selectionAnchor, libraryItem.libraryAnime.id),
                 isSelected = selection.fastAny { it.id == libraryItem.libraryAnime.id },
                 title = anime.title,
                 coverData = AnimeCover(
