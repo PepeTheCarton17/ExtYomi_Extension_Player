@@ -70,7 +70,7 @@ interface AnimeCatalogueSource : AnimeSource {
         anime: SAnime,
         exceptionHandler: (Throwable) -> Unit,
         pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
-    ): Unit {
+    ) {
     }
 
     suspend fun getRelatedAnimeListByExtension(
