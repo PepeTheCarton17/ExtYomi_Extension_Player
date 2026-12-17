@@ -61,21 +61,19 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
         searchEnabled = true,
         // Scope the language filter to novel extensions.
         novelOnly = true,
-        extraInstalledContent = {
+        extraInstalledContent = { withHeader ->
             // Read the delegated state inside the lambda so installing/uninstalling a plugin
             // updates the merged Installed section without restarting the app.
             val filteredState = pluginState.copy(query = extensionState.searchQuery.orEmpty())
             NovelInstalledPluginsExtensionsSection(
                 state = filteredState,
+                withHeader = withHeader,
                 onUpdate = pluginModel::update,
                 onUninstall = pluginModel::uninstall,
                 onToggleEnabled = pluginModel::setEnabled,
                 hasUpdate = pluginModel::hasUpdate,
                 isEnabled = pluginModel::isEnabled,
             )
-        },
-        hasExtraInstalledContent = {
-            pluginState.copy(query = extensionState.searchQuery.orEmpty()).installed().isNotEmpty()
         },
         extraContent = {
             NovelPluginsExtensionsSection(

@@ -43,6 +43,7 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.browse.BaseBrowseItem
+import eu.kanade.presentation.browse.manga.ExtensionHeader
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.rememberResourceBitmapPainter
@@ -308,6 +309,7 @@ private fun repositoryLabel(url: String): String {
 @Composable
 internal fun NovelInstalledPluginsExtensionsSection(
     state: NovelJsPluginsScreenModel.State,
+    withHeader: Boolean,
     onUpdate: (NovelPluginDescriptor) -> Unit,
     onUninstall: (InstalledNovelPlugin) -> Unit,
     onToggleEnabled: (InstalledNovelPlugin, Boolean) -> Unit,
@@ -321,6 +323,9 @@ internal fun NovelInstalledPluginsExtensionsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
     ) {
+        if (withHeader) {
+            ExtensionHeader(textRes = MR.strings.ext_installed)
+        }
         installed.forEach { plugin ->
             InstalledPluginRow(
                 plugin = plugin,
