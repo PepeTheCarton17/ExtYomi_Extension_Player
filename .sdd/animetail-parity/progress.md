@@ -252,6 +252,18 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.88 - Carrusel sin esperar pistas externas y subtitulos sin auto-seleccion
+
+- En emulador 0.3.87 el video precargado abria `file-loaded` ~0.4 s despues de `Loading video`
+  (cache hit), pero el spinner seguia hasta 2-7 s porque `setupTracks` agregaba todas las pistas
+  externas del DASH de Shorts (hasta 9 audios y 8 subtitulos por video) y `onFinishLoadingTracks`
+  esperaba a que mpv las abriera.
+- `PlayerActivity.setupTracks`: en modo carrusel pone `sid=no`, agrega solo la primera pista de
+  audio con `select` y llama `onCarouselTracksReady` (sin esperar pistas externas ni subtitulos).
+- `PlayerViewModel.onFinishLoadingTracks`: si no hay pista de subtitulos recordada/preferida que
+  coincida, deja `sid=-1` en vez de elegir la primera pista arbitraria; si estaban desactivadas
+  siguen desactivadas. Logs de precarga de `CarouselPrefetcher` subidos a INFO.
+
 ## 0.3.87 - Precarga de los siguientes videos del carrusel
 
 - `CarouselPrefetcher` resuelve hosters/videos del mismo hoster que elegiria la reproduccion

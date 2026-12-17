@@ -94,7 +94,7 @@ internal class CarouselPrefetcher(
                 } ?: continue
                 if (resolved.usesHttpServer() || isUncacheableUrl(resolved.videoUrl)) continue
                 if (proxy == null) {
-                    logcat(LogPriority.DEBUG) {
+                    logcat(LogPriority.INFO) {
                         "Carousel preload ready (metadata only): ${item.feedItemId} -> ${state.name}/${resolved.videoTitle}"
                     }
                     return true
@@ -114,7 +114,7 @@ internal class CarouselPrefetcher(
                     false
                 }
                 if (started) {
-                    logcat(LogPriority.DEBUG) {
+                    logcat(LogPriority.INFO) {
                         "Carousel preload ready: ${item.feedItemId} -> ${state.name}/${resolved.videoTitle}"
                     }
                     return true

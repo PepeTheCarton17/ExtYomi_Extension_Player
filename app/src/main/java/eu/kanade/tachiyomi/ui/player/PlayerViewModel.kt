@@ -659,16 +659,21 @@ class PlayerViewModel @JvmOverloads constructor(
      */
     fun onFinishLoadingTracks() {
         val remembered = rememberedTracks()
-        if (remembered.subtitle?.off == true && subtitleTracks.value.isNotEmpty()) {
+        if (remembered.subtitle?.off == true) {
             activity.player.sid = -1
             activity.player.secondarySid = -1
             updateSubtitle(-1, -1)
         } else {
             val preferredSubtitle = remembered.subtitle?.findIn(subtitleTracks.value)
                 ?: trackSelect.getPreferredTrackIndex(subtitleTracks.value)
-            (preferredSubtitle ?: subtitleTracks.value.firstOrNull())?.let {
-                activity.player.sid = it.id
+            if (preferredSubtitle != null) {
+                activity.player.sid = preferredSubtitle.id
                 activity.player.secondarySid = -1
+            } else {
+                // No requested/remembered language matched: don't auto-pick an arbitrary track.
+                activity.player.sid = -1
+                activity.player.secondarySid = -1
+                updateSubtitle(-1, -1)
             }
         }
 
@@ -693,6 +698,17 @@ class PlayerViewModel @JvmOverloads constructor(
         updateIsLoadingEpisode(false)
         setPausedState()
         maybeAutoDownloadSubtitle()
+    }
+
+    /**
+     * Carousel mode adds only its first audio track and no external subtitle tracks, so the
+     * loading spinner can clear as soon as the video file is loaded instead of waiting for a
+     * long list of alternate tracks to open.
+     */
+    fun onCarouselTracksReady() {
+        isLoadingTracks.update { _ -> true }
+        updateIsLoadingEpisode(false)
+        setPausedState()
     }
 
     /** The tracks last picked in this source, unless remembering them is turned off. */

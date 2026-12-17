@@ -1599,6 +1599,19 @@ class PlayerActivity : BaseActivity() {
         val audioTracks = viewModel.currentVideo.value?.audioTracks?.takeIf { it.isNotEmpty() }
         val subtitleTracks = viewModel.currentVideo.value?.subtitleTracks?.takeIf { it.isNotEmpty() }
 
+        if (viewModel.isCarouselMode.value) {
+            // Shorts/DASH streams can list many alternative audio and subtitle tracks (several
+            // languages each). Waiting for all of them to be added kept the carousel loading
+            // spinner up for seconds even after the video was buffered; select the first audio
+            // track right away and let the show start without external subtitle tracks.
+            executeMPVCommand(arrayOf("set", "sid", "no"))
+            audioTracks?.firstOrNull()?.let { audio ->
+                executeMPVCommand(arrayOf("audio-add", audio.url, "select", audio.lang))
+            }
+            viewModel.onCarouselTracksReady()
+            return
+        }
+
         // If no external audio or subtitle tracks are present, loadTracks() won't be
         // called and we need to call onFinishLoadingTracks() manually
         if (audioTracks == null && subtitleTracks == null) {
