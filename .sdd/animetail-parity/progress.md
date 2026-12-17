@@ -256,12 +256,16 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 
 - Descargas: `AnimeDownloader` fallaba en `getDuration`/FFmpeg con el OpenSSL de ffmpeg-kit-next
   (sin tienda de certificados de Android) al abrir cualquier URL HTTPS. `FfmpegTls` arma un bundle
-  PEM con los certificados del sistema y se pasa `-ca_file` a ffprobe/ffmpeg (con reintento
-  `-tls_verify 0` si el host falla). `getDuration` ya no aborta la descarga, `-v error` y mensajes
-  de error reales en el notificador; si fallan pistas externas se reintenta solo con el video;
-  `HosterLoader.getVideoForDownload` evita los placeholders `solo audio` y lee la resolucion del
-  titulo. INbox 14.40: relé con LRU de 4096 entradas (antes `entries.clear()` a las 64) y subtitulos
-  locales por OkHttp.
+  PEM con los certificados del sistema que se pasa con `-ca_file` a ffprobe/ffmpeg (con reintento
+  `-tls_verify 0` si el host falla), pero el demuxer HLS no propaga opciones TLS a los hijos
+  (`init-v1.mp4`, `seg-*.m4s`) y `SSL_CERT_FILE` tampoco surte efecto en el OpenSSL embebido. La
+  descarga ahora reescribe video, audio y subtitulos remotos a traves de `VideoCacheProxy` local
+  (OkHttp si confia en el almacen de Android; sin cache), asi FFmpeg solo consume HTTP local.
+  `getDuration` ya no aborta la descarga, `-v error` y mensajes de error reales en el notificador,
+  se recrea el `.tmp` antes de reintentar; si fallan pistas externas se reintenta solo con el
+  video; `HosterLoader.getVideoForDownload` evita los placeholders `solo audio` y lee la
+  resolucion del titulo. INbox 14.40: relé con LRU de 4096 entradas (antes `entries.clear()` a
+  las 64) y subtitulos locales por OkHttp.
 - AniSkip: `AniSkipApi` siempre envia `episodeLength` numerico (el fallback sin parametro ahora da
   HTTP 400), reintenta con `episodeLength=0` agrupando por duracion mas cercana y fusiona segmentos
   solapados (`op`+`mixed-op`, `ed`+`mixed-ed`); `ChapterUtils.mergeChapters` ya no inserta capitulos
@@ -278,6 +282,10 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   compartida/privada de mayor version; `source-api` agrega `AnimeRelation`, `SAnimeEpisodeUpdate`,
   `SAnimeSeasonUpdate` y metodos nuevos compatibles con extensiones lib 16; URLs jsDelivr se
   reescriben a raw para APKs.
+- Verificado en emulador 0.3.96: descarga HLS de TioAnime (Episodio 10, 167 MB MKV) via proxy
+  local; actualizacion INbox 14.39->14.40 y AniZone 16.16 con el instalador nuevo; AniSkip
+  auto-salto de opening 55-145 s; restauracion de backup con `category_reading_modes` (id nuevo y
+  remapeo id->nombre->id local); reproduccion INbox 14.40 en `PlayerActivity`.
 - App 0.3.96 / 180.
 
 ## 0.3.95 - Calidades y subtitulos en carrusel, historial separado e INbox 14.39
