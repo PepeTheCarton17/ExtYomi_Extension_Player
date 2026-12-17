@@ -122,6 +122,8 @@ data class CarouselUiState(
     val playbackSpeed: Float = 1f,
     val holdSpeed: Float? = null,
     val isOnlineSource: Boolean = true,
+    val currentQualityTitle: String? = null,
+    val subtitleText: String = "",
     val playbackPosition: Float = 0f,
     val playbackDuration: Float = 0f,
     val bufferedPosition: Float = 0f,

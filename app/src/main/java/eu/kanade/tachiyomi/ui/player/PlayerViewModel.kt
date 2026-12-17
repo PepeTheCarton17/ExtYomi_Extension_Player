@@ -475,6 +475,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var savedAbLoopA: String? = null
     private var savedAbLoopB: String? = null
     private var savedSubScale: String? = null
+    private var savedSubVisibility: String? = null
     private var savedLoopStateValid = false
     private var carouselHoldOriginalSpeed: Float? = null
     private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
@@ -642,6 +643,11 @@ class PlayerViewModel @JvmOverloads constructor(
         _selectedAudio.update { -1 }
         _selectedSubtitles.update { Pair(-1, -1) }
         isLoadingTracks.update { true }
+        if (isCarouselMode.value) {
+            _carouselState.update { state ->
+                if (state.subtitleText.isEmpty()) state else state.copy(subtitleText = "")
+            }
+        }
     }
 
     private var trackLoadingJob: Job? = null
@@ -673,6 +679,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
             if (isCarouselMode.value) {
                 ensureCarouselAudioSelected()
+                ensureCarouselSubtitleSelected()
             } else if (!isLoadingTracks.value) {
                 onFinishLoadingTracks()
             }
@@ -704,6 +711,43 @@ class PlayerViewModel @JvmOverloads constructor(
         updateAudio(track.id)
         logcat(LogPriority.INFO) {
             "Carousel audio selected after file load: ${track.id} (${track.name})"
+        }
+    }
+
+    /**
+     * Selects the remembered/preferred subtitle track for the current carousel item, if any.
+     * The mpv subtitle rendering stays hidden in carousel mode; the selected track's `sub-text`
+     * is drawn by the Compose overlay above the author caption.
+     */
+    private fun ensureCarouselSubtitleSelected() {
+        val available = subtitleTracks.value.filter { it.id != -1 }
+        if (available.isEmpty()) {
+            if (MPVLib.getPropertyString("sid") != "no") {
+                activity.player.sid = -1
+            }
+            updateSubtitle(-1, -1)
+            return
+        }
+        val rawSelected = MPVLib.getPropertyString("sid")
+        val selected = rawSelected?.toIntOrNull() ?: -1
+        if (available.any { it.id == selected }) {
+            updateSubtitle(selected, -1)
+            return
+        }
+        val remembered = rememberedTracks()
+        if (remembered.subtitle?.off == true) {
+            activity.player.sid = -1
+            updateSubtitle(-1, -1)
+            return
+        }
+        val preferred = remembered.subtitle?.findIn(subtitleTracks.value)
+            ?: trackSelect.getPreferredTrackIndex(subtitleTracks.value)
+        if (preferred != null) {
+            activity.player.sid = preferred.id
+            updateSubtitle(preferred.id, -1)
+        } else {
+            activity.player.sid = -1
+            updateSubtitle(-1, -1)
         }
     }
 
@@ -755,9 +799,9 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Carousel mode adds only its first audio track and no external subtitle tracks, so the
-     * loading spinner can clear as soon as the video file is loaded instead of waiting for a
-     * long list of alternate tracks to open.
+     * Carousel mode adds only its first audio track plus the subtitle tracks, so the loading
+     * spinner can clear as soon as the video file is loaded instead of waiting for a long list
+     * of alternate tracks to open.
      */
     fun onCarouselTracksReady() {
         isLoadingTracks.update { _ -> true }
@@ -971,7 +1015,7 @@ class PlayerViewModel @JvmOverloads constructor(
             // instead of relying only on the "select" flag.
             val newSid = lastSubtitleTrackId()
             if (newSid != null) {
-                MPVLib.setPropertyBoolean("sub-visibility", true)
+                MPVLib.setPropertyBoolean("sub-visibility", !isCarouselMode.value)
                 activity.player.sid = newSid
                 updateSubtitle(newSid, activity.player.secondarySid)
             }
@@ -2309,9 +2353,11 @@ class PlayerViewModel @JvmOverloads constructor(
      */
     fun loadHosters(source: AnimeSource, hosterList: List<Hoster>, hosterIndex: Int, videoIndex: Int) {
         getHosterVideoLinksJob?.cancel()
+        updateIsLoadingHosters(true)
         getHosterVideoLinksJob = viewModelScope.launchIO {
             try {
                 runHosterVideoLinks(source, hosterList, hosterIndex, videoIndex)
+                updateIsLoadingHosters(false)
                 if (isCarouselMode.value) {
                     _carouselState.update { state ->
                         if (state.itemLoading) state.copy(itemLoading = false, itemError = null) else state
@@ -2320,6 +2366,7 @@ class PlayerViewModel @JvmOverloads constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                updateIsLoadingHosters(false)
                 if (isCarouselMode.value) {
                     logcat(LogPriority.ERROR, e) { "Carousel hosters failed" }
                     _carouselState.update {
@@ -2491,6 +2538,15 @@ class PlayerViewModel @JvmOverloads constructor(
     /** Replaces the current video after its localhost URLs were rewritten to the extension's server. */
     fun updateVideo(video: Video) {
         _currentVideo.update { _ -> video }
+        if (isCarouselMode.value) {
+            _carouselState.update { state ->
+                if (state.currentQualityTitle == video.videoTitle) {
+                    state
+                } else {
+                    state.copy(currentQualityTitle = video.videoTitle)
+                }
+            }
+        }
     }
 
     /**
@@ -2566,6 +2622,15 @@ class PlayerViewModel @JvmOverloads constructor(
         )
 
         _currentVideo.update { _ -> resolvedVideo }
+        if (isCarouselMode.value) {
+            _carouselState.update { state ->
+                if (state.currentQualityTitle == resolvedVideo.videoTitle) {
+                    state
+                } else {
+                    state.copy(currentQualityTitle = resolvedVideo.videoTitle)
+                }
+            }
+        }
         // Any successful load supersedes the remembered choice of a previous session.
         rememberedVideo = null
 
@@ -3492,6 +3557,14 @@ class PlayerViewModel @JvmOverloads constructor(
         runCatching { VideoCacheProxy.resetEvictionGroup(activity) }
     }
 
+    /** Mirrors mpv's current subtitle line into the carousel overlay state. */
+    fun updateCarouselSubtitle(text: String) {
+        if (!_isCarouselMode.value) return
+        _carouselState.update { state ->
+            if (state.subtitleText == text) state else state.copy(subtitleText = text)
+        }
+    }
+
     fun onCarouselPageSettled(index: Int) {
         if (!_isCarouselMode.value) return
         val state = _carouselState.value
@@ -3734,18 +3807,33 @@ class PlayerViewModel @JvmOverloads constructor(
             if (downloaded) downloads += entry
             if (hasBookmark) bookmarked += entry
         }
-        val history = historyItems.mapNotNull { historyItem ->
+        val historyTimes = LinkedHashMap<Long, Long>()
+        val historyEntries = HashMap<Long, CarouselProfileEntry>()
+        historyItems.forEach { historyItem ->
             val seenAt = historyItem.seenAt?.time ?: 0L
-            if (seenAt <= 0L) return@mapNotNull null
+            if (seenAt <= 0L) return@forEach
             val entry = entriesByAnime[historyItem.animeId] ?: CarouselProfileEntry(
                 animeId = historyItem.animeId,
                 title = historyItem.title,
                 coverUrl = historyItem.coverData.url,
             )
-            entry to seenAt
+            historyEntries[entry.animeId] = entry
+            historyTimes[entry.animeId] = maxOf(historyTimes[entry.animeId] ?: 0L, seenAt)
         }
-            .sortedByDescending { it.second }
-            .map { it.first }
+        val animeByUrl = allAnime.associateBy { it.url }
+        carouselPreferences.historyForSource(sourceId).forEach { watched ->
+            val anime = animeByUrl[watched.entryUrl] ?: return@forEach
+            val entry = entriesByAnime[anime.id] ?: CarouselProfileEntry(
+                animeId = anime.id,
+                title = watched.entryTitle.ifBlank { anime.title },
+                coverUrl = watched.thumbnailUrl ?: anime.thumbnailUrl,
+            )
+            historyEntries[entry.animeId] = entry
+            historyTimes[entry.animeId] = maxOf(historyTimes[entry.animeId] ?: 0L, watched.watchedAt)
+        }
+        val history = historyTimes.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { (animeId, _) -> historyEntries[animeId] }
         val historyIds = history.mapTo(mutableSetOf()) { it.animeId }
         val extraHistory = entriesByAnime.values
             .filter { it.animeId !in historyIds && (it.progress ?: 0f) > 0f }
@@ -4331,9 +4419,13 @@ class PlayerViewModel @JvmOverloads constructor(
             // turns normal landscape-sized captions into giant text. Compensate only in portrait
             // and restore the user's scale when leaving the carousel.
             savedSubScale = runCatching { MPVLib.getPropertyString("sub-scale") }.getOrNull()
+            savedSubVisibility = runCatching { MPVLib.getPropertyString("sub-visibility") }.getOrNull()
             applyCarouselSubtitleScale()
             savedLoopStateValid = true
         }
+        // Carousel draws the subtitle line itself above the author caption, so mpv must not
+        // render a second copy at the bottom of the video.
+        runCatching { MPVLib.setPropertyString("sub-visibility", "no") }
         runCatching { MPVLib.setPropertyString("loop-file", "inf") }
     }
 
@@ -4364,6 +4456,10 @@ class PlayerViewModel @JvmOverloads constructor(
         savedSubScale?.toDoubleOrNull()?.let { scale ->
             runCatching { MPVLib.setPropertyDouble("sub-scale", scale) }
         }
+        runCatching {
+            MPVLib.setPropertyString("sub-visibility", savedSubVisibility ?: "yes")
+        }
+        savedSubVisibility = null
         savedSubScale = null
         savedLoopFile = null
         savedAbLoopA = null
@@ -4448,11 +4544,12 @@ class PlayerViewModel @JvmOverloads constructor(
         if (durationMs > 0L && positionMs >= durationMs * 0.85) {
             episode.seen = true
         }
+        // Keep the carousel's history out of the normal anime history table: only episode
+        // progress/seen state is written so the library and entry screen stay up to date.
         runCarouselCatching {
             saveEpisodeProgress(episode)
-            saveEpisodeHistory(episode)
         }.onFailure { e ->
-            logcat(LogPriority.WARN, e) { "Carousel episode history save failed" }
+            logcat(LogPriority.WARN, e) { "Carousel episode progress save failed" }
         }
     }
 
@@ -4727,6 +4824,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 isFavorite = false,
                 downloadState = CarouselDownloadUiState.NotDownloaded,
                 downloadProgress = 0,
+                currentQualityTitle = null,
+                subtitleText = "",
                 followEnabled = carouselFollowState[carouselFollowKey(current.sourceId, item.entryUrl)]
                     ?: carouselPreferences.isFollowing(current.sourceId, item.entryUrl),
             )

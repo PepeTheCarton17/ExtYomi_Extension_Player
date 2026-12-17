@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -309,6 +311,7 @@ private fun CarouselFeedPager(
         if (showQuickActions) {
             CarouselQuickActionsSheet(
                 isOnlineSource = state.isOnlineSource,
+                currentQuality = carouselQualityLabel(state.currentQualityTitle),
                 onDismissRequest = { showQuickActions = false },
                 onOpenSheet = { sheet ->
                     showQuickActions = false
@@ -433,6 +436,12 @@ private fun CarouselActivePage(
                         .fillMaxWidth()
                         .padding(horizontal = MaterialTheme.padding.medium),
                 ) {
+                    if (state.subtitleText.isNotBlank()) {
+                        CarouselSubtitle(
+                            text = state.subtitleText,
+                            modifier = Modifier.padding(bottom = MaterialTheme.padding.small),
+                        )
+                    }
                     CarouselCaption(
                         state = state,
                         item = item,
@@ -491,6 +500,32 @@ private fun CarouselTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        val qualityLabel = carouselQualityLabel(state.currentQualityTitle)
+        if (qualityLabel != null && state.isOnlineSource) {
+            val qualityDescription = stringResource(AYMR.strings.carousel_quality) + ": " + qualityLabel
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = MaterialTheme.padding.extraSmall)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .clickable(
+                        role = Role.Button,
+                        onClick = { callbacks.onOpenSheet(CarouselPlayerSheet.Quality) },
+                    )
+                    .semantics { contentDescription = qualityDescription }
+                    .padding(horizontal = MaterialTheme.padding.small),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = qualityLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LocalContentColor.current,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Box {
             IconButton(onClick = { menuExpanded = true }) {
                 Icon(
@@ -834,6 +869,38 @@ private fun CarouselDownloadButton(
         }
     }
 }
+
+@Composable
+private fun CarouselSubtitle(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = Color.Black.copy(alpha = 0.62f),
+            contentColor = Color.White,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.widthIn(max = MaterialTheme.padding.extraLarge * 10),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(
+                    horizontal = MaterialTheme.padding.small,
+                    vertical = MaterialTheme.padding.extraSmall,
+                ),
+            )
+        }
+    }
+}
+
+private fun carouselQualityLabel(title: String?): String? =
+    title?.substringBefore('·')?.trim()?.takeIf { it.isNotEmpty() }
 
 @Composable
 private fun CarouselCaption(

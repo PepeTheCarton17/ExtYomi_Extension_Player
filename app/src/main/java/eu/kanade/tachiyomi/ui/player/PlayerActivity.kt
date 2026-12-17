@@ -1003,6 +1003,7 @@ class PlayerActivity : BaseActivity() {
             "secondary-sid" -> trackId(value)?.let {
                 viewModel.updateSubtitle(viewModel.selectedSubtitles.value.first, it)
             }
+            "sub-text" -> viewModel.updateCarouselSubtitle(value)
             "hwdec", "hwdec-current" -> viewModel.getDecoder()
             "user-data/aniyomi" -> viewModel.handleLuaInvocation(property, value)
         }
@@ -1696,13 +1697,17 @@ class PlayerActivity : BaseActivity() {
             // Shorts/DASH streams can list many alternative audio and subtitle tracks (several
             // languages each). Waiting for all of them to be added kept the carousel loading
             // spinner up for seconds even after the video was buffered; select the first audio
-            // track right away and let the show start without external subtitle tracks.
+            // track right away and add the external subtitle tracks in the background.
+            MPVLib.setPropertyString("sub-visibility", "no")
             executeMPVCommand(arrayOf("set", "sid", "no"))
             // A failed file can leave audio disabled; let the new file pick its own embedded
             // track and let audio-add select the external one right after.
             executeMPVCommand(arrayOf("set", "aid", "auto"))
             audioTracks?.firstOrNull()?.let { audio ->
                 executeMPVCommand(arrayOf("audio-add", audio.url, "select", audio.lang))
+            }
+            subtitleTracks?.forEach { sub ->
+                executeMPVCommand(arrayOf("sub-add", sub.url, "auto", sub.lang))
             }
             viewModel.onCarouselTracksReady()
             return
@@ -1711,10 +1716,12 @@ class PlayerActivity : BaseActivity() {
         // If no external audio or subtitle tracks are present, loadTracks() won't be
         // called and we need to call onFinishLoadingTracks() manually
         if (audioTracks == null && subtitleTracks == null) {
+            MPVLib.setPropertyString("sub-visibility", "yes")
             viewModel.onFinishLoadingTracks()
             return
         }
 
+        MPVLib.setPropertyString("sub-visibility", "yes")
         audioTracks?.forEachIndexed { index, audio ->
             // Force the first external track: after a quality switch the video can come back
             // with a silent embedded track and `auto` leaves it selected for a few seconds.

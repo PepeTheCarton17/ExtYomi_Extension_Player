@@ -45,6 +45,11 @@ class CarouselPreferences(
             .filter { it.sourceId == sourceId && it.entryUrl == entryUrl }
             .sortedByDescending { it.watchedAt }
 
+    fun historyForSource(sourceId: Long): List<CarouselWatchedItem> =
+        readWatched()
+            .filter { it.sourceId == sourceId }
+            .sortedByDescending { it.watchedAt }
+
     fun recordWatched(
         sourceId: Long,
         item: CarouselFeedItem,

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.player.components.PlayerSheet
 import tachiyomi.i18n.aniyomi.AYMR
@@ -34,6 +35,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 @Composable
 internal fun CarouselQuickActionsSheet(
     isOnlineSource: Boolean,
+    currentQuality: String? = null,
     onDismissRequest: () -> Unit,
     onOpenSheet: (CarouselPlayerSheet) -> Unit,
     modifier: Modifier = Modifier,
@@ -73,6 +75,7 @@ internal fun CarouselQuickActionsSheet(
                 CarouselQuickActionRow(
                     icon = Icons.Default.HighQuality,
                     label = stringResource(AYMR.strings.carousel_quality),
+                    value = currentQuality,
                     onClick = { onOpenSheet(CarouselPlayerSheet.Quality) },
                 )
             }
@@ -90,6 +93,7 @@ private fun CarouselQuickActionRow(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    value: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -112,6 +116,16 @@ private fun CarouselQuickActionRow(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
         )
+        if (!value.isNullOrBlank()) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
