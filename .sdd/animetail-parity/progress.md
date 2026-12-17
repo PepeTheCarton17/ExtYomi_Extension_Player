@@ -252,6 +252,14 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.86 - Orientacion del carrusel aplicada desde el intent
+
+- `PlayerActivity` aplica la orientacion del carrusel al recibir el intent (`applyCarouselOrientation`)
+  y en `onCreate` si el intent trae `carousel_source_id`, sin esperar a `fileLoaded`; si el
+  primer video falla/carga lento ya no se queda en horizontal. En WSA sigue usando
+  `SCREEN_ORIENTATION_UNSPECIFIED` para conservar la ventana.
+- Detectado en emulador al reabrir el carrusel tras un error de reproduccion de un short.
+
 ## 0.3.85 - Carrusel: video al deslizar, UI fija, historial propio y navegacion
 
 - Swipe vertical: el `VerticalPager` solo pinta la pagina activa transparente y las portadas

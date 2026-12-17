@@ -262,6 +262,11 @@ class PlayerActivity : BaseActivity() {
         val vidIndex = intent.extras?.getInt("vidIndex") ?: -1
         val carouselSourceId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_SOURCE_ID, -1L)
         val carouselEntryAnimeId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_ENTRY_ANIME_ID, -1L)
+        if (carouselSourceId != -1L) {
+            // Apply carousel orientation as soon as the intent arrives, not only after the first
+            // video reaches fileLoaded (loading/error screens must not stay landscape).
+            applyCarouselOrientation()
+        }
         // A hero preview hands off the exact second it was showing.
         requestedStartPositionMs = intent.extras?.getLong("position", -1L)?.takeIf { it >= 0 }
 
@@ -348,7 +353,11 @@ class PlayerActivity : BaseActivity() {
         setupPlayerMPV()
         setupPlayerAudio()
         setupMediaSession()
-        setupPlayerOrientation()
+        if (intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_SOURCE_ID, -1L) != -1L) {
+            applyCarouselOrientation()
+        } else {
+            setupPlayerOrientation()
+        }
         playerRunning = true
 
         viewModel.eventFlow
@@ -1008,16 +1017,20 @@ class PlayerActivity : BaseActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     }
 
+    private fun applyCarouselOrientation() {
+        // WSA windows often cannot rotate; forcing portrait leaves the surface buffer sized
+        // for a different window and mpv draws an oversized frame. Keep the current window
+        // orientation there and use the real window metrics for aspect ratios.
+        requestedOrientation = if (DeviceCapabilities.isWindowsSubsystemForAndroid) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+    }
+
     private fun setupPlayerOrientation() {
         if (viewModel.isCarouselMode.value) {
-            // WSA windows often cannot rotate; forcing portrait leaves the surface buffer sized
-            // for a different window and mpv draws an oversized frame. Keep the current window
-            // orientation there and use the real window metrics for aspect ratios.
-            requestedOrientation = if (DeviceCapabilities.isWindowsSubsystemForAndroid) {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            }
+            applyCarouselOrientation()
             return
         }
         if (player.isExiting) return
