@@ -26,8 +26,8 @@ import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.torrent.service.TorrentServerService
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
-import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
 import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
+import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
 import eu.kanade.tachiyomi.ui.player.external.ExternalResolverClient
 import eu.kanade.tachiyomi.ui.player.loader.EpisodeLoader
 import eu.kanade.tachiyomi.ui.player.loader.HosterLoader
