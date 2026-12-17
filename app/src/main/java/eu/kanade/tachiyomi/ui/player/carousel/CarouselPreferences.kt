@@ -17,6 +17,7 @@ class CarouselPreferences(
     private val watchedPref = preferenceStore.getString(WATCHED_KEY, "")
     private val followPref = preferenceStore.getString(FOLLOW_KEY, "")
     private val followProfilePref = preferenceStore.getString(FOLLOW_PROFILE_KEY, "")
+    private val recentSearchPref = preferenceStore.getString(RECENT_SEARCH_KEY, "")
 
     @Volatile
     private var watchedCache: List<CarouselWatchedItem>? = null
@@ -112,6 +113,30 @@ class CarouselPreferences(
         readFollowProfiles()
             .filter { it.sourceId == sourceId }
             .map { it.profile }
+
+    fun recentSearchesForSource(sourceId: Long): List<String> =
+        recentSearchPref.get()
+            .lineSequence()
+            .mapNotNull { line ->
+                val separator = line.indexOf('|')
+                if (separator <= 0) return@mapNotNull null
+                val id = line.substring(0, separator).toLongOrNull() ?: return@mapNotNull null
+                if (id != sourceId) return@mapNotNull null
+                decode(line.substring(separator + 1))
+            }
+            .toList()
+
+    fun setRecentSearches(sourceId: Long, queries: List<String>) {
+        val others = recentSearchPref.get()
+            .lineSequence()
+            .filter { line ->
+                val separator = line.indexOf('|')
+                separator <= 0 || line.substring(0, separator).toLongOrNull() != sourceId
+            }
+            .toList()
+        val lines = others + queries.map { "$sourceId|${encode(it)}" }
+        recentSearchPref.set(lines.joinToString("\n"))
+    }
 
     /** Title/avatar metadata of recently watched items, used to enrich legacy follows. */
     fun entryProfilesForSource(sourceId: Long): Map<String, CarouselFollowedProfile> =
@@ -251,6 +276,7 @@ class CarouselPreferences(
         private const val WATCHED_KEY = "pref_carousel_watched_v1"
         private const val FOLLOW_KEY = "pref_carousel_follow_v1"
         private const val FOLLOW_PROFILE_KEY = "pref_carousel_follow_profiles_v1"
+        private const val RECENT_SEARCH_KEY = "pref_carousel_recent_searches_v1"
         private const val MAX_WATCHED_ITEMS = 600
     }
 }

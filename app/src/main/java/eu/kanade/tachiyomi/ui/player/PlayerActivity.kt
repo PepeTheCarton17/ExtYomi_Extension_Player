@@ -103,6 +103,7 @@ import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -417,6 +418,7 @@ class PlayerActivity : BaseActivity() {
                             onSwitchToClassic = {
                                 binding.player.translationY = 0f
                                 viewModel.stopCarousel()
+                                applyCarouselSystemBars(false)
                                 applyCarouselVideoBounds(false)
                                 setupPlayerOrientation()
                             },
@@ -428,7 +430,11 @@ class PlayerActivity : BaseActivity() {
         }
 
         viewModel.isCarouselMode
-            .onEach { applyCarouselVideoBounds(it) }
+            .drop(1)
+            .onEach { carouselMode ->
+                applyCarouselSystemBars(carouselMode)
+                applyCarouselVideoBounds(carouselMode)
+            }
             .launchIn(lifecycleScope)
 
         onNewIntent(this.intent)
@@ -546,6 +552,17 @@ class PlayerActivity : BaseActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (viewModel.isCarouselMode.value) {
+            val carousel = viewModel.carouselState.value
+            if (carousel.profileVisible) {
+                viewModel.onCarouselProfileClose()
+                return
+            }
+            if (carousel.search.visible) {
+                viewModel.onCarouselSearchClose()
+                return
+            }
+        }
         if (isPipSupportedAndEnabled && player.paused == false && playerPreferences.pipOnExit().get()) {
             if (viewModel.sheetShown.value == Sheets.None &&
                 viewModel.panelShown.value == Panels.None &&
@@ -562,20 +579,10 @@ class PlayerActivity : BaseActivity() {
         super.onStart()
         setPictureInPictureParams(createPipParams())
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        binding.root.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LOW_PROFILE
-        windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
-        windowInsetsController.hide(WindowInsetsCompat.Type.navigationBars())
-        windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        val carouselLaunch = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_SOURCE_ID, -1L) != -1L
+        applyCarouselSystemBars(viewModel.isCarouselMode.value || carouselLaunch)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode = if (playerPreferences.playerFullscreen().get()) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -817,6 +824,34 @@ class PlayerActivity : BaseActivity() {
             applyCarouselVideoBounds(viewModel.isCarouselMode.value)
         }
         viewModel.onCarouselHostResumed()
+    }
+
+    /**
+     * Carousel mode keeps the normal system UI (back/home/recents, status bar and the system
+     * volume panel) visible; immersive sticky mode is only for classic full-screen playback.
+     */
+    private fun applyCarouselSystemBars(carouselMode: Boolean) {
+        if (carouselMode) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            binding.root.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+            windowInsetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            )
+            binding.root.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LOW_PROFILE
+            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
+            windowInsetsController.hide(WindowInsetsCompat.Type.navigationBars())
+            windowInsetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 
     /**

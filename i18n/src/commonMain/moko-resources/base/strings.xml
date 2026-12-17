@@ -902,6 +902,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_92_1">Carousel search opens ready to type with the field focused and the keyboard up, recent searches are saved per extension across sessions, the result grid is centered on large screens and Back in search/profile returns to the carousel feed instead of leaving carousel mode. On phones carousel mode keeps the system navigation/status bars and volume panel visible.</string>
+    <string name="changelog_0_3_92_2">Follow suggestions are now mixed into the normal recommendations (one followed video every few entries) instead of putting only videos from followed channels at the top; Shorts 14.5 implements the new mix.</string>
     <string name="changelog_0_3_91_1">Follow button and followed-profile list fix: the followed profile class is now kept in the release build so Shorts can read and save it; the Following tab is placed second in the profile and shows the profile name from history for follows saved before 0.3.90.</string>
     <string name="changelog_0_3_90_1">Following now works end to end: the + on the carousel avatar saves that profile in the extension, the extension mixes more videos from followed profiles into the feed, and the source profile has a Following tab listing whom you follow with an Unfollow action. The profile screen is adapted to large screens with a navigation rail, a side panel and an adaptive grid.</string>
     <string name="changelog_0_3_90_2">Carousel downloads no longer fail in FFmpeg: subtitle tracks are served through Shorts local relay (trusted HTTPS) instead of FFmpeg rejecting YouTube certificates, so downloading a short completes with its audio and subtitles.</string>

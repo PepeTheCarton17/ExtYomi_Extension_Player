@@ -252,6 +252,23 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.92 - Buscador usable, atras correcto, barras del sistema y sugerencias mezcladas
+
+- `CarouselSearchOverlay`: `FocusRequester` + `LocalSoftwareKeyboardController` enfocan el campo
+  y abren el teclado al entrar; al salir se oculta el teclado. Contenido centrado con ancho maximo
+  en pantallas grandes, icono de lupa y grilla adaptable con token de padding.
+- Busquedas recientes persistidas por fuente en `CarouselPreferences` (`pref_carousel_recent_searches_v1`)
+  y cargadas en `startCarousel`, `startCarouselEntry` y apertura del buscador; se graban al buscar.
+- Atras: `PlayerActivity.onBackPressed` comprueba perfil/busqueda del carrusel antes del modo PiP
+  o cerrar la actividad, ademas del `BackHandler` de Compose.
+- `onStart` ya no oculta las barras del sistema en modo carrusel: `applyCarouselSystemBars` las
+  muestra (y quita `IMMERSIVE_STICKY`/`LOW_PROFILE`) para que se vean los botones del sistema y el
+  panel de volumen; en reproductor clasico sigue inmersivo. `hideControls` no oculta la barra de
+  estado en carrusel.
+- Shorts 14.5: las sugerencias de perfiles seguidos se mezclan despues de cada 5 elementos base
+  (max 3 sugerencias, 1 por perfil) en vez de poner todo un canal al inicio del feed.
+- Version app 0.3.92 / 176; Shorts 14.5 / code 5.
+
 ## 0.3.91 - Fix R8 de CarouselFollowedProfile y pestana Siguiendo visible
 
 - `CarouselFollowedProfile` se colaba en R8 (faltaba en `app/proguard-rules.pro` y

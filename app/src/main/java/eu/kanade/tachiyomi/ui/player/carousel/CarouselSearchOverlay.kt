@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.entries.components.ItemCover
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.CarouselSection
@@ -59,6 +65,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.runOnEnterKeyPressed
 
 @Composable
 internal fun CarouselSearchOverlay(
@@ -68,13 +75,23 @@ internal fun CarouselSearchOverlay(
 ) {
     var showFilterDialog by remember { mutableStateOf(false) }
     val filters = search.filters
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+    DisposableEffect(Unit) {
+        onDispose { keyboardController?.hide() }
+    }
     LaunchedEffect(filters == null) {
         if (filters == null) {
             showFilterDialog = false
         }
     }
 
+    val contentMaxWidth = MaterialTheme.padding.extraLarge * 32f
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -82,62 +99,77 @@ internal fun CarouselSearchOverlay(
             .statusBarsPadding()
             .imePadding(),
     ) {
-        CarouselSearchBar(
-            query = search.query,
-            onQueryChange = callbacks::onSearchQueryChange,
-            onClose = callbacks::onCloseSearch,
-            onSubmit = callbacks::onSearchSubmit,
-        )
-
-        CarouselSearchFilterBar(
-            sections = search.sections,
-            selectedSectionIds = search.selectedSectionIds,
-            showFilterButton = search.sections.isNotEmpty() || filters != null,
-            onOpenFilters = {
-                if (filters != null) {
-                    showFilterDialog = true
-                }
-            },
-            onSectionChange = callbacks::onSearchSectionChange,
-        )
-
-        if (search.query.isBlank() && search.recentQueries.isNotEmpty()) {
-            CarouselSearchRecentQueries(
-                recentQueries = search.recentQueries,
-                onRecentClick = callbacks::onSearchRecentClick,
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .padding(top = MaterialTheme.padding.small),
+                .weight(1f),
         ) {
-            when {
-                search.error != null && !search.isLoading -> CarouselSearchError(
-                    message = search.error,
-                    onRetry = callbacks::onSearchSubmit,
-                    modifier = Modifier.fillMaxSize(),
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = contentMaxWidth)
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+            ) {
+                CarouselSearchBar(
+                    query = search.query,
+                    onQueryChange = callbacks::onSearchQueryChange,
+                    onClose = callbacks::onCloseSearch,
+                    onSubmit = callbacks::onSearchSubmit,
+                    focusRequester = focusRequester,
                 )
-                search.items.isNotEmpty() -> CarouselSearchGrid(
-                    items = search.items,
-                    enabled = !search.isLoading,
-                    onItemClick = callbacks::onSearchResultClick,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                search.hasSearched && !search.isLoading -> CarouselSearchMessage(
-                    text = stringResource(AYMR.strings.carousel_search_empty),
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> Unit
-            }
 
-            if (search.isLoading) {
-                CarouselSearchLoadingOverlay(
-                    hasResults = search.items.isNotEmpty(),
-                    modifier = Modifier.fillMaxSize(),
+                CarouselSearchFilterBar(
+                    sections = search.sections,
+                    selectedSectionIds = search.selectedSectionIds,
+                    showFilterButton = search.sections.isNotEmpty() || filters != null,
+                    onOpenFilters = {
+                        if (filters != null) {
+                            showFilterDialog = true
+                        }
+                    },
+                    onSectionChange = callbacks::onSearchSectionChange,
                 )
+
+                if (search.query.isBlank() && search.recentQueries.isNotEmpty()) {
+                    CarouselSearchRecentQueries(
+                        recentQueries = search.recentQueries,
+                        onRecentClick = callbacks::onSearchRecentClick,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(top = MaterialTheme.padding.small),
+                ) {
+                    when {
+                        search.error != null && !search.isLoading -> CarouselSearchError(
+                            message = search.error,
+                            onRetry = callbacks::onSearchSubmit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        search.items.isNotEmpty() -> CarouselSearchGrid(
+                            items = search.items,
+                            enabled = !search.isLoading,
+                            onItemClick = callbacks::onSearchResultClick,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        search.hasSearched && !search.isLoading -> CarouselSearchMessage(
+                            text = stringResource(AYMR.strings.carousel_search_empty),
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        else -> Unit
+                    }
+
+                    if (search.isLoading) {
+                        CarouselSearchLoadingOverlay(
+                            hasResults = search.items.isNotEmpty(),
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
 
@@ -172,6 +204,7 @@ private fun CarouselSearchBar(
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
     onSubmit: () -> Unit,
+    focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -195,9 +228,18 @@ private fun CarouselSearchBar(
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .runOnEnterKeyPressed(onSubmit),
             placeholder = {
                 Text(text = stringResource(AYMR.strings.carousel_search_hint))
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                )
             },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -347,8 +389,9 @@ private fun CarouselSearchGrid(
     onItemClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val minCardWidth = MaterialTheme.padding.extraLarge * 4f
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 128.dp),
+        columns = GridCells.Adaptive(minSize = minCardWidth),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = MaterialTheme.padding.medium,

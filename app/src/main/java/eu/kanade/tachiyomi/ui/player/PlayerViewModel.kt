@@ -1392,7 +1392,9 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun hideControls() {
-        activity.windowInsetsController.hide(WindowInsetsCompat.Type.statusBars())
+        if (!isCarouselMode.value) {
+            activity.windowInsetsController.hide(WindowInsetsCompat.Type.statusBars())
+        }
         _controlsShown.update { false }
     }
 
@@ -3395,7 +3397,7 @@ class PlayerViewModel @JvmOverloads constructor(
         carouselMaterializer.clear()
 
         val sourceName = sourceManager.get(sourceId)?.name.orEmpty()
-        val recent = carouselRecentBySource[sourceId].orEmpty()
+        val recent = recentQueriesFor(sourceId)
         _carouselState.value = CarouselUiState(
             sourceId = sourceId,
             sourceName = sourceName,
@@ -3441,7 +3443,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val episode = currentEpisode.value
         val online = resolveIsOnlineSource(source ?: currentSource.value, anime, episode)
         val (downloadState, downloadProgress) = currentDownloadSnapshot(anime, episode, resolvedSourceId)
-        val recent = carouselRecentBySource[resolvedSourceId].orEmpty()
+        val recent = recentQueriesFor(resolvedSourceId)
         _carouselState.value = CarouselUiState(
             sourceId = resolvedSourceId,
             sourceName = sourceName,
@@ -3507,7 +3509,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val source = sourceManager.get(state.sourceId) as? CarouselAnimeSource
         val initialSections = state.availableSections.ifEmpty { state.search.sections }
         val filters = state.search.filters ?: source?.let { freshCarouselFilters(it) }
-        val recent = state.search.recentQueries.ifEmpty { carouselRecentBySource[state.sourceId].orEmpty() }
+        val recent = state.search.recentQueries.ifEmpty { recentQueriesFor(state.sourceId) }
         _carouselState.update { current ->
             current.copy(
                 profileVisible = false,
@@ -4659,15 +4661,24 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun recentQueriesFor(sourceId: Long): List<String> {
+        val cached = carouselRecentBySource[sourceId]
+        if (!cached.isNullOrEmpty()) return cached
+        val stored = carouselPreferences.recentSearchesForSource(sourceId)
+        if (stored.isNotEmpty()) carouselRecentBySource[sourceId] = stored
+        return stored
+    }
+
     private fun recordCarouselRecentQuery(sourceId: Long, query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         val updated = (
-            listOf(trimmed) + carouselRecentBySource[sourceId].orEmpty()
+            listOf(trimmed) + recentQueriesFor(sourceId)
                 .filterNot { it.equals(trimmed, ignoreCase = true) }
             )
             .take(CAROUSEL_SEARCH_RECENT_LIMIT)
         carouselRecentBySource[sourceId] = updated
+        carouselPreferences.setRecentSearches(sourceId, updated)
         _carouselState.update { current ->
             if (current.sourceId != sourceId) return@update current
             current.copy(search = current.search.copy(recentQueries = updated))
