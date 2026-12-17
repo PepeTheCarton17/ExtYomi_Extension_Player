@@ -24,8 +24,10 @@ import eu.kanade.tachiyomi.data.download.anime.model.AnimeDownload
 import eu.kanade.tachiyomi.data.library.anime.AnimeLibraryUpdateNotifier
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.torrent.service.TorrentServerService
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.anime.ExternalVideoSource
 import eu.kanade.tachiyomi.ui.player.external.ExternalPlaybackStore
+import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
 import eu.kanade.tachiyomi.ui.player.external.ExternalResolverClient
 import eu.kanade.tachiyomi.ui.player.loader.EpisodeLoader
 import eu.kanade.tachiyomi.ui.player.loader.HosterLoader
@@ -538,7 +540,25 @@ class AnimeDownloader(
                             }
                         }
 
-                        downloadVideo(download, tmpDir, filename)
+                        // FFmpeg's bundled OpenSSL has no usable Android CA store, and its own
+                        // HLS demuxer doesn't pass TLS options to segment requests. Fetch every
+                        // remote URL through the app's local HTTP proxy (OkHttp trusts the
+                        // Android certificate store) so HTTPS playlists, segments, audio and
+                        // subtitles all work.
+                        val proxy = createDownloadProxy()
+                        if (proxy != null) {
+                            val originalVideo = download.video
+                            val headers = video.headers ?: download.source.headers
+                            download.video = video.proxiedForDownload(proxy, headers)
+                            try {
+                                downloadVideo(download, tmpDir, filename)
+                            } finally {
+                                download.video = originalVideo
+                                proxy.stop()
+                            }
+                        } else {
+                            downloadVideo(download, tmpDir, filename)
+                        }
                     } else {
                         isExternal = true
                         val betterFileName = DiskUtil.buildValidFilename(
@@ -566,6 +586,32 @@ class AnimeDownloader(
             notifier.onError(e.message, download.episode.name, download.anime.title, download.anime.id)
             progressJob?.cancel()
         }
+    }
+
+    private fun createDownloadProxy(): VideoCacheProxy? {
+        return runCatching {
+            VideoCacheProxy(
+                client = Injekt.get<NetworkHelper>().client,
+                store = VideoCacheProxy.sharedStore(context),
+                prefetchEnabled = { false },
+                cachingEnabled = { false },
+                retryFailedParts = { false },
+            )
+        }.getOrNull()
+    }
+
+    private fun Video.proxiedForDownload(proxy: VideoCacheProxy, headers: okhttp3.Headers): Video {
+        fun proxied(url: String): String {
+            if (!url.startsWith("http", ignoreCase = true)) return url
+            val host = url.toUri().host
+            if (host == "127.0.0.1" || host == "localhost") return url
+            return proxy.proxyUrl(url, requiredHeaders = headers) ?: url
+        }
+        return copy(
+            videoUrl = proxied(videoUrl),
+            subtitleTracks = subtitleTracks.map { it.copy(url = proxied(it.url)) },
+            audioTracks = audioTracks.map { it.copy(url = proxied(it.url)) },
+        )
     }
 
     /**
