@@ -520,6 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_93_1">El buscador abre limpio con las búsquedas recientes visibles y listo para escribir, oculta el teclado al buscar o elegir una reciente, y las teclas de volumen usan el flujo multimedia del reproductor.</string>
     <string name="changelog_0_3_92_1">El buscador del carrusel abre listo para escribir con el campo enfocado y el teclado visible, guarda las búsquedas recientes por extensión entre sesiones, centra la grilla de resultados en pantallas grandes y Atrás en búsqueda/perfil vuelve al feed del carrusel en lugar de salir del modo carrusel. En celular el carrusel mantiene visibles las barras del sistema y el panel de volumen.</string>
     <string name="changelog_0_3_92_2">Las sugerencias de perfiles seguidos ahora se mezclan con las recomendaciones normales (un video seguido cada varios elementos) en lugar de poner solo videos de canales seguidos al principio; Shorts 14.5 implementa la nueva mezcla.</string>
     <string name="changelog_0_3_91_1">Corrección del botón + y de la lista de seguidos: la clase de perfil seguido ahora se conserva en el build reducido para que Shorts pueda leerla y guardarla; la pestaña Siguiendo queda en segundo lugar del perfil y muestra el nombre del perfil desde el historial para los seguidos guardados antes de 0.3.90.</string>

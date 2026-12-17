@@ -111,11 +111,15 @@ internal fun CarouselSearchOverlay(
                     .fillMaxWidth()
                     .fillMaxHeight(),
             ) {
+                val submitSearch = {
+                    keyboardController?.hide()
+                    callbacks.onSearchSubmit()
+                }
                 CarouselSearchBar(
                     query = search.query,
                     onQueryChange = callbacks::onSearchQueryChange,
                     onClose = callbacks::onCloseSearch,
-                    onSubmit = callbacks::onSearchSubmit,
+                    onSubmit = submitSearch,
                     focusRequester = focusRequester,
                 )
 
@@ -134,7 +138,10 @@ internal fun CarouselSearchOverlay(
                 if (search.query.isBlank() && search.recentQueries.isNotEmpty()) {
                     CarouselSearchRecentQueries(
                         recentQueries = search.recentQueries,
-                        onRecentClick = callbacks::onSearchRecentClick,
+                        onRecentClick = { recent ->
+                            keyboardController?.hide()
+                            callbacks.onSearchRecentClick(recent)
+                        },
                     )
                 }
 

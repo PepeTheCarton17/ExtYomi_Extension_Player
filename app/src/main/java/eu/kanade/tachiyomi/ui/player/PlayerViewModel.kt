@@ -3509,19 +3509,26 @@ class PlayerViewModel @JvmOverloads constructor(
         val source = sourceManager.get(state.sourceId) as? CarouselAnimeSource
         val initialSections = state.availableSections.ifEmpty { state.search.sections }
         val filters = state.search.filters ?: source?.let { freshCarouselFilters(it) }
-        val recent = state.search.recentQueries.ifEmpty { recentQueriesFor(state.sourceId) }
+        val recent = recentQueriesFor(state.sourceId)
+        carouselSearchJob?.cancel()
+        carouselSearchToken.incrementAndGet()
         _carouselState.update { current ->
             current.copy(
                 profileVisible = false,
                 search = current.search.copy(
                     visible = true,
+                    query = "",
+                    isLoading = false,
+                    hasSearched = false,
+                    items = emptyList(),
+                    error = null,
                     sections = if (initialSections.isNotEmpty()) {
                         initialSections
                     } else {
                         current.search.sections
                     },
                     filters = current.search.filters ?: filters,
-                    recentQueries = current.search.recentQueries.ifEmpty { recent },
+                    recentQueries = recent,
                 ),
             )
         }
@@ -3559,7 +3566,11 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun onCarouselSearchClose() {
-        _carouselState.update { it.copy(search = it.search.copy(visible = false)) }
+        carouselSearchJob?.cancel()
+        carouselSearchToken.incrementAndGet()
+        _carouselState.update {
+            it.copy(search = it.search.copy(visible = false, isLoading = false))
+        }
     }
 
     fun onCarouselProfileOpen() {

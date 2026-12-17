@@ -252,6 +252,13 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.93 - Buscador limpio con recientes y teclado al enviar
+
+- `onCarouselSearchOpen` reinicia query/resultados/error al abrir y muestra las recientes
+  persistentes; `onCarouselSearchClose` cancela el job de busqueda. Al enviar o tocar una
+  reciente se oculta el teclado para ver la grilla; `volumeControlStream = STREAM_MUSIC` para que
+  las teclas de volumen muestren/controlen multimedia. App 0.3.93 / 177.
+
 ## 0.3.92 - Buscador usable, atras correcto, barras del sistema y sugerencias mezcladas
 
 - `CarouselSearchOverlay`: `FocusRequester` + `LocalSoftwareKeyboardController` enfocan el campo

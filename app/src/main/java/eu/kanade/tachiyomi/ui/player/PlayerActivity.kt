@@ -340,6 +340,7 @@ class PlayerActivity : BaseActivity() {
         enableEdgeToEdge()
         registerSecureActivity(this)
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         setContentView(binding.root)
 
         // Install this before mpv initializes so a native-load failure is visible instead of
