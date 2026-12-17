@@ -502,10 +502,11 @@ private fun CarouselTopBar(
         )
         val qualityLabel = carouselQualityLabel(state.currentQualityTitle)
         if (qualityLabel != null && state.isOnlineSource) {
-            val qualityDescription = stringResource(AYMR.strings.carousel_quality) + ": " + qualityLabel
+            val qualityDescription = stringResource(AYMR.strings.carousel_current_quality, qualityLabel)
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp, max = MaterialTheme.padding.extraLarge * 5)
                     .padding(horizontal = MaterialTheme.padding.extraSmall)
                     .clip(MaterialTheme.shapes.small)
                     .background(Color.Black.copy(alpha = 0.34f))
@@ -890,6 +891,8 @@ private fun CarouselSubtitle(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(
                     horizontal = MaterialTheme.padding.small,
                     vertical = MaterialTheme.padding.extraSmall,
@@ -900,7 +903,12 @@ private fun CarouselSubtitle(
 }
 
 private fun carouselQualityLabel(title: String?): String? =
-    title?.substringBefore('·')?.trim()?.takeIf { it.isNotEmpty() }
+    title
+        ?.substringBefore('·')
+        ?.trim()
+        ?.trimEnd('Â', '\uFFFD')
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
 
 @Composable
 private fun CarouselCaption(

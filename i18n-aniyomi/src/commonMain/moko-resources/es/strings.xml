@@ -941,6 +941,7 @@
     <string name="carousel_subtitles">Subtítulos</string>
     <string name="carousel_audio">Audio</string>
     <string name="carousel_quality">Calidad</string>
+    <string name="carousel_current_quality">Calidad actual: %1$s</string>
     <string name="carousel_more">Más</string>
     <string name="carousel_profile">Perfil de la entrada</string>
     <string name="carousel_nav_profile">Perfil</string>

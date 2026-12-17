@@ -252,7 +252,7 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
-## 0.3.94 - Calidades y subtitulos en carrusel, historial separado e INbox 14.39
+## 0.3.95 - Calidades y subtitulos en carrusel, historial separado e INbox 14.39
 
 - Calidades en carrusel: `loadHosters` ahora marca `isLoadingHosters` en falso al terminar
   (antes la hoja de Calidad quedaba girando para siempre). `CarouselUiState.currentQualityTitle`
@@ -267,7 +267,10 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   `persistCarouselEpisode`); el Historial del perfil de la fuente combina el historial normal con
   `carouselPreferences.historyForSource(sourceId)`. El Historial normal ya no se llena con shorts.
 - Extensiones en Box Yuzono: Shorts 14.6 (clientes actualizados, VISIONOS id 101/visionOS 26.5 y
-  fallback IOS_PRODUCER) e INbox 14.39 con el mismo arreglo. App 0.3.94 / 178.
+  fallback IOS_PRODUCER) e INbox 14.39 con el mismo arreglo. App 0.3.95 / 179 (incluye
+  `isLoadingHosters` reseteado al cancelar/cambiar de item, seleccion determinista de subtitulos
+  tras `onCarouselTracksReady`, etiqueta de calidad limpia sin mojibake, subtitulos max 4 lineas y
+  proteccion contra fuga de historial al cambiar de un intent de carrusel a uno normal).
 
 ## 0.3.93 - Buscador limpio con recientes y teclado al enviar
 

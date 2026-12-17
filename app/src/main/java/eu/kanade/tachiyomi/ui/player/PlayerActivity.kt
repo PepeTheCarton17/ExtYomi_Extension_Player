@@ -277,7 +277,9 @@ class PlayerActivity : BaseActivity() {
 
         // A normal episode intent arriving while the carousel is active must leave carousel mode
         // first so the loop/overlay does not leak into classic playback.
-        if (carouselSourceId == -1L && viewModel.isCarouselMode.value) {
+        val leavingCarousel = carouselSourceId == -1L && viewModel.isCarouselMode.value
+        if (leavingCarousel) {
+            viewModel.saveCurrentEpisodeWatchingProgress()
             viewModel.stopCarousel()
             setupPlayerOrientation()
         }
@@ -303,7 +305,9 @@ class PlayerActivity : BaseActivity() {
             Notifications.ID_NEW_EPISODES,
         )
 
-        viewModel.saveCurrentEpisodeWatchingProgress()
+        if (!leavingCarousel) {
+            viewModel.saveCurrentEpisodeWatchingProgress()
+        }
 
         lifecycleScope.launchNonCancellable {
             viewModel.updateIsLoadingEpisode(true)
@@ -1716,12 +1720,10 @@ class PlayerActivity : BaseActivity() {
         // If no external audio or subtitle tracks are present, loadTracks() won't be
         // called and we need to call onFinishLoadingTracks() manually
         if (audioTracks == null && subtitleTracks == null) {
-            MPVLib.setPropertyString("sub-visibility", "yes")
             viewModel.onFinishLoadingTracks()
             return
         }
 
-        MPVLib.setPropertyString("sub-visibility", "yes")
         audioTracks?.forEachIndexed { index, audio ->
             // Force the first external track: after a quality switch the video can come back
             // with a silent embedded track and `auto` leaves it selected for a few seconds.

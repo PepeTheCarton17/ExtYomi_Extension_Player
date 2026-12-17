@@ -725,28 +725,26 @@ class PlayerViewModel @JvmOverloads constructor(
             if (MPVLib.getPropertyString("sid") != "no") {
                 activity.player.sid = -1
             }
+            activity.player.secondarySid = -1
             updateSubtitle(-1, -1)
-            return
-        }
-        val rawSelected = MPVLib.getPropertyString("sid")
-        val selected = rawSelected?.toIntOrNull() ?: -1
-        if (available.any { it.id == selected }) {
-            updateSubtitle(selected, -1)
             return
         }
         val remembered = rememberedTracks()
         if (remembered.subtitle?.off == true) {
             activity.player.sid = -1
+            activity.player.secondarySid = -1
             updateSubtitle(-1, -1)
             return
         }
         val preferred = remembered.subtitle?.findIn(subtitleTracks.value)
             ?: trackSelect.getPreferredTrackIndex(subtitleTracks.value)
         if (preferred != null) {
+            activity.player.secondarySid = -1
             activity.player.sid = preferred.id
             updateSubtitle(preferred.id, -1)
         } else {
             activity.player.sid = -1
+            activity.player.secondarySid = -1
             updateSubtitle(-1, -1)
         }
     }
@@ -807,6 +805,9 @@ class PlayerViewModel @JvmOverloads constructor(
         isLoadingTracks.update { _ -> true }
         updateIsLoadingEpisode(false)
         setPausedState()
+        // setupTracks has already issued the audio-add/sub-add commands; reloading the list now
+        // makes the remembered/preferred subtitle selection deterministic after all tracks exist.
+        loadTracks()
     }
 
     /** The tracks last picked in this source, unless remembering them is turned off. */
@@ -2929,7 +2930,10 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun saveCurrentEpisodeWatchingProgress() {
-        if (isCarouselMode.value) return
+        if (isCarouselMode.value) {
+            markCurrentCarouselItemWatched()
+            return
+        }
         currentEpisode.value?.let { saveWatchingProgress(it) }
     }
 
@@ -3559,7 +3563,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     /** Mirrors mpv's current subtitle line into the carousel overlay state. */
     fun updateCarouselSubtitle(text: String) {
-        if (!_isCarouselMode.value) return
+        if (!_isCarouselMode.value || isLoadingEpisode.value) return
         _carouselState.update { state ->
             if (state.subtitleText == text) state else state.copy(subtitleText = text)
         }
@@ -4408,6 +4412,7 @@ class PlayerViewModel @JvmOverloads constructor(
         carouselFeedToken.incrementAndGet()
         carouselSearchToken.incrementAndGet()
         getHosterVideoLinksJob?.cancel()
+        updateIsLoadingHosters(false)
     }
 
     private fun enterCarouselLoopMode() {
@@ -4806,6 +4811,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         carouselPlayJob?.cancel()
         getHosterVideoLinksJob?.cancel()
+        updateIsLoadingHosters(false)
         carouselPrefetchJob?.cancel()
         carouselPrefetchJob = null
         runCatching { VideoCacheProxy.stopPreviewPrefetching() }
