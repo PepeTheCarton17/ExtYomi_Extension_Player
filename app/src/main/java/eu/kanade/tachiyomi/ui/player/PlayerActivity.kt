@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -123,6 +124,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 class PlayerActivity : BaseActivity() {
     private val viewModel by viewModels<PlayerViewModel>(factoryProducer = { PlayerViewModelProviderFactory(this) })
@@ -220,6 +222,8 @@ class PlayerActivity : BaseActivity() {
         // In a source-fallback session, mpv reporting eof within this many seconds of the (claimed) end
         // while the episode is still "loading" means the stream never really played — advance sources.
         private const val FALLBACK_END_TOLERANCE_SECONDS = 5f
+        private const val CAROUSEL_VIDEO_ASPECT = 9f / 16f
+        private const val LARGE_WINDOW_MIN_WIDTH_DP = 600f
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -413,6 +417,7 @@ class PlayerActivity : BaseActivity() {
                             onSwitchToClassic = {
                                 binding.player.translationY = 0f
                                 viewModel.stopCarousel()
+                                applyCarouselVideoBounds(false)
                                 setupPlayerOrientation()
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -421,6 +426,10 @@ class PlayerActivity : BaseActivity() {
                 }
             }
         }
+
+        viewModel.isCarouselMode
+            .onEach { applyCarouselVideoBounds(it) }
+            .launchIn(lifecycleScope)
 
         onNewIntent(this.intent)
     }
@@ -805,10 +814,49 @@ class PlayerActivity : BaseActivity() {
         if (DeviceCapabilities.isWindowsSubsystemForAndroid) {
             // Recompute the surface after a WSA window resize so a stale frame doesn't stay over
             // the new video position.
-            viewModel.changeVideoAspect(playerPreferences.aspectState().get())
-            binding.player.requestLayout()
+            applyCarouselVideoBounds(viewModel.isCarouselMode.value)
         }
         viewModel.onCarouselHostResumed()
+    }
+
+    /**
+     * Keeps carousel video at a portrait stage in wide desktop/tablet windows instead of
+     * stretching one frame over the whole window. Phones keep the full-screen surface.
+     */
+    private fun applyCarouselVideoBounds(carouselMode: Boolean) {
+        val params = binding.player.layoutParams as? ConstraintLayout.LayoutParams ?: return
+        val metrics = resources.displayMetrics
+        val widthDp = metrics.widthPixels / metrics.density
+        val largeWindow = widthDp > LARGE_WINDOW_MIN_WIDTH_DP ||
+            DeviceCapabilities.isWindowsSubsystemForAndroid
+        val staged = carouselMode && largeWindow
+        if (staged) {
+            val stageWidth = minOf(
+                metrics.widthPixels,
+                (metrics.heightPixels * CAROUSEL_VIDEO_ASPECT).roundToInt(),
+            ).coerceAtLeast(1)
+            val stageHeight = (stageWidth / CAROUSEL_VIDEO_ASPECT)
+                .roundToInt()
+                .coerceAtMost(metrics.heightPixels)
+            params.width = stageWidth
+            params.height = stageHeight
+            params.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            params.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            params.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+        } else {
+            params.width = ConstraintLayout.LayoutParams.MATCH_PARENT
+            params.height = ConstraintLayout.LayoutParams.MATCH_PARENT
+            params.startToStart = ConstraintLayout.LayoutParams.UNSET
+            params.endToEnd = ConstraintLayout.LayoutParams.UNSET
+            params.topToTop = ConstraintLayout.LayoutParams.UNSET
+            params.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
+        }
+        binding.player.layoutParams = params
+        binding.player.requestLayout()
+        if (staged) {
+            viewModel.changeVideoAspect(playerPreferences.aspectState().get())
+        }
     }
 
     /** Translates the real mpv surface while the user swipes vertically; UI chrome stays fixed. */
@@ -822,7 +870,7 @@ class PlayerActivity : BaseActivity() {
         if (!isInPictureInPictureMode) {
             viewModel.changeVideoAspect(playerPreferences.aspectState().get())
             viewModel.onCarouselConfigurationChanged()
-            binding.player.requestLayout()
+            applyCarouselVideoBounds(viewModel.isCarouselMode.value)
         } else {
             viewModel.hideControls()
         }

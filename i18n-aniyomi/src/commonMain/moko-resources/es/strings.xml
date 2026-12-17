@@ -952,6 +952,9 @@
     <string name="carousel_tab_downloads">Descargados</string>
     <string name="carousel_tab_bookmarked">Guardados</string>
     <string name="carousel_tab_history">Historial</string>
+    <string name="carousel_tab_following">Siguiendo</string>
+    <string name="carousel_profile_empty_following">Aún no sigues a ningún perfil. Toca el + en el avatar de un perfil del carrusel para seguirlo.</string>
+    <string name="carousel_unfollow">Dejar de seguir</string>
     <string name="carousel_profile_refresh">Actualizar perfil</string>
     <string name="carousel_profile_loading">Cargando perfil…</string>
     <string name="carousel_profile_error">No se pudieron cargar los datos</string>

@@ -78,9 +78,11 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.entries.components.ItemCover
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.CarouselRailAction
+import eu.kanade.tachiyomi.util.system.DeviceCapabilities
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
+import mihon.core.designsystem.utils.isMediumWidthWindow
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
@@ -322,6 +324,7 @@ private fun CarouselInactivePage(
     item: CarouselFeedItem,
     modifier: Modifier = Modifier,
 ) {
+    val showFullCover = !isMediumWidthWindow() && !DeviceCapabilities.isWindowsSubsystemForAndroid
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -329,14 +332,14 @@ private fun CarouselInactivePage(
         contentAlignment = Alignment.Center,
     ) {
         val coverUrl = item.thumbnailUrl ?: item.coverUrl
-        if (coverUrl != null) {
+        if (showFullCover && coverUrl != null) {
             ItemCover.Book(
                 data = coverUrl,
                 modifier = Modifier.fillMaxSize(),
                 contentDescription = item.title,
                 shape = RectangleShape,
             )
-        } else {
+        } else if (showFullCover) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

@@ -65,6 +65,10 @@ fun CarouselOverlayHost(
                 viewModel.onCarouselRefreshProfile()
             }
 
+            override fun onUnfollowProfile(entryUrl: String) {
+                viewModel.onCarouselUnfollowProfile(entryUrl)
+            }
+
             override fun onVideoDragOffset(offsetY: Float) {
                 activity.setCarouselVideoTranslationY(offsetY)
             }

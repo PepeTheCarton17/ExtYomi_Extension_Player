@@ -252,6 +252,27 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.90 - Seguidos reales, descarga de Shorts y perfil/WSA adaptables
+
+- Seguir (`+`) ahora guarda el perfil en la extension (`CarouselAnimeSource.setCarouselFollow` /
+  `getCarouselFollowedProfiles` en `source-api` y `lib/carouselapi`); Shorts 14.4 persiste titulo,
+  avatar y descripcion, mezcla videos de hasta 3 perfiles seguidos al inicio del feed y expone la
+  lista de seguidos. El perfil de la fuente anade la pestana `Siguiendo` con tarjetas de perfil y
+  boton `Dejar de seguir`; `CarouselPreferences` guarda metadatos locales y enriquece follows
+  antiguos con el historial del carrusel. En Shorts 14.4 la pestana 5 y el diseno se adaptan:
+  riel de navegacion y panel lateral + grilla adaptable en pantallas grandes, contenido centrado
+  con ancho maximo en medianas y pestanas desplazables en telefono.
+- Descarga de Shorts: `AnimeDownloader` fallaba en FFmpeg (`certificate verify failed`) al abrir
+  los subtitulos directos de YouTube timedtext porque el OpenSSL de FFmpegKit no confia en el CA
+  de Android. Shorts 14.4 registra los subtitulos en `StreamRelay.registerSubtitle`: OkHttp los
+  descarga una vez y el rele los sirve localmente en `text/vtt`; la descarga completa video,
+  audio y subtitulos.
+- WSA/pantallas grandes: ademas de no trasladar la superficie, `PlayerActivity` centra el
+  `AniyomiMPVView` en un escenario vertical 9:16 cuando el carrusel corre en una ventana WSA o
+  mayor a 600 dp (`applyCarouselVideoBounds`), y `CarouselInactivePage` deja de dibujar la portada
+  a pantalla completa en esos tamanos. Evita el frame gigante que tapaba el reproductor.
+- Version app 0.3.90 / 174; Shorts 14.4 / code 4.
+
 ## 0.3.89 - Perfil de la fuente, historial real, pausa al deslizar y recuperacion de hosters
 
 - La barra inferior Perfil vuelve a ser el Perfil de la fuente del mock: cabecera con version e

@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.player.carousel
 
 import android.util.Base64
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.CarouselFollowedProfile
 import tachiyomi.core.common.preference.PreferenceStore
 import java.nio.charset.StandardCharsets
 
@@ -15,12 +16,16 @@ class CarouselPreferences(
 ) {
     private val watchedPref = preferenceStore.getString(WATCHED_KEY, "")
     private val followPref = preferenceStore.getString(FOLLOW_KEY, "")
+    private val followProfilePref = preferenceStore.getString(FOLLOW_PROFILE_KEY, "")
 
     @Volatile
     private var watchedCache: List<CarouselWatchedItem>? = null
 
     @Volatile
     private var followCache: Set<String>? = null
+
+    @Volatile
+    private var followProfileCache: List<LocalFollowedProfile>? = null
 
     fun watchedForSource(sourceId: Long): Set<CarouselWatchedKey> =
         readWatched()
@@ -75,16 +80,97 @@ class CarouselPreferences(
     fun isFollowing(sourceId: Long, entryUrl: String): Boolean =
         readFollows().contains(followKey(sourceId, entryUrl))
 
-    fun setFollowing(sourceId: Long, entryUrl: String, following: Boolean) {
+    fun setFollowing(
+        sourceId: Long,
+        entryUrl: String,
+        following: Boolean,
+        profile: CarouselFollowedProfile? = null,
+    ) {
         val key = followKey(sourceId, entryUrl)
         val current = readFollows().toMutableSet()
         if (following) current += key else current -= key
         followCache = current
         followPref.set(current.sorted().joinToString("\n"))
+
+        val profiles = readFollowProfiles().toMutableList()
+        profiles.removeAll { it.sourceId == sourceId && it.profile.entryUrl == entryUrl }
+        if (following && profile != null) {
+            profiles += LocalFollowedProfile(sourceId, profile)
+        }
+        followProfileCache = profiles
+        followProfilePref.set(profiles.joinToString("\n", transform = ::encodeFollowProfileLine))
     }
+
+    fun followedEntryUrlsForSource(sourceId: Long): List<String> {
+        val prefix = "$sourceId|"
+        return readFollows()
+            .filter { it.startsWith(prefix) }
+            .mapNotNull { decode(it.removePrefix(prefix)) }
+    }
+
+    fun followedProfilesForSource(sourceId: Long): List<CarouselFollowedProfile> =
+        readFollowProfiles()
+            .filter { it.sourceId == sourceId }
+            .map { it.profile }
+
+    /** Title/avatar metadata of recently watched items, used to enrich legacy follows. */
+    fun entryProfilesForSource(sourceId: Long): Map<String, CarouselFollowedProfile> =
+        readWatched()
+            .asSequence()
+            .filter { it.sourceId == sourceId }
+            .sortedByDescending { it.watchedAt }
+            .associate { item ->
+                item.entryUrl to CarouselFollowedProfile(
+                    entryUrl = item.entryUrl,
+                    title = item.entryTitle.ifBlank { item.title },
+                    avatarUrl = item.thumbnailUrl,
+                )
+            }
 
     private fun followKey(sourceId: Long, entryUrl: String): String =
         "$sourceId|${encode(entryUrl)}"
+
+    private data class LocalFollowedProfile(
+        val sourceId: Long,
+        val profile: CarouselFollowedProfile,
+    )
+
+    private fun readFollowProfiles(): List<LocalFollowedProfile> {
+        followProfileCache?.let { return it }
+        val parsed = followProfilePref.get()
+            .lineSequence()
+            .mapNotNull(::decodeFollowProfileLine)
+            .toList()
+        followProfileCache = parsed
+        return parsed
+    }
+
+    private fun encodeFollowProfileLine(entry: LocalFollowedProfile): String = listOf(
+        entry.sourceId.toString(),
+        encode(entry.profile.entryUrl),
+        encode(entry.profile.title),
+        encode(entry.profile.avatarUrl.orEmpty()),
+        encode(entry.profile.description.orEmpty()),
+    ).joinToString("|")
+
+    private fun decodeFollowProfileLine(line: String): LocalFollowedProfile? {
+        val parts = line.split('|')
+        if (parts.size < 5) return null
+        val sourceId = parts[0].toLongOrNull() ?: return null
+        val entryUrl = decode(parts[1]) ?: return null
+        val title = decode(parts[2]) ?: return null
+        val avatar = decode(parts[3]).orEmpty().takeIf { it.isNotEmpty() }
+        val description = decode(parts[4]).orEmpty().takeIf { it.isNotEmpty() }
+        return LocalFollowedProfile(
+            sourceId = sourceId,
+            profile = CarouselFollowedProfile(
+                entryUrl = entryUrl,
+                title = title,
+                avatarUrl = avatar,
+                description = description,
+            ),
+        )
+    }
 
     private fun readFollows(): Set<String> {
         followCache?.let { return it }
@@ -164,6 +250,7 @@ class CarouselPreferences(
     companion object {
         private const val WATCHED_KEY = "pref_carousel_watched_v1"
         private const val FOLLOW_KEY = "pref_carousel_follow_v1"
+        private const val FOLLOW_PROFILE_KEY = "pref_carousel_follow_profiles_v1"
         private const val MAX_WATCHED_ITEMS = 600
     }
 }

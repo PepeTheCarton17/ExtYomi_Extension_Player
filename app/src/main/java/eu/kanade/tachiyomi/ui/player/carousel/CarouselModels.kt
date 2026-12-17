@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.player.carousel
 
 import eu.kanade.tachiyomi.animesource.CarouselConfig
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.CarouselFollowedProfile
 import eu.kanade.tachiyomi.animesource.CarouselSection
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 
@@ -39,6 +40,7 @@ enum class CarouselProfileTab {
     Downloads,
     Bookmarked,
     History,
+    Following,
 }
 
 data class CarouselProfileEntry(
@@ -63,12 +65,14 @@ data class CarouselSourceProfile(
     val downloads: List<CarouselProfileEntry> = emptyList(),
     val bookmarked: List<CarouselProfileEntry> = emptyList(),
     val history: List<CarouselProfileEntry> = emptyList(),
+    val following: List<CarouselFollowedProfile> = emptyList(),
 ) {
     fun entriesFor(tab: CarouselProfileTab): List<CarouselProfileEntry> = when (tab) {
         CarouselProfileTab.MyList -> myList
         CarouselProfileTab.Downloads -> downloads
         CarouselProfileTab.Bookmarked -> bookmarked
         CarouselProfileTab.History -> history
+        CarouselProfileTab.Following -> emptyList()
     }
 }
 
@@ -139,6 +143,7 @@ interface CarouselUiCallbacks {
     fun onDestinationSelected(destination: CarouselDestination)
     fun onSelectProfileTab(tab: CarouselProfileTab)
     fun onRefreshProfile()
+    fun onUnfollowProfile(entryUrl: String)
     fun onVideoDragOffset(offsetY: Float)
     fun onToggleLibrary()
     fun onDownload()

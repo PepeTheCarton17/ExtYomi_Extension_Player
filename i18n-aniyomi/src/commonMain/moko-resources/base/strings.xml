@@ -1033,6 +1033,9 @@
     <string name="carousel_tab_downloads">Downloads</string>
     <string name="carousel_tab_bookmarked">Saved</string>
     <string name="carousel_tab_history">History</string>
+    <string name="carousel_tab_following">Following</string>
+    <string name="carousel_profile_empty_following">You are not following any profile yet. Tap the + on a carousel avatar to follow it.</string>
+    <string name="carousel_unfollow">Unfollow</string>
     <string name="carousel_profile_refresh">Refresh profile</string>
     <string name="carousel_profile_loading">Loading profile…</string>
     <string name="carousel_profile_error">Could not load profile data</string>

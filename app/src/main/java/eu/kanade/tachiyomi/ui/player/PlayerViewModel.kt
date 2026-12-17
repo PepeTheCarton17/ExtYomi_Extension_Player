@@ -56,8 +56,8 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
 import eu.kanade.tachiyomi.animesource.CarouselConfig
-import eu.kanade.tachiyomi.animesource.CarouselExtensionAction
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.CarouselFollowedProfile
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -3590,6 +3590,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     downloads = previous?.downloads.orEmpty(),
                     bookmarked = previous?.bookmarked.orEmpty(),
                     history = previous?.history.orEmpty(),
+                    following = previous?.following.orEmpty(),
                 ),
             )
         }
@@ -3735,6 +3736,45 @@ class PlayerViewModel @JvmOverloads constructor(
         val historyIds = history.mapTo(mutableSetOf()) { it.animeId }
         val extraHistory = entriesByAnime.values
             .filter { it.animeId !in historyIds && (it.progress ?: 0f) > 0f }
+        val extensionFollowing = (source as? CarouselAnimeSource)?.let { carouselSource ->
+            runCarouselCatching { carouselSource.getCarouselFollowedProfiles() }.getOrElse { e ->
+                logcat(LogPriority.WARN, e) { "Carousel followed profiles failed" }
+                emptyList()
+            }
+        }.orEmpty()
+        val localFollowing = carouselPreferences.followedProfilesForSource(sourceId)
+        val entryMetadata = carouselPreferences.entryProfilesForSource(sourceId)
+        val mergedFollowing = LinkedHashMap<String, CarouselFollowedProfile>()
+        localFollowing.forEach { profile ->
+            if (profile.entryUrl.isNotBlank()) mergedFollowing[profile.entryUrl] = profile
+        }
+        extensionFollowing.forEach { profile ->
+            if (profile.entryUrl.isBlank()) return@forEach
+            val previous = mergedFollowing[profile.entryUrl]
+            val metadata = entryMetadata[profile.entryUrl]
+            mergedFollowing[profile.entryUrl] = CarouselFollowedProfile(
+                entryUrl = profile.entryUrl,
+                title = profile.title.ifBlank { previous?.title.orEmpty() }
+                    .ifBlank { metadata?.title.orEmpty() }
+                    .ifBlank { carouselFollowFallbackTitle(profile.entryUrl) },
+                avatarUrl = profile.avatarUrl?.takeIf { it.isNotBlank() }
+                    ?: previous?.avatarUrl?.takeIf { it.isNotBlank() }
+                    ?: metadata?.avatarUrl,
+                description = profile.description?.takeIf { it.isNotBlank() }
+                    ?: previous?.description,
+            )
+        }
+        carouselPreferences.followedEntryUrlsForSource(sourceId).forEach { entryUrl ->
+            if (entryUrl.isBlank() || mergedFollowing.containsKey(entryUrl)) return@forEach
+            val metadata = entryMetadata[entryUrl]
+            mergedFollowing[entryUrl] = CarouselFollowedProfile(
+                entryUrl = entryUrl,
+                title = metadata?.title?.takeIf { it.isNotBlank() }
+                    ?: carouselFollowFallbackTitle(entryUrl),
+                avatarUrl = metadata?.avatarUrl,
+                description = metadata?.description,
+            )
+        }
         return CarouselSourceProfile(
             sourceId = sourceId,
             sourceName = source?.name ?: extension?.name.orEmpty(),
@@ -3747,8 +3787,12 @@ class PlayerViewModel @JvmOverloads constructor(
             downloads = downloads.sortedBy { it.title.lowercase(Locale.ROOT) },
             bookmarked = bookmarked.sortedBy { it.title.lowercase(Locale.ROOT) },
             history = history + extraHistory.sortedBy { it.title.lowercase(Locale.ROOT) },
+            following = mergedFollowing.values.sortedBy { it.title.lowercase(Locale.ROOT) },
         )
     }
+
+    private fun carouselFollowFallbackTitle(entryUrl: String): String =
+        entryUrl.substringAfterLast('/').substringBefore('?').ifBlank { entryUrl }
 
     /** Pauses playback when opening the real entry profile and resumes when the player returns. */
     fun onCarouselExternalProfileOpen() {
@@ -4060,23 +4104,123 @@ class PlayerViewModel @JvmOverloads constructor(
         val key = carouselFollowKey(state.sourceId, item.entryUrl)
         val previous = carouselFollowState[key] ?: state.followEnabled
         val optimistic = !previous
+        val profile = CarouselFollowedProfile(
+            entryUrl = item.entryUrl,
+            title = item.entryTitle.ifBlank { item.title },
+            avatarUrl = item.coverUrl,
+            description = item.description,
+        )
         carouselFollowState[key] = optimistic
         _carouselState.update { it.copy(followEnabled = optimistic) }
         viewModelScope.launchIO {
             val result = runCarouselCatching {
-                source.onCarouselAction(item, CarouselExtensionAction.Follow)
+                source.setCarouselFollow(profile, optimistic)
             }
             val finalState = result.getOrElse { e ->
                 logcat(LogPriority.WARN, e) { "Carousel follow action failed" }
                 previous
             }
             carouselFollowState[key] = finalState
-            carouselPreferences.setFollowing(state.sourceId, item.entryUrl, finalState)
+            carouselPreferences.setFollowing(state.sourceId, item.entryUrl, finalState, profile)
             if (!_isCarouselMode.value) return@launchIO
-            val current = _carouselState.value
-            val currentItem = current.items.getOrNull(current.currentIndex)
-            if (current.sourceId == state.sourceId && currentItem?.entryUrl == item.entryUrl) {
-                _carouselState.update { it.copy(followEnabled = finalState) }
+            _carouselState.update { current ->
+                var next = current
+                if (current.sourceId == state.sourceId) {
+                    val currentItem = current.items.getOrNull(current.currentIndex)
+                    if (currentItem?.entryUrl == item.entryUrl) {
+                        next = next.copy(followEnabled = finalState)
+                    }
+                    if (current.profile.sourceId == state.sourceId) {
+                        val updatedFollowing = if (finalState) {
+                            (current.profile.following.filterNot { it.entryUrl == profile.entryUrl } + profile)
+                                .sortedBy { it.title.lowercase(Locale.ROOT) }
+                        } else {
+                            current.profile.following.filterNot { it.entryUrl == profile.entryUrl }
+                        }
+                        next = next.copy(profile = next.profile.copy(following = updatedFollowing))
+                    }
+                }
+                next
+            }
+        }
+    }
+
+    fun onCarouselUnfollowProfile(entryUrl: String) {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        val sourceId = state.sourceId
+        if (entryUrl.isBlank() || !state.profileVisible) return
+        val profile = state.profile.following.firstOrNull { it.entryUrl == entryUrl }
+            ?: CarouselFollowedProfile(
+                entryUrl = entryUrl,
+                title = carouselFollowFallbackTitle(entryUrl),
+            )
+        val key = carouselFollowKey(sourceId, entryUrl)
+        carouselFollowState[key] = false
+        _carouselState.update { current ->
+            if (current.sourceId != sourceId || current.profile.sourceId != sourceId) {
+                current
+            } else {
+                current.copy(
+                    profile = current.profile.copy(
+                        following = current.profile.following.filterNot { it.entryUrl == entryUrl },
+                    ),
+                )
+            }
+        }
+        updateCurrentFollowIfMatches(sourceId, entryUrl, false)
+        viewModelScope.launchIO {
+            val source = sourceManager.get(sourceId) as? CarouselAnimeSource
+            val result = runCarouselCatching {
+                source?.setCarouselFollow(profile, false) ?: false
+            }
+            result.onFailure { e ->
+                logcat(LogPriority.WARN, e) { "Carousel unfollow failed" }
+                carouselFollowState[key] = true
+                if (_isCarouselMode.value) {
+                    _carouselState.update { current ->
+                        if (current.sourceId != sourceId || current.profile.sourceId != sourceId) {
+                            current
+                        } else {
+                            val restored = (current.profile.following.filterNot { it.entryUrl == entryUrl } + profile)
+                                .sortedBy { it.title.lowercase(Locale.ROOT) }
+                            current.copy(profile = current.profile.copy(following = restored))
+                        }
+                    }
+                    updateCurrentFollowIfMatches(sourceId, entryUrl, true)
+                }
+            }.onSuccess {
+                carouselPreferences.setFollowing(sourceId, entryUrl, false, profile)
+                if (_isCarouselMode.value) {
+                    _carouselState.update { current ->
+                        if (current.sourceId != sourceId || current.profile.sourceId != sourceId) {
+                            current
+                        } else {
+                            current.copy(
+                                profile = current.profile.copy(
+                                    following = current.profile.following.filterNot { it.entryUrl == entryUrl },
+                                ),
+                            )
+                        }
+                    }
+                    updateCurrentFollowIfMatches(sourceId, entryUrl, false)
+                }
+            }
+        }
+    }
+
+    private fun updateCurrentFollowIfMatches(sourceId: Long, entryUrl: String, followEnabled: Boolean) {
+        if (!_isCarouselMode.value) return
+        _carouselState.update { current ->
+            if (current.sourceId != sourceId) {
+                current
+            } else {
+                val currentItem = current.items.getOrNull(current.currentIndex)
+                if (currentItem?.entryUrl == entryUrl) {
+                    current.copy(followEnabled = followEnabled)
+                } else {
+                    current
+                }
             }
         }
     }
