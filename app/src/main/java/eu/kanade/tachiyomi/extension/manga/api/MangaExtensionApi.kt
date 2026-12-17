@@ -228,8 +228,10 @@ internal class MangaExtensionApi {
             val pkgName = installedExt.pkgName
             val availableExt = extensions.find { it.pkgName == pkgName } ?: continue
             val hasUpdate = availableExt.versionCode > installedExt.versionCode ||
-                (availableExt.versionCode == installedExt.versionCode &&
-                    availableExt.libVersion > installedExt.libVersion)
+                (
+                    availableExt.versionCode == installedExt.versionCode &&
+                        availableExt.libVersion > installedExt.libVersion
+                    )
             if (hasUpdate) {
                 extensionsWithUpdate.add(installedExt)
             }
