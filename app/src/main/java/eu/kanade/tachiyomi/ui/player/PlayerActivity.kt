@@ -802,12 +802,20 @@ class PlayerActivity : BaseActivity() {
                 viewModel.pauseUnpause()
             }
         }
+        if (DeviceCapabilities.isWindowsSubsystemForAndroid) {
+            // Recompute the surface after a WSA window resize so a stale frame doesn't stay over
+            // the new video position.
+            viewModel.changeVideoAspect(playerPreferences.aspectState().get())
+            binding.player.requestLayout()
+        }
         viewModel.onCarouselHostResumed()
     }
 
     /** Translates the real mpv surface while the user swipes vertically; UI chrome stays fixed. */
     fun setCarouselVideoTranslationY(offsetY: Float) {
-        binding.player.translationY = offsetY
+        // WSA's compositor leaves a stale frame/window when the SurfaceView is translated; keep
+        // the surface fixed there and only animate it on real touch devices.
+        binding.player.translationY = if (DeviceCapabilities.isWindowsSubsystemForAndroid) 0f else offsetY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

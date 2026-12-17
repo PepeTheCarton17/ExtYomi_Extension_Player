@@ -145,7 +145,12 @@ class EpisodeLoader {
         private suspend fun getHostersOnHttp(episode: Episode, source: AnimeHttpSource): List<Hoster> {
             val cache = HosterCache.shared()
             val persist = !Injekt.get<BasePreferences>().incognitoMode().get()
-            cache.getHosters(source.id, episode.url)?.let { return it }
+            cache.getHosters(source.id, episode.url)?.let { cached ->
+                // Extensions without a hoster list wrap their videos in a placeholder hoster. An
+                // empty video list must never be reused forever: drop it and ask the source again.
+                if (cached.any { it.videoList == null || it.videoList.isNotEmpty() }) return cached
+                cache.invalidateEpisode(source.id, episode.url)
+            }
 
             // TODO(1.6): Remove else block when dropping support for ext lib <1.6
             val hosters = if (checkHasHosters(source)) {
@@ -156,7 +161,9 @@ class EpisodeLoader {
                     .let { source.run { it.sortVideos() } }
                     .toHosterList()
             }
-            cache.putHosters(source.id, episode.url, hosters, persist)
+            if (hosters.any { it.videoList == null || it.videoList.isNotEmpty() }) {
+                cache.putHosters(source.id, episode.url, hosters, persist)
+            }
             return hosters
         }
 

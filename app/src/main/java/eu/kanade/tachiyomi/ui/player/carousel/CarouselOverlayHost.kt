@@ -37,6 +37,12 @@ fun CarouselOverlayHost(
 
             override fun onOpenEntry() {
                 val animeId = viewModel.carouselState.value.entryAnimeId ?: return
+                viewModel.onCarouselExternalProfileOpen()
+                MainActivity.openAnimeScreen(activity, animeId, fromCarousel = true)
+            }
+
+            override fun onOpenProfileEntry(animeId: Long) {
+                viewModel.onCarouselExternalProfileOpen()
                 MainActivity.openAnimeScreen(activity, animeId, fromCarousel = true)
             }
 
@@ -51,8 +57,12 @@ fun CarouselOverlayHost(
                 }
             }
 
-            override fun onHistoryItemClick(item: CarouselWatchedItem) {
-                viewModel.onCarouselHistoryItemClick(item)
+            override fun onSelectProfileTab(tab: CarouselProfileTab) {
+                viewModel.onCarouselSelectProfileTab(tab)
+            }
+
+            override fun onRefreshProfile() {
+                viewModel.onCarouselRefreshProfile()
             }
 
             override fun onVideoDragOffset(offsetY: Float) {

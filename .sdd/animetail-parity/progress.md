@@ -252,6 +252,29 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.89 - Perfil de la fuente, historial real, pausa al deslizar y recuperacion de hosters
+
+- La barra inferior Perfil vuelve a ser el Perfil de la fuente del mock: cabecera con version e
+  idioma, stats reales y pestanas Mi lista (`anime.favorite`), Descargados (conteo real de
+  descargas), Guardados (`episode.bookmark`) e Historial (`animehistory`/progreso de episodios).
+  Tocar una entrada abre `AnimeScreen` real en su tarea y vuelve al carrusel.
+- El carrusel persiste progreso e historial del episodio (`saveEpisodeProgress` +
+  `saveEpisodeHistory`) al deslizar, pausar, abrir perfil o salir; mantiene ademas el filtro de
+  vistos propio del carrusel para no repetir shorts. El perfil de fuente pausa el audio al abrirse
+  y lo reanuda al volver; abrir el perfil real de entrada tambien pausa y reanuda al regresar.
+- El boton central de pausa solo se muestra una vez al inicio de la sesion y cuando el usuario
+  pausa; deja de reaparecer tras deslizar. El `+` rojo de seguir va encimado en el borde inferior
+  del avatar del riel.
+- `recoverCarouselHosters` invalida `HosterCache` de la entrada y reintenta cuando `init` falla o
+  la lista de hosters queda vacia; Reintentar invalida la entrada, limpia `currentHosterList` y
+  reproduce de nuevo. `EpisodeLoader.getHostersOnHttp` descarta y no guarda listas de hosters sin
+  ningun video (el placeholder `NO_HOSTER_LIST` vacio), evitando que una cache envenenada deje
+  todos los videos sin hosters hasta reiniciar el proceso.
+- En WSA `setCarouselVideoTranslationY` mantiene la superficie fija (0) para no dejar el frame
+  fantasma del compositor; en moviles sigue acompanando el desliz.
+- `CarouselProfileOverlay` reescrito con grilla de 3 columnas, estados loading/empty/error y
+  contadores derivados de las mismas listas.
+
 ## 0.3.88 - Carrusel sin esperar pistas externas y subtitulos sin auto-seleccion
 
 - En emulador 0.3.87 el video precargado abria `file-loaded` ~0.4 s despues de `Loading video`

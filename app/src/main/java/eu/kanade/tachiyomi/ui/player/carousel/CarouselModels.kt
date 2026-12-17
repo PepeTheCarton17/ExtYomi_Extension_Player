@@ -34,6 +34,44 @@ enum class CarouselDestination {
     Profile,
 }
 
+enum class CarouselProfileTab {
+    MyList,
+    Downloads,
+    Bookmarked,
+    History,
+}
+
+data class CarouselProfileEntry(
+    val animeId: Long,
+    val title: String,
+    val coverUrl: String?,
+    val totalEpisodes: Int? = null,
+    val downloaded: Boolean = false,
+    val bookmarked: Boolean = false,
+    val progress: Float? = null,
+)
+
+data class CarouselSourceProfile(
+    val sourceId: Long = -1L,
+    val sourceName: String = "",
+    val packageVersion: String = "",
+    val language: String = "",
+    val selectedTab: CarouselProfileTab = CarouselProfileTab.MyList,
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val myList: List<CarouselProfileEntry> = emptyList(),
+    val downloads: List<CarouselProfileEntry> = emptyList(),
+    val bookmarked: List<CarouselProfileEntry> = emptyList(),
+    val history: List<CarouselProfileEntry> = emptyList(),
+) {
+    fun entriesFor(tab: CarouselProfileTab): List<CarouselProfileEntry> = when (tab) {
+        CarouselProfileTab.MyList -> myList
+        CarouselProfileTab.Downloads -> downloads
+        CarouselProfileTab.Bookmarked -> bookmarked
+        CarouselProfileTab.History -> history
+    }
+}
+
 data class CarouselWatchedItem(
     val sourceId: Long,
     val entryUrl: String,
@@ -90,15 +128,17 @@ data class CarouselUiState(
     val isLoadingMore: Boolean = false,
     val isEntryPlaylistMode: Boolean = false,
     val profileVisible: Boolean = false,
-    val profileHistory: List<CarouselWatchedItem> = emptyList(),
+    val profile: CarouselSourceProfile = CarouselSourceProfile(),
 )
 
 interface CarouselUiCallbacks {
     fun onBack()
     fun onSwitchToClassic()
     fun onOpenEntry()
+    fun onOpenProfileEntry(animeId: Long)
     fun onDestinationSelected(destination: CarouselDestination)
-    fun onHistoryItemClick(item: CarouselWatchedItem)
+    fun onSelectProfileTab(tab: CarouselProfileTab)
+    fun onRefreshProfile()
     fun onVideoDragOffset(offsetY: Float)
     fun onToggleLibrary()
     fun onDownload()

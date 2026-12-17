@@ -536,16 +536,27 @@ private fun CarouselCenterContent(
 ) {
     val loading = state.itemLoading || state.isLoading
     val error = state.itemError
-    var playbackFeedbackVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(state.paused, state.currentIndex, loading, error) {
+    var introFeedbackDone by remember { mutableStateOf(false) }
+    var introFeedbackVisible by remember { mutableStateOf(false) }
+    var pauseFeedbackVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(state.paused, loading, error) {
         if (loading || error != null) {
-            playbackFeedbackVisible = false
-        } else if (state.paused) {
-            playbackFeedbackVisible = true
-        } else {
-            playbackFeedbackVisible = true
+            pauseFeedbackVisible = false
+            return@LaunchedEffect
+        }
+        if (state.paused) {
+            // Wait a moment so the internal pause while switching chapters never flashes the
+            // play button; only a pause that stays active is shown.
+            delay(250)
+            pauseFeedbackVisible = true
+            return@LaunchedEffect
+        }
+        pauseFeedbackVisible = false
+        if (!introFeedbackDone) {
+            introFeedbackDone = true
+            introFeedbackVisible = true
             delay(CENTER_PAUSE_VISIBLE_MS)
-            playbackFeedbackVisible = false
+            introFeedbackVisible = false
         }
     }
     Box(
@@ -589,7 +600,7 @@ private fun CarouselCenterContent(
                     Text(text = stringResource(AYMR.strings.carousel_retry))
                 }
             }
-            else -> if (state.paused || playbackFeedbackVisible) {
+            else -> if ((state.paused && pauseFeedbackVisible) || introFeedbackVisible) {
                 val toggleDescription = if (state.paused) {
                     stringResource(AYMR.strings.action_play)
                 } else {
@@ -664,13 +675,14 @@ private fun CarouselProfileRailButton(
     callbacks: CarouselUiCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        modifier = modifier.size(54.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .align(Alignment.TopCenter)
+                .size(44.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = callbacks::onOpenEntry),
             contentAlignment = Alignment.Center,
@@ -697,16 +709,35 @@ private fun CarouselProfileRailButton(
             } else {
                 stringResource(AYMR.strings.carousel_follow)
             }
-            IconButton(
-                onClick = callbacks::onToggleFollow,
-                modifier = Modifier.size(48.dp),
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = callbacks::onToggleFollow)
+                    .semantics { contentDescription = followDescription },
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = followDescription,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(22.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (state.followEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    contentColor = if (state.followEnabled) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onError
+                    },
+                    modifier = Modifier.size(20.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.padding(MaterialTheme.padding.extraSmall),
+                    )
+                }
             }
         }
     }
