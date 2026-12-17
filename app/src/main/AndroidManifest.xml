@@ -374,7 +374,8 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:theme="@style/Theme.Tachiyomi">
+            android:theme="@style/Theme.Tachiyomi"
+            android:windowSoftInputMode="adjustResize">
 
             <!-- External player: Aniyomi forks and browsers send direct video URLs here. -->
             <intent-filter android:label="@string/app_name">
