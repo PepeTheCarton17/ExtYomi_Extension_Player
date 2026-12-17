@@ -205,8 +205,8 @@ private const val CAROUSEL_HOLD_SPEED_BASE = 2f
 private const val CAROUSEL_HOLD_SPEED_MIN = 0.25f
 private const val CAROUSEL_HOLD_SPEED_MAX = 4f
 private const val CAROUSEL_HOLD_SPEED_DRAG_SENSITIVITY = 0.01f
-private const val CAROUSEL_PREFETCH_NEXT_ITEMS = 1
-private const val CAROUSEL_PREFETCH_DELAY_MS = 800L
+private const val CAROUSEL_PREFETCH_NEXT_ITEMS = 2
+private const val CAROUSEL_PREFETCH_DELAY_MS = 500L
 private const val CAROUSEL_PREFETCH_CLEANUP_DISTANCE = 5
 private const val CAROUSEL_SEARCH_RECENT_LIMIT = 8
 private const val CAROUSEL_MAX_WATCHED_SKIP_PAGES = 4
@@ -3399,9 +3399,6 @@ class PlayerViewModel @JvmOverloads constructor(
             isEntryPlaylistMode = true,
         )
         syncCarouselLiveState()
-        if (items.isNotEmpty()) {
-            scheduleCarouselPrefetchAndCleanup()
-        }
     }
 
     fun stopCarousel() {
@@ -4302,7 +4299,6 @@ class PlayerViewModel @JvmOverloads constructor(
             if (existingHosters != null && existingHosters.isNotEmpty()) {
                 updateCarouselLoadedMetadata(token, index, anime.id, epId, source, anime, currentEpisode.value)
                 loadHosters(source, existingHosters, qualityIndex.first, qualityIndex.second)
-                scheduleCarouselPrefetchAndCleanup()
             } else {
                 val domainEpisode = episode.toDomainEpisode() ?: error("Episode not available")
                 val hosters = loadCarouselHosters(source, domainEpisode, anime)
@@ -4316,7 +4312,6 @@ class PlayerViewModel @JvmOverloads constructor(
                 currentHosterList = hosters
                 updateCarouselLoadedMetadata(token, index, anime.id, epId, source, anime, episode)
                 loadHosters(source, hosters, -1, -1)
-                scheduleCarouselPrefetchAndCleanup()
             }
             return
         }
@@ -4357,7 +4352,6 @@ class PlayerViewModel @JvmOverloads constructor(
             episode = loadedEpisode,
         )
         loadHosters(source, hosters, initResult.videoIndex.first, initResult.videoIndex.second)
-        scheduleCarouselPrefetchAndCleanup()
     }
 
     private suspend fun playRemoteCarouselItem(token: Int, index: Int, item: CarouselFeedItem) {
@@ -4416,7 +4410,6 @@ class PlayerViewModel @JvmOverloads constructor(
             episode = loadedEpisode,
         )
         loadHosters(loadedSource, hosters, initResult.videoIndex.first, initResult.videoIndex.second)
-        scheduleCarouselPrefetchAndCleanup()
     }
 
     private suspend fun loadCarouselHosters(
@@ -4598,8 +4591,9 @@ class PlayerViewModel @JvmOverloads constructor(
         val sourceId = state.sourceId
         val nextItems = state.items.drop(state.currentIndex + 1).take(CAROUSEL_PREFETCH_NEXT_ITEMS)
         if (nextItems.isEmpty()) return
-        val proxy = VideoCacheProxy.shared(activity) ?: return
+        val proxy = VideoCacheProxy.shared(activity)
         val token = carouselPlayToken.get()
+        val entryMode = state.isEntryPlaylistMode
         val sourceReady = sourceManager.get(sourceId) as? CarouselAnimeSource
         if (sourceReady != null && !isCarouselSourceAvailable(sourceReady)) return
         carouselPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
@@ -4607,19 +4601,46 @@ class PlayerViewModel @JvmOverloads constructor(
                 delay(CAROUSEL_PREFETCH_DELAY_MS)
                 sourceManager.isInitialized.first { it }
                 if (!isCarouselMode.value || carouselPlayToken.get() != token) return@launch
-                for (item in nextItems) {
+                val carouselSource = if (entryMode) null else sourceManager.get(sourceId) as? CarouselAnimeSource
+                // Materialization syncs the entry profile (channel/series) and caches local IDs;
+                // run it alongside the hoster/video warm-up so a swipe finds both ready.
+                val materializeJob = if (carouselSource != null) {
+                    async {
+                        for ((offset, item) in nextItems.withIndex()) {
+                            currentCoroutineContext().ensureActive()
+                            if (!isCarouselMode.value || carouselPlayToken.get() != token) return@async
+                            val currentState = _carouselState.value
+                            if (currentState.itemLoading) return@async
+                            val expectedIndex = currentState.currentIndex + 1 + offset
+                            if (currentState.items.getOrNull(expectedIndex)?.feedItemId != item.feedItemId) {
+                                return@async
+                            }
+                            runCarouselCatching {
+                                carouselMaterializer.materialize(carouselSource, item)
+                            }.onFailure { e ->
+                                logcat(LogPriority.WARN, e) {
+                                    "Carousel preload materialize failed: ${item.feedItemId}"
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                for ((offset, item) in nextItems.withIndex()) {
                     currentCoroutineContext().ensureActive()
-                    if (!isCarouselMode.value || carouselPlayToken.get() != token) return@launch
+                    if (!isCarouselMode.value || carouselPlayToken.get() != token) break
                     val currentState = _carouselState.value
-                    if (currentState.itemLoading) return@launch
-                    val expectedNext = currentState.items.getOrNull(currentState.currentIndex + 1)
-                    if (expectedNext?.feedItemId != item.feedItemId) return@launch
+                    if (currentState.itemLoading) break
+                    val expectedIndex = currentState.currentIndex + 1 + offset
+                    if (currentState.items.getOrNull(expectedIndex)?.feedItemId != item.feedItemId) break
                     runCarouselCatching {
                         carouselPrefetcher.prefetchItem(proxy, sourceId, item)
                     }.onFailure { e ->
                         logcat(LogPriority.WARN, e) { "Carousel prefetch failed: ${item.feedItemId}" }
                     }
                 }
+                materializeJob?.await()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

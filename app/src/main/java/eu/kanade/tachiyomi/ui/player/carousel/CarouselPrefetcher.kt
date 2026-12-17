@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.ui.player.carousel
 
-import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
+import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.ui.player.cache.VideoCacheProxy
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.HosterState
@@ -22,7 +22,8 @@ import uy.kohesive.injekt.api.get
 
 /**
  * Resolves the next carousel item's hosters/videos without touching playback state and asks
- * [VideoCacheProxy] to prefetch its start into the cache.
+ * [VideoCacheProxy] to prefetch its start into the cache. The chosen hoster/video follows the
+ * same priority order as playback so swiping to it can open the cached stream directly.
  */
 internal class CarouselPrefetcher(
     private val sourceManager: AnimeSourceManager = Injekt.get(),
@@ -30,7 +31,7 @@ internal class CarouselPrefetcher(
     private val getEpisodeByUrlAndAnimeId: GetEpisodeByUrlAndAnimeId = Injekt.get(),
 ) {
     suspend fun prefetchItem(
-        proxy: VideoCacheProxy,
+        proxy: VideoCacheProxy?,
         sourceId: Long,
         item: CarouselFeedItem,
     ): Boolean {
@@ -38,8 +39,7 @@ internal class CarouselPrefetcher(
         val episodeUrlLower = item.episodeUrl.lowercase()
         if (episodeUrlLower.startsWith("magnet:") || episodeUrlLower.contains(".torrent")) return false
         currentCoroutineContext().ensureActive()
-        val source = sourceManager.get(sourceId) as? CarouselAnimeSource ?: return false
-        val httpSource = source as? AnimeHttpSource ?: return false
+        val source = sourceManager.get(sourceId) as? AnimeHttpSource ?: return false
         val localAnime = runCarouselCatching {
             getAnimeByUrlAndSourceId.await(item.entryUrl, sourceId)
         }.getOrNull()
@@ -69,8 +69,15 @@ internal class CarouselPrefetcher(
                 episodeUrl = episode.url,
             )
             if (state !is HosterState.Ready || state.videoList.isEmpty()) continue
-            val bestIndex = HosterLoader.selectBestVideo(listOf(state)).second
-            val candidateIndices = (listOf(bestIndex) + state.videoList.indices)
+            // Same first choice as firstPlayableInPriorityOrder: sources without a hoster list
+            // play the first entry, the rest play their preferred video when there is one.
+            val preferredIndex = if (state.name == Hoster.NO_HOSTER_LIST) {
+                -1
+            } else {
+                state.videoList.indexOfFirst { it.preferred }
+            }
+            val firstIndex = preferredIndex.takeIf { it >= 0 } ?: 0
+            val candidateIndices = (listOf(firstIndex) + state.videoList.indices)
                 .filter { it in state.videoList.indices }
                 .distinct()
             for (videoIndex in candidateIndices) {
@@ -86,7 +93,13 @@ internal class CarouselPrefetcher(
                     null
                 } ?: continue
                 if (resolved.usesHttpServer() || isUncacheableUrl(resolved.videoUrl)) continue
-                val headers = resolved.headers ?: httpSource.headers
+                if (proxy == null) {
+                    logcat(LogPriority.DEBUG) {
+                        "Carousel preload ready (metadata only): ${item.feedItemId} -> ${state.name}/${resolved.videoTitle}"
+                    }
+                    return true
+                }
+                val headers = resolved.headers ?: source.headers
                 val cacheKey = VideoCacheProxy.cacheKey(source.id, episode.url, state.name, resolved.videoTitle)
                 val started = try {
                     proxy.prefetchStart(
@@ -100,7 +113,12 @@ internal class CarouselPrefetcher(
                     logcat(LogPriority.WARN, e) { "Carousel prefetch failed for ${item.feedItemId}" }
                     false
                 }
-                if (started) return true
+                if (started) {
+                    logcat(LogPriority.DEBUG) {
+                        "Carousel preload ready: ${item.feedItemId} -> ${state.name}/${resolved.videoTitle}"
+                    }
+                    return true
+                }
             }
         }
         return false

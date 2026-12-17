@@ -252,6 +252,21 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.87 - Precarga de los siguientes videos del carrusel
+
+- `CarouselPrefetcher` resuelve hosters/videos del mismo hoster que elegiria la reproduccion
+  (`NO_HOSTER_LIST` usa la primera entrada; el resto usa `preferred` si existe), acepta cualquier
+  `AnimeHttpSource` (tambien listas de episodios de una entrada) y funciona sin proxy cuando la
+  cache esta apagada.
+- `PlayerViewModel.scheduleCarouselPrefetchAndCleanup` prepara las 2 entradas siguientes: inicia
+  la materializacion del perfil en paralelo con el calentamiento de hosters/videos y la descarga
+  del inicio del video a la cache; empieza a los 500 ms y usa el indice esperado correcto para
+  cada elemento. Se quitaron las llamadas duplicadas que cancelaban la precarga al cargar el
+  hoster actual. Al deslizar, la materializacion ya esta en la cache en memoria y el proxy sirve
+  los primeros MB desde disco.
+- Objetivo: al deslizar tras unos segundos de reproduccion, la materializacion ya esta en la
+  cache en memoria y el proxy sirve los primeros MB desde disco sin esperar a la red.
+
 ## 0.3.86 - Orientacion del carrusel aplicada desde el intent
 
 - `PlayerActivity` aplica la orientacion del carrusel al recibir el intent (`applyCarouselOrientation`)
