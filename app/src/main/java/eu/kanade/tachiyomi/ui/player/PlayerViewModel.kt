@@ -3752,11 +3752,14 @@ class PlayerViewModel @JvmOverloads constructor(
             if (profile.entryUrl.isBlank()) return@forEach
             val previous = mergedFollowing[profile.entryUrl]
             val metadata = entryMetadata[profile.entryUrl]
+            val fallbackTitle = carouselFollowFallbackTitle(profile.entryUrl)
+            val extensionTitle = profile.title.takeIf { it.isNotBlank() && it != fallbackTitle }
             mergedFollowing[profile.entryUrl] = CarouselFollowedProfile(
                 entryUrl = profile.entryUrl,
-                title = profile.title.ifBlank { previous?.title.orEmpty() }
-                    .ifBlank { metadata?.title.orEmpty() }
-                    .ifBlank { carouselFollowFallbackTitle(profile.entryUrl) },
+                title = extensionTitle
+                    ?: previous?.title?.takeIf { it.isNotBlank() && it != fallbackTitle }
+                    ?: metadata?.title?.takeIf { it.isNotBlank() }
+                    ?: fallbackTitle,
                 avatarUrl = profile.avatarUrl?.takeIf { it.isNotBlank() }
                     ?: previous?.avatarUrl?.takeIf { it.isNotBlank() }
                     ?: metadata?.avatarUrl,

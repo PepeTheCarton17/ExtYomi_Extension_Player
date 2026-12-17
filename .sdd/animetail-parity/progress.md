@@ -252,6 +252,17 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.91 - Fix R8 de CarouselFollowedProfile y pestana Siguiendo visible
+
+- `CarouselFollowedProfile` se colaba en R8 (faltaba en `app/proguard-rules.pro` y
+  `source-api/consumer-proguard.pro`), asi que `Shorts.setCarouselFollow` fallaba con
+  `NoSuchMethodError: getEntryUrl()` y el `+` volvia a Follow. Se agrego el keep y se probo
+  seguir/dejar de seguir con Shorts 14.4.
+- La pestana Siguiendo pasa a segundo lugar en `CarouselProfileTab` para que sea visible sin
+  desplazar la fila de pestanas en telefono; los seguidos antiguos usan titulo del historial si
+  el nombre de la extension era solo el id del canal. Panel lateral con scroll para fontScale 2.
+- App 0.3.91 / 175 (Shorts 14.4 sin cambios).
+
 ## 0.3.90 - Seguidos reales, descarga de Shorts y perfil/WSA adaptables
 
 - Seguir (`+`) ahora guarda el perfil en la extension (`CarouselAnimeSource.setCarouselFollow` /

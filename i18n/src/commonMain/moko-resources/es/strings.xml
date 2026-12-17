@@ -520,6 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_91_1">Corrección del botón + y de la lista de seguidos: la clase de perfil seguido ahora se conserva en el build reducido para que Shorts pueda leerla y guardarla; la pestaña Siguiendo queda en segundo lugar del perfil y muestra el nombre del perfil desde el historial para los seguidos guardados antes de 0.3.90.</string>
     <string name="changelog_0_3_90_1">Seguir ahora funciona de verdad: el + del avatar del carrusel guarda ese perfil en la extensión, la extensión mezcla más videos de los perfiles seguidos en el feed y el perfil de la fuente tiene una pestaña Siguiendo con los perfiles seguidos y la opción Dejar de seguir. El perfil está adaptado a pantallas grandes con riel de navegación, panel lateral y grilla adaptable.</string>
     <string name="changelog_0_3_90_2">Las descargas del carrusel ya no fallan en FFmpeg: los subtítulos pasan por el relé local de Shorts (HTTPS confiable) en lugar de que FFmpeg rechace los certificados de YouTube, así la descarga del short termina con su audio y subtítulos.</string>
     <string name="changelog_0_3_90_3">En WSA y ventanas grandes el video del carrusel queda en un escenario vertical centrado y las páginas inactivas ya no dibujan una portada a pantalla completa, eliminando el frame gigante que tapaba el reproductor.</string>

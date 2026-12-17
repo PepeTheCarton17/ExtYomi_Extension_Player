@@ -37,10 +37,10 @@ enum class CarouselDestination {
 
 enum class CarouselProfileTab {
     MyList,
+    Following,
     Downloads,
     Bookmarked,
     History,
-    Following,
 }
 
 data class CarouselProfileEntry(

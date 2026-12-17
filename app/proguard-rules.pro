@@ -15,6 +15,7 @@
 -keep class eu.kanade.tachiyomi.animesource.CarouselExtensionAction { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselSection { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselFeedItem { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselFollowedProfile { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselPage { *; }
 
 # Keep common dependencies used in extensions
