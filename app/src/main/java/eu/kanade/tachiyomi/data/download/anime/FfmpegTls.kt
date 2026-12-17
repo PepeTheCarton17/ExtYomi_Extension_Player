@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.download.anime
 
 import android.content.Context
+import android.system.Os
 import java.io.File
 
 /**
@@ -8,7 +9,9 @@ import java.io.File
  * OPENSSLDIR doesn't exist on the device), so every HTTPS input fails certificate validation
  * ("unable to get local issuer certificate") unless it is given a CA bundle. Android stores its
  * system roots as individual PEM files in these directories, so concatenate them once into a
- * bundle the downloader can pass with `-ca_file`.
+ * bundle. Pointing OpenSSL's SSL_CERT_FILE environment variable at it makes every TLS context
+ * use it, including the child requests opened by demuxers like HLS (which don't inherit
+ * per-input `-ca_file` options).
  */
 internal object FfmpegTls {
     private const val BUNDLE_NAME = "ffmpeg-ca-bundle.pem"
@@ -22,8 +25,18 @@ internal object FfmpegTls {
     @Synchronized
     fun caBundleFile(context: Context): File? {
         val target = File(context.cacheDir, BUNDLE_NAME)
-        if (target.isFile && target.length() > 0L) return target
+        val bundle = if (target.isFile && target.length() > 0L) {
+            target
+        } else {
+            buildBundle(context, target)
+        }
+        if (bundle != null) {
+            runCatching { Os.setenv("SSL_CERT_FILE", bundle.absolutePath, true) }
+        }
+        return bundle
+    }
 
+    private fun buildBundle(context: Context, target: File): File? {
         return try {
             val pem = StringBuilder()
             val seen = HashSet<String>()

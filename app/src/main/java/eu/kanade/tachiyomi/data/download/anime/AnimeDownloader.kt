@@ -652,7 +652,8 @@ class AnimeDownloader(
     ) {
         val video = download.video!!
 
-        val ffmpegFilename = { videoFile.uri.toFFmpegString(context) }
+        // Resolve the current temp file (it may be recreated before a retry).
+        val ffmpegFilename = { (tmpDir.findFile("$filename.tmp") ?: videoFile).uri.toFFmpegString(context) }
 
         val headers = video.headers ?: download.source.headers
         val headerOptions = if (headers.size == 0) {
@@ -758,6 +759,7 @@ class AnimeDownloader(
             }
             tlsOption = "-tls_verify 0"
             tmpDir.findFile("$filename.tmp")?.delete()
+            tmpDir.createFile("$filename.tmp")
             val retryOptions = getFFmpegOptions(video, httpOptions, ffmpegFilename())
             val retry = runFfmpeg(retryOptions)
             success = retry.first
@@ -779,6 +781,7 @@ class AnimeDownloader(
                 "Retrying download of ${download.episode.name} without external tracks: ${error.take(300)}"
             }
             tmpDir.findFile("$filename.tmp")?.delete()
+            tmpDir.createFile("$filename.tmp")
             val fallbackVideo = video.copy(subtitleTracks = emptyList(), audioTracks = emptyList())
             val fallbackOptions = getFFmpegOptions(fallbackVideo, httpOptions, ffmpegFilename())
             val (fallbackSuccess, fallbackError) = runFfmpeg(fallbackOptions)
