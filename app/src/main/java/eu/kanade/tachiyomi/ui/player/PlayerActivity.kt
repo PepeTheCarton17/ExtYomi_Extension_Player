@@ -1276,6 +1276,7 @@ class PlayerActivity : BaseActivity() {
         // The server of the previous extension video is no longer needed.
         httpServer?.stop()
         httpServer = null
+        viewModel.resetTracksForVideoLoad()
 
         currentPlaybackId = viewModel.onVideoHandedToPlayer()
         setHttpOptions(video)
@@ -1613,6 +1614,9 @@ class PlayerActivity : BaseActivity() {
             // spinner up for seconds even after the video was buffered; select the first audio
             // track right away and let the show start without external subtitle tracks.
             executeMPVCommand(arrayOf("set", "sid", "no"))
+            // A failed file can leave audio disabled; let the new file pick its own embedded
+            // track and let audio-add select the external one right after.
+            executeMPVCommand(arrayOf("set", "aid", "auto"))
             audioTracks?.firstOrNull()?.let { audio ->
                 executeMPVCommand(arrayOf("audio-add", audio.url, "select", audio.lang))
             }

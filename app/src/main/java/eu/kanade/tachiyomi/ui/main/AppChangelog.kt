@@ -34,6 +34,7 @@ object AppChangelog {
                 MR.strings.changelog_0_3_89_1,
                 MR.strings.changelog_0_3_89_2,
                 MR.strings.changelog_0_3_89_3,
+                MR.strings.changelog_0_3_89_4,
             ),
         ),
         AppChangelogEntry(

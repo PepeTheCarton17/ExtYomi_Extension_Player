@@ -631,6 +631,19 @@ class PlayerViewModel @JvmOverloads constructor(
         MPVLib.getPropertyString("track-list/$it/type")
     }
 
+    /**
+     * Clears the track lists of the previous file before mpv replaces it. Otherwise, when a
+     * fallback video has embedded audio (or a different set of tracks), onFinishLoadingTracks
+     * could select a track id from the failed video and leave the new episode without sound.
+     */
+    fun resetTracksForVideoLoad() {
+        _audioTracks.update { listOf(VideoTrack(-1, activity.stringResource(MR.strings.off), null)) }
+        _subtitleTracks.update { emptyList() }
+        _selectedAudio.update { -1 }
+        _selectedSubtitles.update { Pair(-1, -1) }
+        isLoadingTracks.update { true }
+    }
+
     private var trackLoadingJob: Job? = null
     fun loadTracks() {
         trackLoadingJob?.cancel()
@@ -658,9 +671,39 @@ class PlayerViewModel @JvmOverloads constructor(
             _subtitleTracks.update { subTracks }
             _audioTracks.update { audioTracks }
 
-            if (!isLoadingTracks.value) {
+            if (isCarouselMode.value) {
+                ensureCarouselAudioSelected()
+            } else if (!isLoadingTracks.value) {
                 onFinishLoadingTracks()
             }
+        }
+    }
+
+    /**
+     * Carousel videos alternate between video-only DASH streams with an external audio track and
+     * muxed files with embedded audio. After a failed video mpv can keep `aid` at "no" or at a
+     * track id that does not exist in the next file; select a real audio track whenever there is
+     * one so the rest of the carousel does not stay silent.
+     */
+    private fun ensureCarouselAudioSelected() {
+        val available = audioTracks.value.filter { it.id != -1 }
+        if (available.isEmpty()) return
+        val rawSelected = MPVLib.getPropertyString("aid")
+        val selected = rawSelected?.toIntOrNull() ?: -1
+        if (available.any { it.id == selected }) {
+            updateAudio(selected)
+            return
+        }
+        // "auto" means mpv is about to pick a valid track by itself.
+        if (rawSelected == "auto") return
+        val expectsExternal = currentVideo.value?.audioTracks?.isNotEmpty() == true
+        // External audio is added after the file's own tracks, so the last one is the track
+        // setupTracks just added with `audio-add ... select`.
+        val track = if (expectsExternal) available.last() else available.first()
+        activity.player.aid = track.id
+        updateAudio(track.id)
+        logcat(LogPriority.INFO) {
+            "Carousel audio selected after file load: ${track.id} (${track.name})"
         }
     }
 
@@ -3564,8 +3607,11 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun onCarouselSelectProfileTab(tab: CarouselProfileTab) {
         _carouselState.update { current ->
-            if (!current.profileVisible) current
-            else current.copy(profile = current.profile.copy(selectedTab = tab))
+            if (!current.profileVisible) {
+                current
+            } else {
+                current.copy(profile = current.profile.copy(selectedTab = tab))
+            }
         }
     }
 
@@ -3575,8 +3621,11 @@ class PlayerViewModel @JvmOverloads constructor(
         if (!state.profileVisible) return
         val sourceId = state.sourceId
         _carouselState.update { current ->
-            if (current.sourceId != sourceId) current
-            else current.copy(profile = current.profile.copy(isLoading = true, error = null))
+            if (current.sourceId != sourceId) {
+                current
+            } else {
+                current.copy(profile = current.profile.copy(isLoading = true, error = null))
+            }
         }
         launchCarouselProfileLoad(sourceId)
     }
@@ -3590,8 +3639,11 @@ class PlayerViewModel @JvmOverloads constructor(
                 val loaded = buildCarouselSourceProfile(sourceId, selectedTab)
                 if (!_isCarouselMode.value) return@launch
                 _carouselState.update { current ->
-                    if (!current.profileVisible || current.sourceId != sourceId) current
-                    else current.copy(profile = loaded.copy(selectedTab = current.profile.selectedTab))
+                    if (!current.profileVisible || current.sourceId != sourceId) {
+                        current
+                    } else {
+                        current.copy(profile = loaded.copy(selectedTab = current.profile.selectedTab))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -3599,13 +3651,16 @@ class PlayerViewModel @JvmOverloads constructor(
                 logcat(LogPriority.WARN, e) { "Carousel source profile failed" }
                 if (!_isCarouselMode.value) return@launch
                 _carouselState.update { current ->
-                    if (!current.profileVisible || current.sourceId != sourceId) current
-                    else current.copy(
-                        profile = current.profile.copy(
-                            isLoading = false,
-                            error = e.message ?: "Error",
-                        ),
-                    )
+                    if (!current.profileVisible || current.sourceId != sourceId) {
+                        current
+                    } else {
+                        current.copy(
+                            profile = current.profile.copy(
+                                isLoading = false,
+                                error = e.message ?: "Error",
+                            ),
+                        )
+                    }
                 }
             }
         }

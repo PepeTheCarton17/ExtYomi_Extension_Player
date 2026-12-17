@@ -274,6 +274,13 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   fantasma del compositor; en moviles sigue acompanando el desliz.
 - `CarouselProfileOverlay` reescrito con grilla de 3 columnas, estados loading/empty/error y
   contadores derivados de las mismas listas.
+- Audio del carrusel tras un video fallido: `resetTracksForVideoLoad` limpia las listas de pistas
+  antes de cada `loadfile`; en carrusel `setupTracks` pone `aid=auto` antes de agregar el audio
+  externo con `select`, y `ensureCarouselAudioSelected` vuelve a seleccionar una pista real si mpv
+  dejo `aid` en `no` o en un id del archivo fallido. En la extension Shorts 14.3
+  (`StreamRelay`) las entradas del relé ya no se borran todas al llegar a 64: se expulsan solo las
+  menos usadas con un tope de 4096, evitando que la precarga o un reintento dejen en 404 las
+  pistas de audio ya resueltas de los demas videos.
 
 ## 0.3.88 - Carrusel sin esperar pistas externas y subtitulos sin auto-seleccion
 
