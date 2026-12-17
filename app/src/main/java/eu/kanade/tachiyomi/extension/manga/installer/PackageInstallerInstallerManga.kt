@@ -62,6 +62,9 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
                     val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
                     if (message.isSignatureMismatch()) {
                         service.toast(MR.strings.ext_installer_signature_mismatch, Toast.LENGTH_LONG)
+                    } else {
+                        logcat(LogPriority.ERROR) { "Extension install failed: $message" }
+                        service.toast(MR.strings.ext_install_failed, Toast.LENGTH_LONG)
                     }
                     continueQueue(InstallStep.Error)
                 }

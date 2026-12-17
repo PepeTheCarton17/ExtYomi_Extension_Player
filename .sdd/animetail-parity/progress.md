@@ -252,6 +252,34 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.96 - Descargas HTTPS, AniSkip, backup y extensiones
+
+- Descargas: `AnimeDownloader` fallaba en `getDuration`/FFmpeg con el OpenSSL de ffmpeg-kit-next
+  (sin tienda de certificados de Android) al abrir cualquier URL HTTPS. `FfmpegTls` arma un bundle
+  PEM con los certificados del sistema y se pasa `-ca_file` a ffprobe/ffmpeg (con reintento
+  `-tls_verify 0` si el host falla). `getDuration` ya no aborta la descarga, `-v error` y mensajes
+  de error reales en el notificador; si fallan pistas externas se reintenta solo con el video;
+  `HosterLoader.getVideoForDownload` evita los placeholders `solo audio` y lee la resolucion del
+  titulo. INbox 14.40: relé con LRU de 4096 entradas (antes `entries.clear()` a las 64) y subtitulos
+  locales por OkHttp.
+- AniSkip: `AniSkipApi` siempre envia `episodeLength` numerico (el fallback sin parametro ahora da
+  HTTP 400), reintenta con `episodeLength=0` agrupando por duracion mas cercana y fusiona segmentos
+  solapados (`op`+`mixed-op`, `ed`+`mixed-ed`); `ChapterUtils.mergeChapters` ya no inserta capitulos
+  Other dentro de solapes; `setChapter` deja de depender de `updatePlayBackPos`/detector de final
+  temprano (no latch), se resetea el planner/posicion al cambiar de video, se evalua al terminar la
+  carga y se reconcilian los modos legacy con `pref_opening_skip_mode`/`pref_ending_skip_mode`
+  (tambien en DeviceSync y backup).
+- Backup: `BackupRestorer` espera la restauracion de categorias antes de preferencias/biblioteca;
+  `MangaRestorer.copyFrom` conserva `viewerFlags`/`chapterFlags`; `PreferenceRestorer` remapea
+  `category_reading_modes` por id->nombre->id local.
+- Extensiones: instalador de anime con descarga OkHttp (sin DownloadManager), errores visibles y
+  reintento; el estado instalado se refresca desde PackageManager, se limpian contador/notificacion
+  al no haber actualizaciones y se elimina el `hasUpdate` obsoleto; `loadExtensions` elige la copia
+  compartida/privada de mayor version; `source-api` agrega `AnimeRelation`, `SAnimeEpisodeUpdate`,
+  `SAnimeSeasonUpdate` y metodos nuevos compatibles con extensiones lib 16; URLs jsDelivr se
+  reescriben a raw para APKs.
+- App 0.3.96 / 180.
+
 ## 0.3.95 - Calidades y subtitulos en carrusel, historial separado e INbox 14.39
 
 - Calidades en carrusel: `loadHosters` ahora marca `isLoadingHosters` en falso al terminar

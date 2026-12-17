@@ -13,6 +13,8 @@ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
 import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import eu.kanade.tachiyomi.util.system.toast
+import tachiyomi.core.common.util.lang.withUIContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,10 +46,10 @@ class MangaExtensionsScreenModel(
     private val packageFilter: (String) -> Boolean = { true },
 ) : StateScreenModel<MangaExtensionsScreenModel.State>(State()) {
 
+    private val context: Application = Injekt.get()
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
 
     init {
-        val context = Injekt.get<Application>()
         val extensionMapper: (
             Map<String, InstallStep>,
             Map<String, String>,
@@ -211,11 +213,22 @@ class MangaExtensionsScreenModel(
         currentDownloads.update { it - extension.pkgName }
     }
 
-    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: MangaExtension) =
+    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: MangaExtension) {
+        var lastStep = InstallStep.Idle
         this
-            .onEach { installStep -> addDownloadState(extension, installStep) }
-            .onCompletion { removeDownloadState(extension) }
+            .onEach { installStep ->
+                lastStep = installStep
+                addDownloadState(extension, installStep)
+            }
+            .onCompletion {
+                if (lastStep == InstallStep.Error) {
+                    withUIContext { context.toast(MR.strings.ext_install_failed) }
+                } else {
+                    removeDownloadState(extension)
+                }
+            }
             .collect()
+    }
 
     fun uninstallExtension(extension: MangaExtension) {
         extensionManager.uninstallExtension(extension)

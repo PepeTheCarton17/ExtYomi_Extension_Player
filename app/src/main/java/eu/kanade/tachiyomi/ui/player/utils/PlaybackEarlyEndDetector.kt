@@ -33,6 +33,7 @@ class PlaybackEarlyEndDetector(
     @Synchronized
     fun onStartPosition(position: Float) {
         lastPosition = position
+        jumpedFrom = null
     }
 
     /** The app asked mpv to seek, so the next position change is expected. */
@@ -46,31 +47,52 @@ class PlaybackEarlyEndDetector(
 
     /** mpv is ready to play from [position], after loading the file or a seek. */
     @Synchronized
-    fun onPlaybackRestart(position: Float) {
-        if (!isUnaskedJump(position)) {
-            seekRequested = false
-            lastPosition = position
+    fun onPlaybackRestart(position: Float, duration: Float? = null) {
+        if (isUnaskedJump(position, duration)) {
+            if (jumpedFrom == null) jumpedFrom = lastPosition
+            return
         }
+        seekRequested = false
+        jumpedFrom = null
+        lastPosition = position
     }
 
     /**
      * mpv reached [position]. Returns false for a jump nobody asked for, which must not count as
-     * watched time.
+     * watched time. A later normal position update is accepted again, so a detector false positive
+     * can't freeze progress and chapter skipping for the rest of the video.
      */
     @Synchronized
-    fun onPosition(position: Float): Boolean {
-        if (isUnaskedJump(position)) return false
+    fun onPosition(position: Float, duration: Float? = null): Boolean {
+        if (isUnaskedJump(position, duration)) {
+            if (jumpedFrom == null) jumpedFrom = lastPosition
+            return false
+        }
+        val last = lastPosition
+        if (jumpedFrom != null && (last == null || position - last <= maxJumpSeconds)) {
+            // Playback resumed normally after a rejected jump.
+            jumpedFrom = null
+        }
         if (lastPosition != null) lastPosition = position
         return true
     }
 
     // mpv's jump to the last frame comes with a playback restart of its own, before or after the
-    // position change, so both paths check it.
-    private fun isUnaskedJump(position: Float): Boolean {
-        if (jumpedFrom != null) return true
+    // position change, so both paths check it. Only a jump that lands near the end of the video
+    // (when the duration is known) is the broken-stream jump; an internal forward jump in the
+    // middle of the video is ordinary playback and must keep updating progress and chapters.
+    private fun isUnaskedJump(position: Float, duration: Float?): Boolean {
+        if (jumpedFrom != null) {
+            val last = lastPosition
+            if (last == null || position - last > maxJumpSeconds) return true
+            if (seekRequested) return false
+            return false
+        }
         val last = lastPosition ?: return false
         if (seekRequested || position - last <= maxJumpSeconds) return false
-        jumpedFrom = last
+        if (duration != null && duration > 0f && duration - position > endMarginSeconds) {
+            return false
+        }
         return true
     }
 

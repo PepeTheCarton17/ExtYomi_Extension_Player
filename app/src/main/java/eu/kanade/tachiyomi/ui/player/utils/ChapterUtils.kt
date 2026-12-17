@@ -39,7 +39,10 @@ class ChapterUtils {
                 )
                 val nextStart = sortedStamps.getOrNull(i + 1)?.start
                 val isNotLastChapter = abs(it.end - (duration?.toDouble() ?: -2.0)) > 1.0
-                val isNotAdjacent = nextStart == null || (abs(it.end - nextStart) > 1.0)
+                // Only close the chapter with an untyped end shim when there's a real gap after
+                // it. For overlapping segments the next typed chapter takes over instead; adding
+                // a shim inside the overlap would hide the typed chapter that's still running.
+                val isNotAdjacent = nextStart == null || nextStart > it.end + 1.0
                 if (isNotLastChapter && isNotAdjacent) {
                     val endChapter = IndexedSegment(
                         index = -1,

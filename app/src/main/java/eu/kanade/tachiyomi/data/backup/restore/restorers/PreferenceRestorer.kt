@@ -43,6 +43,7 @@ class PreferenceRestorer(
             backupCategories,
             backupAnimeCategories,
         )
+        reconcileRestoredSkipModes(preferences, preferenceStore)
 
         AnimeLibraryUpdateJob.setupTask(context)
         MangaLibraryUpdateJob.setupTask(context)
@@ -54,6 +55,24 @@ class PreferenceRestorer(
             val sourcePrefs = AndroidPreferenceStore(context, sourcePreferences(it.sourceKey))
             restorePreferences(it.prefs, sourcePrefs)
         }
+    }
+
+    /**
+     * Backups from builds without per-type opening/ending skip modes only carry the legacy
+     * switches. Drop any per-type mode stored on this device in that case so the restored legacy
+     * switches derive the modes again; otherwise a stale local mode would keep auto-skip off.
+     */
+    private fun reconcileRestoredSkipModes(
+        toRestore: List<BackupPreference>,
+        preferenceStore: PreferenceStore,
+    ) {
+        val restoredKeys = toRestore.map { it.key }.toSet()
+        val hasLegacySkipKeys = restoredKeys.any { it in LEGACY_CHAPTER_SKIP_KEYS }
+        if (!hasLegacySkipKeys) return
+        val storedKeys = preferenceStore.getAll().keys
+        CHAPTER_SKIP_MODE_KEYS
+            .filter { it !in restoredKeys && it in storedKeys }
+            .forEach { key -> preferenceStore.getString(key).delete() }
     }
 
     private suspend fun restorePreferences(
@@ -113,13 +132,14 @@ class PreferenceRestorer(
                     is StringSetPreferenceValue -> {
                         if (prefs[key] is Set<*>?) {
                             val restored = restoreCategoriesPreference(
-                                key,
-                                value.value,
-                                preferenceStore,
-                                backupMangaCategoriesById,
-                                backupAnimeCategoriesById,
-                                mangaCategoriesByName,
-                                animeCategoriesByName,
+                                key = key,
+                                value = value.value,
+                                preferenceStore = preferenceStore,
+                                backupMangaCategoriesById = backupMangaCategoriesById,
+                                backupAnimeCategoriesById = backupAnimeCategoriesById,
+                                mangaCategoriesByName = mangaCategoriesByName,
+                                animeCategoriesByName = animeCategoriesByName,
+                                categoriesAvailable = restoreCategories,
                             )
                             if (!restored) preferenceStore.getStringSet(key).set(value.value)
                         }
@@ -131,6 +151,18 @@ class PreferenceRestorer(
         }
     }
 
+    private companion object {
+        val LEGACY_CHAPTER_SKIP_KEYS = setOf(
+            "pref_enable_skip_intro",
+            "pref_enable_auto_skip_ani_skip",
+            "pref_enable_netflixStyle_aniskip",
+        )
+        val CHAPTER_SKIP_MODE_KEYS = listOf(
+            "pref_opening_skip_mode",
+            "pref_ending_skip_mode",
+        )
+    }
+
     private fun restoreCategoriesPreference(
         key: String,
         value: Set<String>,
@@ -139,7 +171,19 @@ class PreferenceRestorer(
         backupAnimeCategoriesById: Map<String, BackupCategory>,
         mangaCategoriesByName: Map<String, Category>,
         animeCategoriesByName: Map<String, Category>,
+        categoriesAvailable: Boolean,
     ): Boolean {
+        if (key == LibraryPreferences.CATEGORY_READING_MODES_PREF_KEY) {
+            if (!categoriesAvailable) return true
+            val modes = mapCategoryReadingModes(
+                backupEntries = value,
+                backupMangaCategoriesById = backupMangaCategoriesById,
+                mangaCategoriesByName = mangaCategoriesByName,
+            )
+            preferenceStore.getStringSet(key).set(modes.toSet())
+            return true
+        }
+
         val ids = mapCategoryPreferenceIds(
             key = key,
             backupIds = value,
@@ -153,6 +197,26 @@ class PreferenceRestorer(
             preferenceStore.getStringSet(key) += ids
         }
         return true
+    }
+}
+
+/**
+ * Maps backed-up category reading modes (`"backupCategoryId:modeFlag"`) to the local category ids,
+ * matching categories by name. Unmatched entries are dropped so stale ids never point at another
+ * local category.
+ */
+internal fun mapCategoryReadingModes(
+    backupEntries: Set<String>,
+    backupMangaCategoriesById: Map<String, BackupCategory>,
+    mangaCategoriesByName: Map<String, Category>,
+): List<String> {
+    return backupEntries.mapNotNull { entry ->
+        val categoryId = entry.substringBefore(':', "")
+        val mode = entry.substringAfter(':', "")
+        if (categoryId.isEmpty() || mode.isEmpty()) return@mapNotNull null
+        backupMangaCategoriesById[categoryId]?.name?.let { name ->
+            mangaCategoriesByName[name]?.id?.let { localId -> "$localId:$mode" }
+        }
     }
 }
 

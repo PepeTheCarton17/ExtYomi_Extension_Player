@@ -933,9 +933,11 @@ class PlayerActivity : BaseActivity() {
         if (player.isExiting) return
         when (property) {
             "time-pos" -> {
-                if (viewModel.updatePlayBackPos(value.toFloat())) {
-                    viewModel.setChapter(value.toFloat())
-                }
+                // Chapter skipping must not depend on the early-end detector accepting the
+                // position: a rejected sample only means "don't save progress", not "ignore
+                // chapters" (otherwise AniSkip/auto-skip can go silent for the whole episode).
+                viewModel.updatePlayBackPos(value.toFloat())
+                viewModel.setChapter(value.toFloat())
             }
             "demuxer-cache-time" -> {
                 viewModel.updateReadAhead(value = value)
@@ -1638,9 +1640,14 @@ class PlayerActivity : BaseActivity() {
         // with a null/zero duration used to return no stamps and leave the skip button missing.
         if (
             viewModel.introSkipEnabled &&
+            !viewModel.isCarouselMode.value &&
             playerPreferences.aniSkipEnabled().get() &&
-            !(playerPreferences.disableAniSkipOnChapters().get() && viewModel.chapters.value.isNotEmpty())
+            !(
+                playerPreferences.disableAniSkipOnChapters().get() &&
+                    viewModel.chapters.value.any { it.chapterType != ChapterType.Other }
+                )
         ) {
+            val episodeId = viewModel.currentEpisode.value?.id
             var duration = player.duration
             val deadline = System.currentTimeMillis() + ANISKIP_DURATION_TIMEOUT_MS
             while ((duration == null || duration <= 0) && System.currentTimeMillis() < deadline) {
@@ -1649,6 +1656,7 @@ class PlayerActivity : BaseActivity() {
             }
             if (duration != null && duration > 0) {
                 viewModel.aniSkipResponse(duration)?.let { stamps ->
+                    if (player.isExiting || viewModel.currentEpisode.value?.id != episodeId) return@let
                     viewModel.updateChapters(
                         ChapterUtils.mergeChapters(
                             currentChapters = viewModel.chapters.value,
@@ -1657,7 +1665,7 @@ class PlayerActivity : BaseActivity() {
                         ),
                     )
                     viewModel.resetChapterSkipState()
-                    viewModel.setChapter(viewModel.pos.value)
+                    viewModel.setChapter(player.timePos?.toFloat() ?: viewModel.pos.value)
                 }
             }
         }

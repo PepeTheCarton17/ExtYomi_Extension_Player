@@ -43,6 +43,8 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      */
     abstract val baseUrl: String
 
+    open fun getHomeUrl(): String = baseUrl
+
     /**
      * Version id used to generate the source id. If the site completely changes and urls are
      * incompatible, you may increase this value and it'll be considered as a new source.
@@ -313,7 +315,8 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      *
      * @param response the response from the site.
      */
-    protected abstract fun episodeVideoParse(response: Response): SEpisode
+    protected open fun episodeVideoParse(response: Response): SEpisode =
+        throw Exception("Stub!")
 
     /**
      * Get all the available seasons for an anime.
@@ -424,7 +427,8 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      * @param hoster the hoster.
      * @return the list of videos.
      */
-    protected abstract fun videoListParse(response: Response, hoster: Hoster): List<Video>
+    protected open fun videoListParse(response: Response, hoster: Hoster): List<Video> =
+        throw Exception("Stub!")
 
     /**
      * Returns the resolved video of the episode link. Override only if it's needed to resolve
@@ -498,7 +502,8 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      *
      * @param response the response from the site.
      */
-    protected abstract fun videoListParse(response: Response): List<Video>
+    protected open fun videoListParse(response: Response): List<Video> =
+        throw Exception("Stub!")
 
     /**
      * Sorts the hoster list. Override this according to the user's preference.

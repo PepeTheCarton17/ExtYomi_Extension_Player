@@ -90,6 +90,34 @@ interface AnimeSource {
         return fetchVideoList(episode).awaitSingle()
     }
 
+    // Added in extensions-lib 15/16. Extensions built with the newer AniSource-based compiler
+    // reference these members, so keep them available with the same signatures.
+    suspend fun getAnimeEpisodeUpdate(
+        anime: SAnime,
+        episodes: List<SEpisode>,
+        fetchDetails: Boolean,
+        fetchEpisodes: Boolean,
+    ): eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate = throw Exception("Stub!")
+
+    suspend fun getAnimeSeasonUpdate(
+        anime: SAnime,
+        seasons: List<SAnime>,
+        fetchDetails: Boolean,
+        fetchSeasons: Boolean,
+    ): eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate = throw Exception("Stub!")
+
+    val supportsRelatedAnime: Boolean get() = false
+
+    suspend fun getRelatedAnimeList(anime: SAnime): List<eu.kanade.tachiyomi.animesource.model.AnimeRelation> =
+        emptyList()
+
+    suspend fun getRelatedAnimeList(
+        anime: SAnime,
+        exceptionHandler: (Throwable) -> Unit,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+    }
+
     @Deprecated(
         "Use the non-RxJava API instead",
         ReplaceWith("getAnimeDetails"),

@@ -136,6 +136,12 @@ class MangaExtensionManager(
      * Loads and registers the installed extensions.
      */
     private fun initExtensions() {
+        reloadInstalledExtensions()
+        _isInitialized.value = true
+        updatePendingUpdatesCount()
+    }
+
+    private fun reloadInstalledExtensions() {
         val extensions = MangaExtensionLoader.loadMangaExtensions(context)
 
         installedExtensionsMapFlow.value = extensions
@@ -145,14 +151,14 @@ class MangaExtensionManager(
         untrustedExtensionsMapFlow.value = extensions
             .filterIsInstance<MangaLoadResult.Untrusted>()
             .associate { it.extension.pkgName to it.extension }
-
-        _isInitialized.value = true
     }
 
     /**
      * Finds the available extensions in the [api] and updates [availableExtensionsMapFlow].
      */
     suspend fun findAvailableExtensions() {
+        reloadInstalledExtensions()
+
         val extensions: List<MangaExtension.Available> = try {
             api.findExtensions()
         } catch (e: Exception) {
@@ -208,6 +214,9 @@ class MangaExtensionManager(
     ) {
         if (availableExtensions.isEmpty()) {
             preferences.mangaExtensionUpdatesCount().set(0)
+            if (preferences.animeExtensionUpdatesCount().get() == 0) {
+                ExtensionUpdateNotifier(context).dismiss()
+            }
             return
         }
 
@@ -221,9 +230,14 @@ class MangaExtensionManager(
                 it.pkgName == pkgName && it.repoUrl == extension.repoUrl
             } ?: availableExtensions.find { it.pkgName == pkgName }
 
-            if (availableExt == null && !extension.isObsolete) {
-                installedExtensionsMap[pkgName] = extension.copy(isObsolete = true)
-                changed = true
+            if (availableExt == null) {
+                if (!extension.isObsolete || extension.hasUpdate) {
+                    installedExtensionsMap[pkgName] = extension.copy(
+                        isObsolete = true,
+                        hasUpdate = false,
+                    )
+                    changed = true
+                }
             } else if (availableExt != null) {
                 val hasUpdate = extension.updateExists(availableExt)
                 if (extension.hasUpdate != hasUpdate) {
@@ -374,11 +388,11 @@ class MangaExtensionManager(
      * Extension method to set the update field of an installed extension.
      */
     private fun MangaExtension.Installed.withUpdateCheck(): MangaExtension.Installed {
-        return if (updateExists()) {
-            copy(hasUpdate = true)
-        } else {
-            this
-        }
+        val available = findAvailableExtension(pkgName, repoUrl) ?: return this
+        return copy(
+            hasUpdate = updateExists(available),
+            repoUrl = available.repoUrl,
+        )
     }
 
     private fun MangaExtension.Installed.updateExists(
@@ -394,7 +408,7 @@ class MangaExtensionManager(
     private fun updatePendingUpdatesCount() {
         val pendingUpdateCount = installedExtensionsMapFlow.value.values.count { it.hasUpdate }
         preferences.mangaExtensionUpdatesCount().set(pendingUpdateCount)
-        if (pendingUpdateCount == 0) {
+        if (pendingUpdateCount == 0 && preferences.animeExtensionUpdatesCount().get() == 0) {
             ExtensionUpdateNotifier(context).dismiss()
         }
     }

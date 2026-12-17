@@ -123,11 +123,14 @@ class BackupRestorer(
 
         coroutineScope {
             if (options.categories) {
-                restoreCategories(
+                val categoriesJob = restoreCategories(
                     backupAnimeCategories = backup.backupAnimeCategories,
                     backupMangaCategories = backup.backupCategories,
                     backupNovelCategories = backup.backupNovelCategories,
                 )
+                // Preferences and library entries resolve category ids/names against the database,
+                // so the categories must exist before those restorers start.
+                categoriesJob.join()
             }
             if (options.appSettings) {
                 restoreAppPreferences(

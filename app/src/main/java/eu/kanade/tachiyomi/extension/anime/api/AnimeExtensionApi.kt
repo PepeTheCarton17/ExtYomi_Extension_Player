@@ -172,11 +172,15 @@ internal class AnimeExtensionApi {
             }
         }
 
+        sourcePreferences.animeExtensionUpdatesCount().set(extensionsWithUpdate.size)
         if (extensionsWithUpdate.isNotEmpty()) {
             ExtensionUpdateNotifier(context).promptUpdates(
                 names = extensionsWithUpdate.map { it.name },
                 anime = true,
             )
+        } else if (sourcePreferences.mangaExtensionUpdatesCount().get() == 0) {
+            // Nothing left to update: clear a notification left over from an earlier check.
+            ExtensionUpdateNotifier(context).dismiss()
         }
 
         return extensionsWithUpdate
@@ -207,11 +211,26 @@ internal class AnimeExtensionApi {
     }
 
     fun getApkUrl(extension: AnimeExtension.Available): String {
-        return extension.apkUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
+        val url = extension.apkUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
+        return rewriteJsDelivrToRaw(url)
+    }
+
+    /**
+     * The system DownloadManager stalls on jsDelivr GitHub URLs (the `@branch` in the path), so
+     * map `cdn.jsdelivr.net/gh/user/repo@branch/path` to its raw.githubusercontent.com equivalent.
+     */
+    private fun rewriteJsDelivrToRaw(url: String): String {
+        val match = JSDELIVR_GH_REGEX.find(url) ?: return url
+        val (user, repo, branch, path) = match.destructured
+        return "https://raw.githubusercontent.com/$user/$repo/$branch/$path"
     }
 
     private fun AnimeExtensionJsonObject.extractLibVersion(): Double {
-        return version.substringBeforeLast('.').toDouble()
+        return version.substringBeforeLast('.').toDoubleOrNull() ?: 0.0
+    }
+
+    private companion object {
+        val JSDELIVR_GH_REGEX = Regex("""^https?://cdn\.jsdelivr\.net/gh/([^/]+)/([^@/]+)@([^/]+)/(.+)$""")
     }
 }
 

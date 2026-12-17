@@ -560,6 +560,9 @@ class AnimeDownloader(
             stopHttpServer(download)
             if (e is CancellationException) throw e
             video.status = Video.State.ERROR
+            logcat(LogPriority.ERROR, e) {
+                "Failed to download ${download.episode.name} (${download.anime.title}): ${e.message}"
+            }
             notifier.onError(e.message, download.episode.name, download.anime.title, download.anime.id)
             progressJob?.cancel()
         }
@@ -652,25 +655,46 @@ class AnimeDownloader(
         val ffmpegFilename = { videoFile.uri.toFFmpegString(context) }
 
         val headers = video.headers ?: download.source.headers
-        val headerOptions = headers.joinToString("", "-headers '", "'") {
-            "${it.first}: ${it.second}\r\n"
+        val headerOptions = if (headers.size == 0) {
+            ""
+        } else {
+            headers.joinToString("", "-headers '", "'") {
+                "${it.first}: ${it.second}\r\n"
+            }
+        }
+
+        // ffmpeg-kit-next's OpenSSL has no Android CA store path: hand it a CA bundle built from
+        // the system roots, and only fall back to skipping verification if no bundle is available.
+        val caBundle = FfmpegTls.caBundleFile(context)
+        var tlsOption = caBundle?.let { "-ca_file \"${it.absolutePath}\"" } ?: "-tls_verify 0"
+        val httpOptions = { url: String ->
+            buildList {
+                if (url.startsWith("http", ignoreCase = true) && headerOptions.isNotBlank()) {
+                    add(headerOptions)
+                }
+                if (url.startsWith("https", ignoreCase = true)) {
+                    add(tlsOption)
+                }
+            }.joinToString(" ")
         }
 
         FFmpegKitConfig.setLogRedirectionStrategy(LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
-        val ffmpegOptions = getFFmpegOptions(video, headerOptions, ffmpegFilename())
-        val ffprobeCommand = { file: String, ffprobeHeaders: String? ->
+        val ffmpegOptions = getFFmpegOptions(video, httpOptions, ffmpegFilename())
+        val ffprobeCommand = { file: String, options: String ->
             FFmpegKitConfig.parseArguments(
-                "${ffprobeHeaders?.plus(" ") ?: ""}-v quiet -show_entries " +
+                "${options.takeIf { it.isNotBlank() }?.plus(" ") ?: ""}-v error -show_entries " +
                     "format=duration -of default=noprint_wrappers=1:nokey=1 \"$file\"",
             )
         }
 
         var duration = 0L
+        var lastLogs = ""
 
         val logCallback = LogCallback { log ->
             if (log.level <= Level.AV_LOG_WARNING) {
-                log.message?.let {
-                    logcat(LogPriority.ERROR) { it }
+                log.message?.let { message ->
+                    lastLogs = (lastLogs + message + "\n").takeLast(4000)
+                    logcat(LogPriority.ERROR) { message }
                 }
             }
         }
@@ -683,36 +707,99 @@ class AnimeDownloader(
             }
         }
 
-        duration = getDuration(ffprobeCommand(video.videoUrl, headerOptions))?.toLong() ?: 0L
+        // Duration is only used for the progress percentage: a probe failure (e.g. a host that
+        // rejects HEAD/range requests) must not abort the download itself.
+        duration = runCatching {
+            getDuration(ffprobeCommand(video.videoUrl, httpOptions(video.videoUrl)))
+        }.getOrElse { e ->
+            logcat(LogPriority.ERROR, e) { "Failed to probe duration of ${download.episode.name}: ${e.message}" }
+            null
+        }?.toLong() ?: 0L
 
-        suspendCancellableCoroutine { continuation ->
-            val session = FFmpegKit.executeWithArgumentsAsync(
-                ffmpegOptions,
-                {
-                    if (it.getReturnCode()?.isValueSuccess() == true) {
-                        tmpDir.findFile("$filename.tmp")?.apply {
-                            renameTo("$filename.mkv")
+        suspend fun runFfmpeg(options: Array<String>): Pair<Boolean, String> =
+            suspendCancellableCoroutine { continuation ->
+                val session = FFmpegKit.executeWithArgumentsAsync(
+                    options,
+                    {
+                        if (it.getReturnCode()?.isValueSuccess() == true) {
+                            tmpDir.findFile("$filename.tmp")?.apply {
+                                renameTo("$filename.mkv")
+                            }
+                            continuation.resume(true to "")
+                        } else {
+                            val error = it.getOutput().orEmpty()
+                                .ifBlank { lastLogs }
+                                .ifBlank { it.getFailStackTrace().orEmpty() }
+                            continuation.resume(false to error)
                         }
-                        continuation.resume(it)
-                    } else {
-                        continuation.resumeWithException(Exception("Error in ffmpeg!"))
-                    }
-                },
-                logCallback,
-                statCallback,
-            )
-            continuation.invokeOnCancellation {
-                session.cancel()
+                    },
+                    logCallback,
+                    statCallback,
+                )
+                continuation.invokeOnCancellation {
+                    session.cancel()
+                }
             }
+
+        var (success, error) = runFfmpeg(ffmpegOptions)
+        if (success) return
+
+        val lowerError = error.lowercase()
+        val tlsFailure = lowerError.contains("certificate") ||
+            lowerError.contains("issuer") ||
+            lowerError.contains("ssl") ||
+            lowerError.contains("tls") ||
+            lowerError.contains("ca_file")
+        if (caBundle != null && tlsFailure) {
+            // A host with an incomplete chain or an unsupported option name: retry without
+            // certificate verification so the episode still downloads.
+            logcat(LogPriority.WARN) {
+                "Retrying download of ${download.episode.name} without TLS verification: ${error.take(300)}"
+            }
+            tlsOption = "-tls_verify 0"
+            tmpDir.findFile("$filename.tmp")?.delete()
+            val retryOptions = getFFmpegOptions(video, httpOptions, ffmpegFilename())
+            val retry = runFfmpeg(retryOptions)
+            success = retry.first
+            error = retry.second
+            if (success) return
         }
+
+        val hasExtraTracks = video.subtitleTracks.isNotEmpty() || video.audioTracks.isNotEmpty()
+        val retryLower = error.lowercase()
+        val trackFailure = retryLower.contains("error opening input") ||
+            retryLower.contains("server returned") ||
+            retryLower.contains("http error") ||
+            retryLower.contains("invalid data found") ||
+            retryLower.contains("could not find codec parameters")
+        if (hasExtraTracks && trackFailure) {
+            // One of the external subtitle/audio inputs failed; retry with just the main video
+            // (which still carries its embedded tracks) instead of failing the whole episode.
+            logcat(LogPriority.WARN) {
+                "Retrying download of ${download.episode.name} without external tracks: ${error.take(300)}"
+            }
+            tmpDir.findFile("$filename.tmp")?.delete()
+            val fallbackVideo = video.copy(subtitleTracks = emptyList(), audioTracks = emptyList())
+            val fallbackOptions = getFFmpegOptions(fallbackVideo, httpOptions, ffmpegFilename())
+            val (fallbackSuccess, fallbackError) = runFfmpeg(fallbackOptions)
+            if (fallbackSuccess) return
+            throw Exception(fallbackError.ifBlank { "Error in ffmpeg!" })
+        }
+
+        throw Exception(error.ifBlank { "Error in ffmpeg!" })
     }
 
-    private fun getFFmpegOptions(video: Video, headerOptions: String, ffmpegFilename: String): Array<String> {
+    private fun getFFmpegOptions(
+        video: Video,
+        networkOptions: (String) -> String,
+        ffmpegFilename: String,
+    ): Array<String> {
+        val subtitleTracks = video.subtitleTracks.filter { it.url.isNotBlank() }
+        val audioTracks = video.audioTracks.filter { it.url.isNotBlank() }
+
         fun formatInputs(tracks: List<Track>) = tracks.joinToString(" ", postfix = " ") {
             buildList {
-                if (it.url.startsWith("http")) {
-                    add(headerOptions)
-                }
+                networkOptions(it.url).takeIf { options -> options.isNotBlank() }?.let(::add)
                 add("-i")
                 add("\"${it.url}\"")
             }.joinToString(" ")
@@ -726,13 +813,13 @@ class AnimeDownloader(
             "-metadata:s:$type:$i \"title=${track.lang}\""
         }.joinToString(" ")
 
-        val subtitleInputs = formatInputs(video.subtitleTracks)
-        val subtitleMaps = formatMaps(video.subtitleTracks, "s")
-        val subtitleMetadata = formatMetadata(video.subtitleTracks, "s")
+        val subtitleInputs = formatInputs(subtitleTracks)
+        val subtitleMaps = formatMaps(subtitleTracks, "s")
+        val subtitleMetadata = formatMetadata(subtitleTracks, "s")
 
-        val audioInputs = formatInputs(video.audioTracks)
-        val audioMaps = formatMaps(video.audioTracks, "a", video.subtitleTracks.size)
-        val audioMetadata = formatMetadata(video.audioTracks, "a")
+        val audioInputs = formatInputs(audioTracks)
+        val audioMaps = formatMaps(audioTracks, "a", subtitleTracks.size)
+        val audioMetadata = formatMetadata(audioTracks, "a")
 
         val sourceStreamOptions = video.ffmpegStreamArgs.joinToString(" ") { (key, value) ->
             "-$key \"$value\""
@@ -742,13 +829,11 @@ class AnimeDownloader(
         }
 
         val videoInput = buildList {
-            if (video.videoUrl.startsWith("http")) {
-                add(headerOptions)
-            }
+            networkOptions(video.videoUrl).takeIf { it.isNotBlank() }?.let(::add)
             add(sourceStreamOptions)
             add("-i")
             add("\"${video.videoUrl}\"")
-        }.joinToString(" ")
+        }.filter { it.isNotBlank() }.joinToString(" ")
 
         val command = listOf(
             videoInput, subtitleInputs, audioInputs,
@@ -769,7 +854,10 @@ class AnimeDownloader(
                 if (it.getReturnCode()?.isValueSuccess() == true) {
                     continuation.resume(it)
                 } else {
-                    continuation.resumeWithException(Exception(it.getOutput()))
+                    val output = it.getOutput().orEmpty().trim()
+                        .ifBlank { it.getFailStackTrace().orEmpty().trim() }
+                        .ifBlank { "ffprobe failed" }
+                    continuation.resumeWithException(Exception(output))
                 }
             }
             continuation.invokeOnCancellation { session.cancel() }

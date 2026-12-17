@@ -520,6 +520,10 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_96_1">Descargas: vuelven a funcionar las descargas de episodios por HTTPS con el FFmpeg actual (certificados del sistema para ffprobe/ffmpeg, reintento sin pistas externas y errores legibles). INbox 14.40 arregla su relé local y los subtítulos.</string>
+    <string name="changelog_0_3_96_2">Extensiones: instalación y actualización más fiables (descarga del APK desde la app, reintento ante errores, el aviso/contador de actualizaciones se refresca y limpia al actualizar, y se soportan APIs nuevas de extensiones).</string>
+    <string name="changelog_0_3_96_3">Copias de seguridad: el modo de lectura configurado ya se conserva al restaurar, tanto por manga como por categoría, y las categorías se restauran antes que las preferencias.</string>
+    <string name="changelog_0_3_96_4">AniSkip: el salto automático vuelve a funcionar (los segmentos solapados de apertura/cierre se fusionan, la duración del episodio siempre se envía y el salto de capítulos ya no depende de la carga ni de las comprobaciones de progreso).</string>
     <string name="changelog_0_3_94_1">El carrusel ahora muestra la calidad actual en la barra superior y en las acciones rápidas, y la hoja de Calidad carga las calidades disponibles con la activa resaltada. Los subtítulos se cargan en modo carrusel y se muestran arriba del autor del video con un ancho máximo tanto en celular como en pantallas grandes, para que no se generen bloques enormes.</string>
     <string name="changelog_0_3_94_2">Lo que ves en el carrusel ya no se filtra al historial normal de anime: el historial del carrusel/perfil de la fuente mantiene su propia lista y el Historial normal queda limpio. INbox actualizado a 14.39 con el mismo arreglo de reproducción que Shorts 14.6.</string>
     <string name="changelog_0_3_93_1">El buscador abre limpio con las búsquedas recientes visibles y listo para escribir, oculta el teclado al buscar o elegir una reciente, y las teclas de volumen usan el flujo multimedia del reproductor.</string>
@@ -698,6 +702,7 @@
     <string name="ext_install_service_notif">Instalando extensión…</string>
     <string name="ext_installer_shizuku_unavailable_dialog">Instala e inicia Shizuku para utilizar Shizuku como instalador de extensiones.</string>
     <string name="ext_installer_signature_mismatch">No se pudo actualizar: esta extensión tiene una firma diferente, seguramente de otro repositorio. Desinstálala y vuelve a instalarla.</string>
+    <string name="ext_install_failed">No se pudo instalar la extensión</string>
     <string name="ext_app_info">Información de la aplicación</string>
     <string name="pref_verbose_logging">Registro detallado</string>
     <string name="pref_verbose_logging_summary">Mostrar registros detallados en el registro del sistema (reduce el rendimiento de la aplicación)</string>

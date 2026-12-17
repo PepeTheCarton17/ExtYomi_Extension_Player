@@ -88,7 +88,8 @@ class LibraryPreferences(
 
     // Default reading mode per manga category, as a set of "categoryId:readingModeFlagValue". A manga
     // left on the default reading mode inherits its category's mode when opened in the reader.
-    fun categoryReadingModes() = preferenceStore.getStringSet("category_reading_modes", emptySet())
+    fun categoryReadingModes() =
+        preferenceStore.getStringSet(CATEGORY_READING_MODES_PREF_KEY, emptySet())
 
     fun filterIntervalCustom() = preferenceStore.getEnum(
         "pref_filter_library_interval_custom",
@@ -511,6 +512,7 @@ class LibraryPreferences(
         const val DEFAULT_MANGA_CATEGORY_PREF_KEY = "default_category"
         const val DEFAULT_ANIME_CATEGORY_PREF_KEY = "default_anime_category"
         const val DEFAULT_NOVEL_CATEGORY_PREF_KEY = "default_novel_category"
+        const val CATEGORY_READING_MODES_PREF_KEY = "category_reading_modes"
         private const val LIBRARY_UPDATE_MANGA_CATEGORIES_PREF_KEY = "library_update_categories"
         private const val LIBRARY_UPDATE_ANIME_CATEGORIES_PREF_KEY = "animelib_update_categories"
         private const val LIBRARY_UPDATE_NOVEL_CATEGORIES_PREF_KEY = "novellib_update_categories"

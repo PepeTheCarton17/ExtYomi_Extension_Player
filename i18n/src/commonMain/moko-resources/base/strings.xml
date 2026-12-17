@@ -483,6 +483,7 @@
     <string name="ext_installer_shizuku_stopped">Shizuku is not running</string>
     <string name="ext_installer_shizuku_unavailable_dialog">Install and start Shizuku to use Shizuku as extension installer.</string>
     <string name="ext_installer_signature_mismatch">Couldn\'t update: this extension is signed with a different certificate, likely from another repository. Uninstall it first, then reinstall.</string>
+    <string name="ext_install_failed">Couldn\'t install the extension</string>
     <string name="ext_revoke_trust">Revoke trusted unknown extensions</string>
 
     <!-- Extension repos -->
@@ -902,6 +903,10 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_96_1">Downloads: HTTPS episode downloads work again with the current FFmpeg (system certificates for ffprobe/ffmpeg, retry without extra tracks and readable error messages). INbox 14.40 fixes its local stream relay and subtitles.</string>
+    <string name="changelog_0_3_96_2">Extensions: installs and updates are more reliable (in-app APK download, retry on errors, stale update badges/notifications are refreshed and cleared after updating, and newer extension APIs are supported).</string>
+    <string name="changelog_0_3_96_3">Backups: the configured reading mode now survives a restore, both per manga and per category, and categories are restored before preferences.</string>
+    <string name="changelog_0_3_96_4">AniSkip: automatic skipping works again (overlapping opening/ending segments are merged, episode length is always sent, and chapter skipping no longer depends on loading or progress checks).</string>
     <string name="changelog_0_3_94_1">Carousel mode now shows the current quality in the top bar and quick actions, and the Quality sheet loads the available qualities with the active one highlighted. Subtitles are loaded in carousel mode and shown above the video author with a bounded width on phones and large screens, so they no longer form huge blocks.</string>
     <string name="changelog_0_3_94_2">Carousel playback no longer leaks into the normal anime history: carousel/source-profile history keeps its own list there while the regular History stays clean. INbox updated to 14.39 with the same playback fix as Shorts 14.6.</string>
     <string name="changelog_0_3_93_1">Search opens fresh with recent searches visible and ready to type, hides the keyboard when submitting or picking a recent search, and volume keys use the media stream in the player.</string>

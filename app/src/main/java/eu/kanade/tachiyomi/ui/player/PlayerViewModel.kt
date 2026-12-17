@@ -794,6 +794,9 @@ class PlayerViewModel @JvmOverloads constructor(
         updateIsLoadingEpisode(false)
         setPausedState()
         maybeAutoDownloadSubtitle()
+        // Chapter skipping is ignored while the episode loads; evaluate the current position now
+        // that loading is done so auto-skip still fires if no further time-pos update arrives.
+        setChapter(pos.value)
     }
 
     /**
@@ -1090,7 +1093,7 @@ class PlayerViewModel @JvmOverloads constructor(
     fun updatePlayBackPos(pos: Float): Boolean {
         stallDetector.onPosition(pos)
         // An unasked jump to the last frame is not watched time; ignore it for progress/history.
-        if (!earlyEndDetector.onPosition(pos)) return false
+        if (!earlyEndDetector.onPosition(pos, duration.value.takeIf { it > 0f })) return false
         onSecondReached(pos.toInt(), duration.value.toInt())
         _pos.update { pos }
         maybePreloadNextEpisode(pos)
@@ -1117,6 +1120,10 @@ class PlayerViewModel @JvmOverloads constructor(
         // Before mpv gets the file, so its first playback restart is never missed
         stallDetector.start()
         earlyEndDetector.start()
+        // A new file starts with a clean skip planner: positions/chapters from the previous video
+        // must not mark chapters of this one as already handled.
+        chapterSkipPlanner.reset()
+        _skipIntroText.update { null }
         failedPlaybackId.set(-1)
         duration.update { 0f }
         ++playbackId
@@ -1176,11 +1183,14 @@ class PlayerViewModel @JvmOverloads constructor(
     fun onPlaybackRestart(playbackId: Int, position: Float) {
         if (playbackId != this.playbackId) return
         stallDetector.onPlaybackRestart(position)
-        earlyEndDetector.onPlaybackRestart(position)
+        earlyEndDetector.onPlaybackRestart(position, duration.value.takeIf { it > 0f })
     }
 
     /** The video just handed to mpv starts playing from [seconds]. */
     fun onVideoStartSet(seconds: Float) {
+        // Keep the reported position in sync with the new file before the first time-pos arrives;
+        // otherwise a stale position from the previous episode can trigger chapter skips at once.
+        _pos.update { seconds }
         earlyEndDetector.onStartPosition(seconds)
     }
 
@@ -1508,7 +1518,8 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun seekTo(position: Int, precise: Boolean = true) {
-        if (position !in 0..(activity.player.duration ?: 0)) return
+        val total = activity.player.duration?.takeIf { it > 0 } ?: duration.value.toInt()
+        if (position < 0 || (total > 0 && position > total)) return
         earlyEndDetector.onSeekRequested()
         MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes"))
     }
@@ -3269,6 +3280,7 @@ class PlayerViewModel @JvmOverloads constructor(
     fun resetChapterSkipState() {
         chapterSkipPlanner.reset()
         aniSkipFetchedEpisodeId = null
+        _skipIntroText.update { null }
     }
 
     private val chapterSkipPlanner = ChapterSkipPlanner()

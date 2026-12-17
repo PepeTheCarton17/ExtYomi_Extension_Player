@@ -57,6 +57,38 @@ interface AnimeCatalogueSource : AnimeSource {
      */
     fun getFilterList(): AnimeFilterList
 
+    // Related-anime API added in newer extensions-lib releases (Anikku/Animiru). Extensions built
+    // against that library reference these members; keep compatible defaults here.
+    val supportsRelatedAnimes: Boolean get() = false
+
+    val disableRelatedAnimesBySearch: Boolean get() = false
+
+    val disableRelatedAnimes: Boolean get() = false
+
+    override suspend fun getRelatedAnimeList(
+        anime: SAnime,
+        exceptionHandler: (Throwable) -> Unit,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ): Unit {
+    }
+
+    suspend fun getRelatedAnimeListByExtension(
+        anime: SAnime,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+    }
+
+    suspend fun fetchRelatedAnimeList(anime: SAnime): List<SAnime> =
+        throw UnsupportedOperationException("Unsupported!")
+
+    fun String.stripKeywordForRelatedAnimes(): List<String> = listOf(this)
+
+    suspend fun getRelatedAnimeListBySearch(
+        anime: SAnime,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+    }
+
     // Should be replaced as soon as Anime Extension reach 1.5
     @Deprecated(
         "Use the non-RxJava API instead",

@@ -128,6 +128,19 @@ class AnimeExtensionManager(
      * Loads and registers the installed animeextensions.
      */
     private fun initAnimeExtensions() {
+        reloadInstalledExtensions()
+        _isInitialized.value = true
+        // Installed extensions are loaded fresh, so any update count/notification left over from
+        // a previous session (e.g. after updating them from another app) is stale until rechecked.
+        updatePendingUpdatesCount()
+    }
+
+    /**
+     * Reloads the installed/untrusted extensions from the package manager. Unlike [initAnimeExtensions]
+     * this can be called later, so updates installed outside the app (another app, adb, ...) are seen
+     * without having to restart the process.
+     */
+    private fun reloadInstalledExtensions() {
         val animeextensions = AnimeExtensionLoader.loadExtensions(context)
 
         installedExtensionsMapFlow.value = animeextensions
@@ -137,14 +150,16 @@ class AnimeExtensionManager(
         untrustedExtensionsMapFlow.value = animeextensions
             .filterIsInstance<AnimeLoadResult.Untrusted>()
             .associate { it.extension.pkgName to it.extension }
-
-        _isInitialized.value = true
     }
 
     /**
      * Finds the available anime extensions in the [api] and updates [availableExtensionsMapFlow].
      */
     suspend fun findAvailableExtensions() {
+        // PackageManager is the source of truth for installed versions: refresh it so updates
+        // installed by another app (or a missed package broadcast) don't keep showing as pending.
+        reloadInstalledExtensions()
+
         val extensions: List<AnimeExtension.Available> = try {
             api.findExtensions()
         } catch (e: Exception) {
@@ -200,6 +215,9 @@ class AnimeExtensionManager(
     ) {
         if (availableExtensions.isEmpty()) {
             preferences.animeExtensionUpdatesCount().set(0)
+            if (preferences.mangaExtensionUpdatesCount().get() == 0) {
+                ExtensionUpdateNotifier(context).dismiss()
+            }
             return
         }
 
@@ -209,9 +227,14 @@ class AnimeExtensionManager(
         for ((pkgName, extension) in installedExtensionsMap) {
             val availableExt = availableExtensions.find { it.pkgName == pkgName }
 
-            if (availableExt == null && !extension.isObsolete) {
-                installedExtensionsMap[pkgName] = extension.copy(isObsolete = true)
-                changed = true
+            if (availableExt == null) {
+                if (!extension.isObsolete || extension.hasUpdate) {
+                    installedExtensionsMap[pkgName] = extension.copy(
+                        isObsolete = true,
+                        hasUpdate = false,
+                    )
+                    changed = true
+                }
             } else if (availableExt != null) {
                 val hasUpdate = extension.updateExists(availableExt)
                 if (extension.hasUpdate != hasUpdate) {
@@ -356,17 +379,21 @@ class AnimeExtensionManager(
             unregisterAnimeExtension(pkgName)
             updatePendingUpdatesCount()
         }
+
+        override fun onExtensionLoadError(pkgName: String) {
+            this@AnimeExtensionManager.onExtensionLoadError()
+        }
     }
 
     /**
      * AnimeExtension method to set the update field of an installed anime extension.
      */
     private fun AnimeExtension.Installed.withUpdateCheck(): AnimeExtension.Installed {
-        return if (updateExists()) {
-            copy(hasUpdate = true)
-        } else {
-            this
-        }
+        val available = availableExtensionsMapFlow.value[pkgName] ?: return this
+        return copy(
+            hasUpdate = updateExists(available),
+            repoUrl = available.repoUrl,
+        )
     }
 
     private fun AnimeExtension.Installed.updateExists(
@@ -382,9 +409,18 @@ class AnimeExtensionManager(
     private fun updatePendingUpdatesCount() {
         val pendingUpdateCount = installedExtensionsMapFlow.value.values.count { it.hasUpdate }
         preferences.animeExtensionUpdatesCount().set(pendingUpdateCount)
-        if (pendingUpdateCount == 0) {
+        if (pendingUpdateCount == 0 && preferences.mangaExtensionUpdatesCount().get() == 0) {
             ExtensionUpdateNotifier(context).dismiss()
         }
+    }
+
+    /**
+     * Called when a package was added/replaced but failed to load. Reloading drops the stale
+     * installed entry instead of leaving an obsolete update badge behind.
+     */
+    fun onExtensionLoadError() {
+        reloadInstalledExtensions()
+        updatePendingUpdatesCount()
     }
 
     private operator fun <T : AnimeExtension> Map<String, T>.plus(extension: T) = plus(extension.pkgName to extension)

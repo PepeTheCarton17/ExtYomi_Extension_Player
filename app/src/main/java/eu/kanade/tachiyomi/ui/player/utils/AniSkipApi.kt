@@ -26,45 +26,138 @@ class AniSkipApi {
 
     // credits: https://github.com/saikou-app/saikou/blob/main/app/src/main/java/ani/saikou/others/AniSkip.kt
     fun getResult(malId: Int, episodeNumber: Int, episodeLength: Long): List<TimeStamp>? {
-        val length = episodeLength.takeIf { it > 0 }
-            ?: return fetchSkipTimes(malId, episodeNumber, null)?.takeIf { it.isNotEmpty() }
-        val withLength = fetchSkipTimes(malId, episodeNumber, length)?.takeIf { it.isNotEmpty() }
-        if (withLength != null) return withLength
-        // Different qualities report a slightly different duration; AniSkip can answer with
-        // found=true plus an empty list, which used to hide the button only in some qualities.
-        return fetchSkipTimes(malId, episodeNumber, null)?.takeIf { it.isNotEmpty() }
+        val length = episodeLength.coerceAtLeast(0L)
+        val primary = fetchSkipTimes(malId, episodeNumber, length)
+        val raw = if (!primary.isNullOrEmpty() || length == 0L) {
+            primary
+        } else {
+            // AniSkip now rejects an omitted episodeLength (HTTP 400). 0 is accepted and returns
+            // entries for every uploaded length, so query with 0 and keep the closest group below.
+            fetchSkipTimes(malId, episodeNumber, 0L)
+        }
+        val rawStamps = raw?.takeIf { it.isNotEmpty() } ?: return null
+        val selected = if (primary.isNullOrEmpty()) {
+            pickClosestLengthGroup(rawStamps, length)
+        } else {
+            rawStamps
+        }
+        return normalizeStamps(selected).takeIf { it.isNotEmpty() }
     }
 
     private fun fetchSkipTimes(
         malId: Int,
         episodeNumber: Int,
-        episodeLength: Long?,
-    ): List<TimeStamp>? {
+        episodeLength: Long,
+    ): List<Stamp>? {
         val base =
             "https://api.aniskip.com/v2/skip-times/$malId/$episodeNumber?types[]=ed" +
                 "&types[]=mixed-ed&types[]=mixed-op&types[]=op&types[]=recap"
-        val url = episodeLength?.let { "$base&episodeLength=$it" } ?: base
+        val url = "$base&episodeLength=$episodeLength"
         return try {
             client.newCall(GET(url)).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val body = response.body.string()
                 val res = json.decodeFromString<AniSkipResponse>(body)
-                if (res.found) {
-                    res.results?.map {
-                        TimeStamp(
-                            start = it.interval.startTime,
-                            end = it.interval.endTime,
-                            name = it.skipType.getString(),
-                            type = it.skipType.toChapterType(),
-                        )
-                    }?.takeIf { it.isNotEmpty() }
-                } else {
-                    null
-                }
+                if (res.found) res.results?.takeIf { it.isNotEmpty() } else null
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Results returned for `episodeLength=0` may cover several uploads of the episode with
+     * different durations and timings. Keep the cluster of entries whose episode length is closest
+     * to the actual video length, so segments from another cut aren't mixed in.
+     */
+    private fun pickClosestLengthGroup(stamps: List<Stamp>, targetLength: Long): List<Stamp> {
+        val lengths = stamps.mapNotNull { it.episodeLength }.filter { it > 0.0 }.sorted()
+        if (lengths.isEmpty()) return stamps
+
+        val clusters = mutableListOf<MutableList<Double>>()
+        for (length in lengths) {
+            val last = clusters.lastOrNull()
+            if (last != null && length - last.last() <= LENGTH_GROUP_TOLERANCE_SECONDS) {
+                last.add(length)
+            } else {
+                clusters.add(mutableListOf(length))
+            }
+        }
+        val bestCluster = if (targetLength > 0) {
+            clusters.minByOrNull { cluster -> kotlin.math.abs(cluster.average() - targetLength.toDouble()) }
+        } else {
+            clusters.maxByOrNull { cluster -> cluster.size }
+        } ?: return stamps
+        val minLength = bestCluster.first() - 1.0
+        val maxLength = bestCluster.last() + 1.0
+        return stamps.filter { stamp ->
+            val len = stamp.episodeLength
+            len == null || (len >= minLength && len <= maxLength)
+        }
+    }
+
+    private fun normalizeStamps(stamps: List<Stamp>): List<TimeStamp> {
+        val mapped = stamps.mapNotNull { stamp ->
+            val start = stamp.interval.startTime
+            val end = stamp.interval.endTime
+            if (end <= start || start < 0.0) return@mapNotNull null
+            TimeStamp(
+                start = start,
+                end = end,
+                name = stamp.skipType.getString(),
+                type = stamp.skipType.toChapterType(),
+            )
+        }.sortedWith(compareBy<TimeStamp> { it.start }.thenByDescending { it.end })
+
+        // Merge overlapping segments of the same kind (e.g. "op" 0-90 and "mixed-op" 75-135).
+        // Otherwise the synthetic gaps between overlapping intervals used to shadow/hide the
+        // typed chapters and break automatic skipping.
+        val merged = mutableListOf<TimeStamp>()
+        for (stamp in mapped) {
+            val last = merged.lastOrNull()
+            if (
+                last != null &&
+                last.type.family() == stamp.type.family() &&
+                stamp.start <= last.end + MERGE_GAP_TOLERANCE_SECONDS
+            ) {
+                val type = if (last.type.family() == ChapterType.Ending) {
+                    ChapterType.Ending
+                } else {
+                    last.type.mergeOpeningFamily(stamp.type)
+                }
+                merged[merged.lastIndex] = TimeStamp(
+                    start = last.start,
+                    end = maxOf(last.end, stamp.end),
+                    name = type.displayName(),
+                    type = type,
+                )
+            } else {
+                merged.add(stamp)
+            }
+        }
+        return merged
+    }
+
+    private fun ChapterType.family(): ChapterType =
+        if (this == ChapterType.Ending) ChapterType.Ending else ChapterType.Opening
+
+    private fun ChapterType.mergeOpeningFamily(other: ChapterType): ChapterType = when {
+        this == ChapterType.Opening || other == ChapterType.Opening -> ChapterType.Opening
+        this == ChapterType.Recap || other == ChapterType.Recap -> ChapterType.Recap
+        else -> ChapterType.MixedOp
+    }
+
+    private fun ChapterType.displayName(): String = when (this) {
+        ChapterType.Opening -> "Opening"
+        ChapterType.Ending -> "Ending"
+        ChapterType.Recap -> "Recap"
+        ChapterType.MixedOp -> "Mixed-op"
+        ChapterType.Other -> ""
+    }
+
+    private companion object {
+        const val LENGTH_GROUP_TOLERANCE_SECONDS = 10.0
+        const val MERGE_GAP_TOLERANCE_SECONDS = 1.0
     }
 
     fun getMalIdFromAL(id: Long): Long {
@@ -135,6 +228,7 @@ data class AniSkipResponse(
 data class Stamp(
     val interval: AniSkipInterval,
     val skipType: SkipType,
+    val episodeLength: Double? = null,
 )
 
 @Serializable

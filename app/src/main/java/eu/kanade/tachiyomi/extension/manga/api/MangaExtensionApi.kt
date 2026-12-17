@@ -233,8 +233,11 @@ internal class MangaExtensionApi {
             }
         }
 
+        sourcePreferences.mangaExtensionUpdatesCount().set(extensionsWithUpdate.size)
         if (extensionsWithUpdate.isNotEmpty()) {
             ExtensionUpdateNotifier(context).promptUpdates(extensionsWithUpdate.map { it.name })
+        } else if (sourcePreferences.animeExtensionUpdatesCount().get() == 0) {
+            ExtensionUpdateNotifier(context).dismiss()
         }
 
         return extensionsWithUpdate

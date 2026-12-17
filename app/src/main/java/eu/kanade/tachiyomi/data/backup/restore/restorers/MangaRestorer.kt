@@ -105,6 +105,8 @@ class MangaRestorer(
             thumbnailUrl = newer.thumbnailUrl,
             status = newer.status,
             initialized = this.initialized || newer.initialized,
+            viewerFlags = newer.viewerFlags,
+            chapterFlags = newer.chapterFlags,
             version = newer.version,
         )
     }

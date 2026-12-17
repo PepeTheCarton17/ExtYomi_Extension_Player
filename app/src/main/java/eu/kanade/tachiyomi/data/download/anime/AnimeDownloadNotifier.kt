@@ -220,7 +220,10 @@ internal class AnimeDownloadNotifier(private val context: Context) {
                     MR.strings.download_notifier_downloader_title,
                 ),
             )
-            setContentText(error ?: context.stringResource(MR.strings.download_notifier_unknown_error))
+            setContentText(
+                error?.takeIf { it.isNotBlank() }
+                    ?: context.stringResource(MR.strings.download_notifier_unknown_error),
+            )
             setSmallIcon(R.drawable.ic_warning_white_24dp)
             clearActions()
             setContentIntent(NotificationHandler.openAnimeDownloadManagerPendingActivity(context))

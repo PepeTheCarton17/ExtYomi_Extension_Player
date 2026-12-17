@@ -14,6 +14,8 @@ import eu.kanade.tachiyomi.extension.InstallStep
 import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import eu.kanade.tachiyomi.util.system.toast
+import tachiyomi.core.common.util.lang.withUIContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,10 +45,10 @@ class AnimeExtensionsScreenModel(
     private val getExtensionRepo: GetAnimeExtensionRepo = Injekt.get(),
 ) : StateScreenModel<AnimeExtensionsScreenModel.State>(State()) {
 
+    private val context: Application = Injekt.get()
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
 
     init {
-        val context = Injekt.get<Application>()
         val extensionMapper: (
             Map<String, InstallStep>,
             Map<String, String>,
@@ -208,11 +210,23 @@ class AnimeExtensionsScreenModel(
         currentDownloads.update { it - extension.pkgName }
     }
 
-    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: AnimeExtension) =
+    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: AnimeExtension) {
+        var lastStep = InstallStep.Idle
         this
-            .onEach { installStep -> addDownloadState(extension, installStep) }
-            .onCompletion { removeDownloadState(extension) }
+            .onEach { installStep ->
+                lastStep = installStep
+                addDownloadState(extension, installStep)
+            }
+            .onCompletion {
+                if (lastStep == InstallStep.Error) {
+                    // Keep the failed state so the retry action stays visible and tell the user.
+                    withUIContext { context.toast(MR.strings.ext_install_failed) }
+                } else {
+                    removeDownloadState(extension)
+                }
+            }
             .collect()
+    }
 
     fun uninstallExtension(extension: AnimeExtension) {
         extensionManager.uninstallExtension(extension)

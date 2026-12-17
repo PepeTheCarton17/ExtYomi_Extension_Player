@@ -230,16 +230,41 @@ class HosterLoader {
          * if every stream is above it, the lowest one is used. `null`/`0` keeps the usual "best
          * available" behaviour so existing installations don't change until the user picks a cap.
          */
+        private val RESOLUTION_IN_TITLE = Regex("""\b(\d{3,4})p\b""", RegexOption.IGNORE_CASE)
+
+        /** Audio-only entries ("DASH solo audio") use a still image as their video stream. */
+        private fun Video.isAudioOnlyPlaceholder(): Boolean =
+            videoTitle.contains("solo audio", ignoreCase = true) ||
+                ffmpegVideoArgs.any { (key, value) -> key == "map" && value == "-0:v" }
+
+        private fun Video.effectiveResolution(): Int =
+            resolution?.takeIf { it > 0 }
+                ?: RESOLUTION_IN_TITLE.find(videoTitle)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 0
+
         suspend fun getVideoForDownload(
             source: AnimeSource,
             hosterList: List<Hoster>,
             maxResolution: Int?,
             episodeUrl: String = "",
         ): Video? {
-            if (maxResolution == null || maxResolution <= 0) {
-                return getBestVideo(source, hosterList, episodeUrl)
+            val capped = maxResolution != null && maxResolution > 0
+            if (!capped) {
+                val best = getBestVideo(source, hosterList, episodeUrl)
+                if (best == null || !best.isAudioOnlyPlaceholder()) return best
+                // The first entry was an audio-only still; if a real video entry exists prefer it.
+                return findDownloadCandidate(source, hosterList, episodeUrl, maxResolution = null) ?: best
             }
 
+            return findDownloadCandidate(source, hosterList, episodeUrl, maxResolution!!)
+        }
+
+        private suspend fun findDownloadCandidate(
+            source: AnimeSource,
+            hosterList: List<Hoster>,
+            episodeUrl: String,
+            maxResolution: Int?,
+        ): Video? {
             val states = withContext(Dispatchers.IO) {
                 hosterList.map { async { EpisodeLoader.loadHosterVideos(source, it, episodeUrl = episodeUrl) } }
                     .awaitAll()
@@ -255,14 +280,21 @@ class HosterLoader {
 
             if (candidates.isEmpty()) return null
 
-            val underCap = candidates
-                .filter { (it.resolution ?: 0) in 1..maxResolution }
-                .maxByOrNull { it.resolution ?: 0 }
-            val aboveCap = candidates
-                .filter { (it.resolution ?: 0) > maxResolution }
-                .minByOrNull { it.resolution ?: 0 }
+            // Never download an audio-only placeholder when a real video stream is available.
+            val videos = candidates.filterNot { it.isAudioOnlyPlaceholder() }
+            val pool = videos.ifEmpty { candidates }
 
-            val ordered = (listOfNotNull(underCap, aboveCap) + candidates).distinctBy { it.videoUrl }
+            val ordered = if (maxResolution == null) {
+                pool
+            } else {
+                val underCap = pool
+                    .filter { it.effectiveResolution() in 1..maxResolution }
+                    .maxByOrNull { it.effectiveResolution() }
+                val aboveCap = pool
+                    .filter { it.effectiveResolution() > maxResolution }
+                    .minByOrNull { it.effectiveResolution() }
+                (listOfNotNull(underCap, aboveCap) + pool).distinctBy { it.videoUrl }
+            }
             for (video in ordered) {
                 val resolved = getResolvedVideo(source, video)
                 if (resolved?.videoUrl?.isNotEmpty() == true) {

@@ -169,16 +169,13 @@ internal object MangaExtensionLoader {
             ?.map { MangaExtensionInfo(packageInfo = it, isShared = false) }
             ?: emptySequence()
 
-        val extPkgs = (sharedExtPkgs + privateExtPkgs)
-            // Remove duplicates. Shared takes priority than private by default
-            .distinctBy { it.packageInfo.packageName }
-            // Compare version number
-            .mapNotNull { sharedPkg ->
-                val privatePkg = privateExtPkgs
-                    .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
-                selectExtensionPackage(sharedPkg, privatePkg)
+        // Merge shared and private copies per package, preferring the higher version code.
+        val sharedByPkg = sharedExtPkgs.associateBy { it.packageInfo.packageName }
+        val privateByPkg = privateExtPkgs.associateBy { it.packageInfo.packageName }
+        val extPkgs = (sharedByPkg.keys + privateByPkg.keys)
+            .mapNotNull { pkgName ->
+                selectExtensionPackage(sharedByPkg[pkgName], privateByPkg[pkgName])
             }
-            .toList()
 
         if (extPkgs.isEmpty()) return emptyList()
 

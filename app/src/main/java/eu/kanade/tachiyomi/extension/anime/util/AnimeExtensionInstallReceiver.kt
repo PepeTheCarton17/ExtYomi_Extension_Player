@@ -54,7 +54,7 @@ internal class AnimeExtensionInstallReceiver(private val listener: Listener) : B
                     when (val result = getExtensionFromIntent(context, intent)) {
                         is AnimeLoadResult.Success -> listener.onExtensionInstalled(result.extension)
                         is AnimeLoadResult.Untrusted -> listener.onExtensionUntrusted(result.extension)
-                        else -> {}
+                        else -> getPackageNameFromIntent(intent)?.let(listener::onExtensionLoadError)
                     }
                 }
             }
@@ -63,7 +63,7 @@ internal class AnimeExtensionInstallReceiver(private val listener: Listener) : B
                     when (val result = getExtensionFromIntent(context, intent)) {
                         is AnimeLoadResult.Success -> listener.onExtensionUpdated(result.extension)
                         is AnimeLoadResult.Untrusted -> listener.onExtensionUntrusted(result.extension)
-                        else -> {}
+                        else -> getPackageNameFromIntent(intent)?.let(listener::onExtensionLoadError)
                     }
                 }
             }
@@ -117,6 +117,7 @@ internal class AnimeExtensionInstallReceiver(private val listener: Listener) : B
         fun onExtensionUpdated(extension: AnimeExtension.Installed)
         fun onExtensionUntrusted(extension: AnimeExtension.Untrusted)
         fun onPackageUninstalled(pkgName: String)
+        fun onExtensionLoadError(pkgName: String) {}
     }
 
     companion object {
