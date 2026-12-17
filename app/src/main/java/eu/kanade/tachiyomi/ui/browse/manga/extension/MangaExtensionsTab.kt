@@ -37,7 +37,7 @@ fun mangaExtensionsTab(
     novelOnly: Boolean = false,
     extraContent: (@Composable () -> Unit)? = null,
     extraInstalledContent: (@Composable () -> Unit)? = null,
-    hasExtraInstalledContent: Boolean = false,
+    hasExtraInstalledContent: (() -> Boolean)? = null,
 ): TabContent {
     val navigator = LocalNavigator.currentOrThrow
     val context = LocalContext.current

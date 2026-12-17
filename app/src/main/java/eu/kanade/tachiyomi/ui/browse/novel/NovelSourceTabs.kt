@@ -52,8 +52,6 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
     val sourcePreferences = remember { Injekt.get<SourcePreferences>() }
     val enabledLanguages by sourcePreferences.enabledLanguages().changes()
         .collectAsState(initial = sourcePreferences.enabledLanguages().get())
-    val filteredPluginState = pluginState.copy(query = extensionState.searchQuery.orEmpty())
-    val hasInstalledJsPlugins = filteredPluginState.installed().isNotEmpty()
     val tab = mangaExtensionsTab(
         extensionsScreenModel = screenModel,
         titleRes = AYMR.strings.label_novel_extensions,
@@ -64,8 +62,11 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
         // Scope the language filter to novel extensions.
         novelOnly = true,
         extraInstalledContent = {
+            // Read the delegated state inside the lambda so installing/uninstalling a plugin
+            // updates the merged Installed section without restarting the app.
+            val filteredState = pluginState.copy(query = extensionState.searchQuery.orEmpty())
             NovelInstalledPluginsExtensionsSection(
-                state = filteredPluginState,
+                state = filteredState,
                 onUpdate = pluginModel::update,
                 onUninstall = pluginModel::uninstall,
                 onToggleEnabled = pluginModel::setEnabled,
@@ -73,7 +74,9 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
                 isEnabled = pluginModel::isEnabled,
             )
         },
-        hasExtraInstalledContent = hasInstalledJsPlugins,
+        hasExtraInstalledContent = {
+            pluginState.copy(query = extensionState.searchQuery.orEmpty()).installed().isNotEmpty()
+        },
         extraContent = {
             NovelPluginsExtensionsSection(
                 state = pluginState,

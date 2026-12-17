@@ -94,9 +94,11 @@ fun MangaExtensionScreen(
     // Optional installed JavaScript/Mangayomi plugins rendered inside the Installed section so
     // native extensions and installed JS plugins share the same list.
     extraInstalledContent: (@Composable () -> Unit)? = null,
-    hasExtraInstalledContent: Boolean = false,
+    hasExtraInstalledContent: (() -> Boolean)? = null,
 ) {
     val navigator = LocalNavigator.currentOrThrow
+    // Invoked during composition so reads of the plugin state subscribe this screen to its changes.
+    val showExtraInstalled = extraInstalledContent != null && hasExtraInstalledContent?.invoke() == true
 
     PullRefresh(
         refreshing = state.isRefreshing,
@@ -107,7 +109,7 @@ fun MangaExtensionScreen(
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
             state.isEmpty &&
                 extraContent == null &&
-                !(extraInstalledContent != null && hasExtraInstalledContent) -> {
+                !showExtraInstalled -> {
                 val msg = if (!searchQuery.isNullOrEmpty()) {
                     MR.strings.no_results_found
                 } else {
@@ -140,7 +142,7 @@ fun MangaExtensionScreen(
                     onClickUpdateAll = onClickUpdateAll,
                     extraContent = extraContent,
                     extraInstalledContent = extraInstalledContent,
-                    hasExtraInstalledContent = hasExtraInstalledContent,
+                    hasExtraInstalledContent = showExtraInstalled,
                 )
             }
         }
