@@ -159,14 +159,19 @@ internal class AnimeExtensionApi {
             .filterIsInstance<AnimeLoadResult.Success>()
             .map { it.extension }
 
+        val extensionsByPkg = extensions.groupBy { it.pkgName }.mapValues { (_, candidates) ->
+            candidates.maxWithOrNull(
+                compareBy<AnimeExtension.Available>({ it.versionCode }, { it.libVersion }, { it.versionName }),
+            )!!
+        }
         val extensionsWithUpdate = mutableListOf<AnimeExtension.Installed>()
         for (installedExt in installedExtensions) {
             val pkgName = installedExt.pkgName
-            val availableExt = extensions.find { it.pkgName == pkgName } ?: continue
+            val availableExt = extensionsByPkg[pkgName] ?: continue
 
-            val hasUpdatedVer = availableExt.versionCode > installedExt.versionCode
-            val hasUpdatedLib = availableExt.libVersion > installedExt.libVersion
-            val hasUpdate = hasUpdatedVer || hasUpdatedLib
+            val hasUpdate = availableExt.versionCode > installedExt.versionCode ||
+                (availableExt.versionCode == installedExt.versionCode &&
+                    availableExt.libVersion > installedExt.libVersion)
             if (hasUpdate) {
                 extensionsWithUpdate.add(installedExt)
             }
@@ -211,7 +216,10 @@ internal class AnimeExtensionApi {
     }
 
     fun getApkUrl(extension: AnimeExtension.Available): String {
-        val url = extension.apkUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
+        val explicitUrl = extension.apkUrl ?: extension.apkName.takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }
+        val url = explicitUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
         return rewriteJsDelivrToRaw(url)
     }
 

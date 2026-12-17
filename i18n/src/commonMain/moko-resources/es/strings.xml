@@ -520,6 +520,8 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_97_1">Extensiones: las actualizaciones ya no fallan cuando varios repositorios listan el mismo paquete (la comprobación, el aviso y el APK descargado usan ahora el mismo repositorio, con la firma instalada y la versión más alta), la descarga del APK evita la caché HTTP y se verifica antes de instalar, y se ignoran las actualizaciones que serían una degradación imposible. Se quitó el botón de reintento tras un fallo.</string>
+    <string name="changelog_0_3_97_2">Novelas: los plugins JavaScript instalados ahora aparecen dentro de la misma sección Instaladas que las extensiones nativas en lugar de en un apartado separado; los plugins JS disponibles siguen en su propia sección.</string>
     <string name="changelog_0_3_96_1">Descargas: vuelven a funcionar las descargas de episodios por HTTPS con el FFmpeg actual (certificados del sistema para ffprobe/ffmpeg, reintento sin pistas externas y errores legibles). INbox 14.40 arregla su relé local y los subtítulos.</string>
     <string name="changelog_0_3_96_2">Extensiones: instalación y actualización más fiables (descarga del APK desde la app, reintento ante errores, el aviso/contador de actualizaciones se refresca y limpia al actualizar, y se soportan APIs nuevas de extensiones).</string>
     <string name="changelog_0_3_96_3">Copias de seguridad: el modo de lectura configurado ya se conserva al restaurar, tanto por manga como por categoría, y las categorías se restauran antes que las preferencias.</string>

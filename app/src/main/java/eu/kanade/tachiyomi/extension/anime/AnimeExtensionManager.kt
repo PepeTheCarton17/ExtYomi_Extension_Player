@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.extension.anime
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.Build
 import eu.kanade.domain.extension.anime.interactor.TrustAnimeExtension
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionUpdateNotifier
@@ -12,6 +15,7 @@ import eu.kanade.tachiyomi.extension.anime.model.AnimeLoadResult
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionInstaller
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionLoader
+import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -24,12 +28,16 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import logcat.LogPriority
+import mihon.domain.extensionrepo.anime.interactor.GetAnimeExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.anime.model.StubAnimeSource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import uy.kohesive.injekt.injectLazy
+import java.io.File
 import java.util.Locale
 
 /**
@@ -57,6 +65,8 @@ class AnimeExtensionManager(
      * API where all the available anime extensions can be found.
      */
     private val api = AnimeExtensionApi()
+
+    private val getExtensionRepo: GetAnimeExtensionRepo by injectLazy()
 
     /**
      * The installer which installs, updates and uninstalls the anime extensions.
@@ -170,9 +180,78 @@ class AnimeExtensionManager(
 
         enableAdditionalSubLanguages(extensions)
 
-        availableExtensionsMapFlow.value = extensions.associateBy { it.pkgName }
-        updatedInstalledAnimeExtensionsStatuses(extensions)
-        setupAvailableAnimeExtensionsSourcesDataMap(extensions)
+        // Several repositories can list the same package (for example a mirror/old fork and the
+        // current repo, possibly signed with different keys). Pick one canonical candidate per
+        // package so the update check, the UI, the update badge and the APK we install all refer to
+        // the same repository/version.
+        val selected = selectAvailableExtensions(extensions)
+        availableExtensionsMapFlow.value = selected
+        updatedInstalledAnimeExtensionsStatuses(selected.values.toList())
+        setupAvailableAnimeExtensionsSourcesDataMap(selected.values.toList())
+    }
+
+    /**
+     * Collapses duplicate package names across repositories. When the package is already installed,
+     * repositories whose signing key matches the installed APK are preferred, then the highest
+     * version, so an update never downloads an older/differently-signed build from another repo.
+     */
+    private suspend fun selectAvailableExtensions(
+        extensions: List<AnimeExtension.Available>,
+    ): Map<String, AnimeExtension.Available> {
+        if (extensions.isEmpty()) return emptyMap()
+        val fingerprintsByRepo = runCatching {
+            getExtensionRepo.getAll().associate { repo ->
+                ExtensionRepoUrl.normalize(repo.baseUrl) to repo.signingKeyFingerprint.trim().lowercase()
+            }
+        }.getOrDefault(emptyMap())
+
+        return extensions.groupBy { it.pkgName }.mapValues { (pkgName, candidates) ->
+            val installedSigners = getInstalledExtensionSigners(pkgName)
+            val comparator = compareBy<AnimeExtension.Available> { candidate ->
+                val fingerprint = fingerprintsByRepo[ExtensionRepoUrl.normalize(candidate.repoUrl)].orEmpty()
+                when {
+                    installedSigners.isEmpty() || fingerprint.isEmpty() -> 1
+                    fingerprint in installedSigners -> 2
+                    else -> 0
+                }
+            }
+                .thenBy { it.versionCode }
+                .thenBy { it.libVersion }
+                .thenBy { it.versionName }
+            candidates.maxWithOrNull(comparator)!!
+        }
+    }
+
+    private fun getInstalledExtensionSigners(pkgName: String): Set<String> {
+        val flags = PackageManager.GET_SIGNATURES or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0)
+        val sharedInfo = runCatching {
+            context.packageManager.getPackageInfo(pkgName, flags)
+        }.getOrNull()
+        val privateFile = File(File(context.filesDir, "exts"), "$pkgName.ext")
+        val privateInfo = if (privateFile.isFile) {
+            context.packageManager.getPackageArchiveInfo(privateFile.absolutePath, flags)
+        } else {
+            null
+        }
+        return listOfNotNull(sharedInfo, privateInfo)
+            .flatMap { getSignerHashes(it) }
+            .toSet()
+    }
+
+    private fun getSignerHashes(pkgInfo: PackageInfo): List<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return emptyList()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        } ?: return emptyList()
+        return signatures.map { Hash.sha256(it.toByteArray()).lowercase() }
     }
 
     /**
@@ -222,10 +301,11 @@ class AnimeExtensionManager(
         }
 
         val installedExtensionsMap = installedExtensionsMapFlow.value.toMutableMap()
+        val availableByPkg = availableExtensions.associateBy { it.pkgName }
         var changed = false
 
         for ((pkgName, extension) in installedExtensionsMap) {
-            val availableExt = availableExtensions.find { it.pkgName == pkgName }
+            val availableExt = availableByPkg[pkgName]
 
             if (availableExt == null) {
                 if (!extension.isObsolete || extension.hasUpdate) {
@@ -403,7 +483,11 @@ class AnimeExtensionManager(
             ?: availableExtensionsMapFlow.value[pkgName]
             ?: return false
 
-        return (availableExt.versionCode > versionCode || availableExt.libVersion > libVersion)
+        // Only offer updates that the system package installer will accept. A newer lib with a
+        // lower versionCode is a downgrade and PackageInstaller rejects it, which used to leave a
+        // permanent "update pending" entry whose retry could never succeed.
+        return availableExt.versionCode > versionCode ||
+            (availableExt.versionCode == versionCode && availableExt.libVersion > libVersion)
     }
 
     private fun updatePendingUpdatesCount() {

@@ -218,11 +218,9 @@ class AnimeExtensionsScreenModel(
                 addDownloadState(extension, installStep)
             }
             .onCompletion {
+                removeDownloadState(extension)
                 if (lastStep == InstallStep.Error) {
-                    // Keep the failed state so the retry action stays visible and tell the user.
                     withUIContext { context.toast(MR.strings.ext_install_failed) }
-                } else {
-                    removeDownloadState(extension)
                 }
             }
             .collect()

@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -92,6 +91,10 @@ fun MangaExtensionScreen(
     // Optional extra section rendered at the end of the list (JavaScript/Mangayomi plugins for the
     // novel tab). It is an item so it scrolls with the extensions and uses the same filters.
     extraContent: (@Composable () -> Unit)? = null,
+    // Optional installed JavaScript/Mangayomi plugins rendered inside the Installed section so
+    // native extensions and installed JS plugins share the same list.
+    extraInstalledContent: (@Composable () -> Unit)? = null,
+    hasExtraInstalledContent: Boolean = false,
 ) {
     val navigator = LocalNavigator.currentOrThrow
 
@@ -102,7 +105,9 @@ fun MangaExtensionScreen(
     ) {
         when {
             state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-            state.isEmpty && extraContent == null -> {
+            state.isEmpty &&
+                extraContent == null &&
+                !(extraInstalledContent != null && hasExtraInstalledContent) -> {
                 val msg = if (!searchQuery.isNullOrEmpty()) {
                     MR.strings.no_results_found
                 } else {
@@ -134,6 +139,8 @@ fun MangaExtensionScreen(
                     onOpenExtension = onOpenExtension,
                     onClickUpdateAll = onClickUpdateAll,
                     extraContent = extraContent,
+                    extraInstalledContent = extraInstalledContent,
+                    hasExtraInstalledContent = hasExtraInstalledContent,
                 )
             }
         }
@@ -154,6 +161,8 @@ private fun ExtensionContent(
     onOpenExtension: (MangaExtension.Installed) -> Unit,
     onClickUpdateAll: () -> Unit,
     extraContent: (@Composable () -> Unit)? = null,
+    extraInstalledContent: (@Composable () -> Unit)? = null,
+    hasExtraInstalledContent: Boolean = false,
 ) {
     val context = LocalContext.current
     var trustState by remember { mutableStateOf<MangaExtension.Untrusted?>(null) }
@@ -173,7 +182,27 @@ private fun ExtensionContent(
             }
         }
 
+        val showExtraInstalled = extraInstalledContent != null && hasExtraInstalledContent
+        val hasInstalledHeader = state.items.keys.any {
+            it is MangaExtensionUiModel.Header.Resource && it.textRes == MR.strings.ext_installed
+        }
+        var extraInstalledEmitted = false
+
         state.items.forEach { (header, items) ->
+            val isUpdatesHeader = header is MangaExtensionUiModel.Header.Resource &&
+                header.textRes == MR.strings.ext_updates_pending
+            if (showExtraInstalled && !hasInstalledHeader && !extraInstalledEmitted && !isUpdatesHeader) {
+                item(key = "extensionHeader-extra-installed") {
+                    ExtensionHeader(
+                        textRes = MR.strings.ext_installed,
+                        modifier = Modifier.animateItemFastScroll(),
+                    )
+                }
+                item(key = "extra-installed-content") {
+                    extraInstalledContent?.invoke()
+                }
+                extraInstalledEmitted = true
+            }
             item(
                 contentType = "header",
                 key = "extensionHeader-${header.hashCode()}",
@@ -262,6 +291,26 @@ private fun ExtensionContent(
                         }
                     },
                 )
+            }
+            if (header is MangaExtensionUiModel.Header.Resource &&
+                header.textRes == MR.strings.ext_installed &&
+                showExtraInstalled
+            ) {
+                item(key = "extra-installed-content") {
+                    extraInstalledContent?.invoke()
+                }
+                extraInstalledEmitted = true
+            }
+        }
+        if (showExtraInstalled && !hasInstalledHeader && !extraInstalledEmitted) {
+            item(key = "extensionHeader-extra-installed") {
+                ExtensionHeader(
+                    textRes = MR.strings.ext_installed,
+                    modifier = Modifier.animateItemFastScroll(),
+                )
+            }
+            item(key = "extra-installed-content") {
+                extraInstalledContent?.invoke()
             }
         }
         if (extraContent != null) {
@@ -448,14 +497,6 @@ private fun ExtensionItemActions(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(MR.strings.action_cancel),
-                    )
-                }
-            }
-            installStep == InstallStep.Error -> {
-                IconButton(onClick = { onClickItemAction(extension) }) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(MR.strings.action_retry),
                     )
                 }
             }

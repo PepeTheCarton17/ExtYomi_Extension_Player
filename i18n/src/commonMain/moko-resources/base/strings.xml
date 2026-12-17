@@ -903,6 +903,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_97_1">Extensions: updates no longer fail when several repositories list the same package (the update check, badge and downloaded APK now use the same repository, matching the installed signature and highest version), APK downloads bypass the HTTP cache and are verified before installing, and impossible downgrade updates are ignored. The failed-update retry button is gone.</string>
+    <string name="changelog_0_3_97_2">Novels: installed JavaScript plugins are now listed inside the same Installed section as native extensions instead of a separate section; available JS plugins stay in their own section.</string>
     <string name="changelog_0_3_96_1">Downloads: HTTPS episode downloads work again with the current FFmpeg (system certificates for ffprobe/ffmpeg, retry without extra tracks and readable error messages). INbox 14.40 fixes its local stream relay and subtitles.</string>
     <string name="changelog_0_3_96_2">Extensions: installs and updates are more reliable (in-app APK download, retry on errors, stale update badges/notifications are refreshed and cleared after updating, and newer extension APIs are supported).</string>
     <string name="changelog_0_3_96_3">Backups: the configured reading mode now survives a restore, both per manga and per category, and categories are restored before preferences.</string>

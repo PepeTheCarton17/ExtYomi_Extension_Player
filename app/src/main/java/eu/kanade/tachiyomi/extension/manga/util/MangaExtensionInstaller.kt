@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import okhttp3.CacheControl
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
@@ -91,10 +92,24 @@ internal class MangaExtensionInstaller(private val context: Context) {
                 // from the browse list; sanitize it so the temp file name is always filesystem-safe.
                 val safePkgName = pkgName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "extension" }
                 val apkFile = File(dir, "$safePkgName-$id.apk")
-                network.client.newCall(GET(url)).awaitSuccess().use { response ->
+                // Bypass the HTTP cache: a stale/partial cached response must never be reused
+                // when retrying an extension update.
+                val request = GET(url).newBuilder()
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .build()
+                network.client.newCall(request).awaitSuccess().use { response ->
                     response.body!!.byteStream().use { input ->
                         apkFile.outputStream().use { output -> input.copyTo(output) }
                     }
+                }
+                val downloadedPackage = context.packageManager
+                    .getPackageArchiveInfo(apkFile.absolutePath, 0)
+                    ?.packageName
+                if (downloadedPackage != extension.pkgName) {
+                    apkFile.delete()
+                    throw IllegalStateException(
+                        "Downloaded APK package '$downloadedPackage' does not match ${extension.pkgName}",
+                    )
                 }
                 withUIContext { installApk(id, apkFile.getUriCompat(context)) }
             } catch (e: Throwable) {

@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.ui.browse.manga.migration.sources.MigrateMangaSourceS
 import eu.kanade.tachiyomi.ui.browse.manga.migration.sources.migrateMangaSourceTab
 import eu.kanade.tachiyomi.ui.browse.manga.source.MangaSourcesScreenModel
 import eu.kanade.tachiyomi.ui.browse.manga.source.mangaSourcesTab
+import eu.kanade.tachiyomi.ui.browse.novel.plugin.NovelInstalledPluginsExtensionsSection
 import eu.kanade.tachiyomi.ui.browse.novel.plugin.NovelJsPluginsScreen
 import eu.kanade.tachiyomi.ui.browse.novel.plugin.NovelJsPluginsScreenModel
 import eu.kanade.tachiyomi.ui.browse.novel.plugin.NovelPluginsExtensionsSection
@@ -51,6 +52,8 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
     val sourcePreferences = remember { Injekt.get<SourcePreferences>() }
     val enabledLanguages by sourcePreferences.enabledLanguages().changes()
         .collectAsState(initial = sourcePreferences.enabledLanguages().get())
+    val filteredPluginState = pluginState.copy(query = extensionState.searchQuery.orEmpty())
+    val hasInstalledJsPlugins = filteredPluginState.installed().isNotEmpty()
     val tab = mangaExtensionsTab(
         extensionsScreenModel = screenModel,
         titleRes = AYMR.strings.label_novel_extensions,
@@ -60,17 +63,23 @@ fun Screen.novelExtensionsTab(screenModel: MangaExtensionsScreenModel): TabConte
         searchEnabled = true,
         // Scope the language filter to novel extensions.
         novelOnly = true,
+        extraInstalledContent = {
+            NovelInstalledPluginsExtensionsSection(
+                state = filteredPluginState,
+                onUpdate = pluginModel::update,
+                onUninstall = pluginModel::uninstall,
+                onToggleEnabled = pluginModel::setEnabled,
+                hasUpdate = pluginModel::hasUpdate,
+                isEnabled = pluginModel::isEnabled,
+            )
+        },
+        hasExtraInstalledContent = hasInstalledJsPlugins,
         extraContent = {
             NovelPluginsExtensionsSection(
                 state = pluginState,
                 searchQuery = extensionState.searchQuery.orEmpty(),
                 enabledLanguages = enabledLanguages,
                 onInstall = pluginModel::install,
-                onUpdate = pluginModel::update,
-                onUninstall = pluginModel::uninstall,
-                onToggleEnabled = pluginModel::setEnabled,
-                hasUpdate = pluginModel::hasUpdate,
-                isEnabled = pluginModel::isEnabled,
             )
         },
     )

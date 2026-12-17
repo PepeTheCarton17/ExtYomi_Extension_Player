@@ -402,7 +402,9 @@ class MangaExtensionManager(
             ?: findAvailableExtension(pkgName)
             ?: return false
 
-        return (availableExt.versionCode > versionCode || availableExt.libVersion > libVersion)
+        // Ignore "updates" with a lower versionCode: PackageInstaller rejects them as downgrades.
+        return availableExt.versionCode > versionCode ||
+            (availableExt.versionCode == versionCode && availableExt.libVersion > libVersion)
     }
 
     private fun updatePendingUpdatesCount() {

@@ -301,31 +301,26 @@ private fun repositoryLabel(url: String): String {
     }
 }
 
+/**
+ * Installed JavaScript novel plugins rendered inside the extensions tab's "Installed" section,
+ * alongside the native installed extensions, so both kinds of installed sources live in one list.
+ */
 @Composable
-internal fun NovelPluginsExtensionsSection(
+internal fun NovelInstalledPluginsExtensionsSection(
     state: NovelJsPluginsScreenModel.State,
-    searchQuery: String,
-    enabledLanguages: Set<String>,
-    onInstall: (NovelPluginDescriptor) -> Unit,
     onUpdate: (NovelPluginDescriptor) -> Unit,
     onUninstall: (InstalledNovelPlugin) -> Unit,
     onToggleEnabled: (InstalledNovelPlugin, Boolean) -> Unit,
     hasUpdate: (NovelPluginDescriptor) -> Boolean,
     isEnabled: (String) -> Boolean,
 ) {
-    val filtered = state.copy(query = searchQuery)
-    val installed = filtered.installed()
-    val available = filtered.available().filter { descriptor ->
-        val language = descriptor.normalizedLanguage()
-        language == "all" || language in enabledLanguages
-    }
-    if (installed.isEmpty() && available.isEmpty()) return
+    val installed = state.installed()
+    if (installed.isEmpty()) return
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
     ) {
-        SectionHeader(stringResource(AYMR.strings.novel_js_plugins))
         installed.forEach { plugin ->
             InstalledPluginRow(
                 plugin = plugin,
@@ -338,24 +333,44 @@ internal fun NovelPluginsExtensionsSection(
                 onToggleEnabled = { onToggleEnabled(plugin, it) },
             )
         }
-        if (available.isNotEmpty()) {
-            Text(
-                text = stringResource(AYMR.strings.novel_js_plugins_available),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(
-                    horizontal = MaterialTheme.padding.medium,
-                    vertical = MaterialTheme.padding.small,
-                ),
+    }
+}
+
+@Composable
+internal fun NovelPluginsExtensionsSection(
+    state: NovelJsPluginsScreenModel.State,
+    searchQuery: String,
+    enabledLanguages: Set<String>,
+    onInstall: (NovelPluginDescriptor) -> Unit,
+) {
+    val filtered = state.copy(query = searchQuery)
+    val available = filtered.available().filter { descriptor ->
+        val language = descriptor.normalizedLanguage()
+        language == "all" || language in enabledLanguages
+    }
+    if (available.isEmpty()) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+    ) {
+        SectionHeader(stringResource(AYMR.strings.novel_js_plugins))
+        Text(
+            text = stringResource(AYMR.strings.novel_js_plugins_available),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(
+                horizontal = MaterialTheme.padding.medium,
+                vertical = MaterialTheme.padding.small,
+            ),
+        )
+        available.forEach { descriptor ->
+            AvailablePluginRow(
+                descriptor = descriptor,
+                repositoryUrl = state.catalog.availableOrigins[descriptor.id],
+                working = descriptor.id in state.working,
+                onInstall = { onInstall(descriptor) },
             )
-            available.forEach { descriptor ->
-                AvailablePluginRow(
-                    descriptor = descriptor,
-                    repositoryUrl = state.catalog.availableOrigins[descriptor.id],
-                    working = descriptor.id in state.working,
-                    onInstall = { onInstall(descriptor) },
-                )
-            }
         }
     }
 }

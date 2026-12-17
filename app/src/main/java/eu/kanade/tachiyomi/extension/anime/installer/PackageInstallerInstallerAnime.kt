@@ -49,7 +49,6 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
                         service.toast(MR.strings.ext_installer_signature_mismatch, Toast.LENGTH_LONG)
                     } else {
                         logcat(LogPriority.ERROR) { "Extension install failed: $message" }
-                        service.toast(MR.strings.ext_install_failed, Toast.LENGTH_LONG)
                     }
                     continueQueue(InstallStep.Error)
                 }
@@ -75,12 +74,12 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
             // No setRequireUserAction(USER_ACTION_NOT_REQUIRED): a normal app cannot install
             // silently anyway, and asking for it makes Play Protect describe the app as able to
             // install packages "without your permission". The system prompt is the expected flow.
+            val fileSize = service.getUriSize(entry.uri) ?: throw IllegalStateException()
             val installParams = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
             )
-            activeSession = entry to packageInstaller.createSession(installParams)
-            val fileSize = service.getUriSize(entry.uri) ?: throw IllegalStateException()
             installParams.setSize(fileSize)
+            activeSession = entry to packageInstaller.createSession(installParams)
 
             val inputStream = service.contentResolver.openInputStream(entry.uri) ?: throw IllegalStateException()
             val session = packageInstaller.openSession(activeSession!!.second)

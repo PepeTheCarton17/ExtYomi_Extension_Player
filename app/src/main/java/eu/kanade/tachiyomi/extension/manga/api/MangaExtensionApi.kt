@@ -91,7 +91,9 @@ internal class MangaExtensionApi {
     private suspend fun getNewFormatExtensions(repoBaseUrl: String): List<MangaExtension.Available>? {
         return try {
             val response = networkService.client
-                .newCall(GET("$repoBaseUrl/index.json"))
+                // Bust the HTTP cache so a refreshed repo never keeps serving a stale index
+                // pointing at an APK filename that no longer exists.
+                .newCall(GET("$repoBaseUrl/index.json?ts=${System.currentTimeMillis()}"))
                 .awaitSuccess()
 
             val extensions = with(json) {
@@ -118,7 +120,7 @@ internal class MangaExtensionApi {
     private suspend fun getClassicExtensions(repoBaseUrl: String): List<MangaExtension.Available> {
         return try {
             val response = networkService.client
-                .newCall(GET("$repoBaseUrl/index.min.json"))
+                .newCall(GET("$repoBaseUrl/index.min.json?ts=${System.currentTimeMillis()}"))
                 .awaitSuccess()
 
             val extensions = with(json) {
@@ -139,7 +141,7 @@ internal class MangaExtensionApi {
     private suspend fun getProtoBufExtensions(repoBaseUrl: String): List<MangaExtension.Available> {
         return try {
             val response = networkService.client
-                .newCall(GET("$repoBaseUrl/index.pb"))
+                .newCall(GET("$repoBaseUrl/index.pb?ts=${System.currentTimeMillis()}"))
                 .awaitSuccess()
             val bytes = response.body!!.source().decompressIfGzipped().use { it.readByteArray() }
             val index = protoBuf.decodeFromByteArray(ExtensionIndexPbDto.serializer(), bytes)
@@ -225,9 +227,9 @@ internal class MangaExtensionApi {
         for (installedExt in installedExtensions) {
             val pkgName = installedExt.pkgName
             val availableExt = extensions.find { it.pkgName == pkgName } ?: continue
-            val hasUpdatedVer = availableExt.versionCode > installedExt.versionCode
-            val hasUpdatedLib = availableExt.libVersion > installedExt.libVersion
-            val hasUpdate = hasUpdatedVer || hasUpdatedLib
+            val hasUpdate = availableExt.versionCode > installedExt.versionCode ||
+                (availableExt.versionCode == installedExt.versionCode &&
+                    availableExt.libVersion > installedExt.libVersion)
             if (hasUpdate) {
                 extensionsWithUpdate.add(installedExt)
             }
@@ -298,7 +300,10 @@ internal class MangaExtensionApi {
 
     fun getApkUrl(extension: MangaExtension.Available): String {
         // New-format repos give the real download URL directly; classic repos build it from the repo.
-        val url = extension.apkUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
+        val explicitUrl = extension.apkUrl ?: extension.apkName.takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        }
+        val url = explicitUrl ?: "${extension.repoUrl}/apk/${extension.apkName}"
         return rewriteJsDelivrToRaw(url)
     }
 

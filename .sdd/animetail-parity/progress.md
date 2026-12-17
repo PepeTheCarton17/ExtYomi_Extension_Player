@@ -252,6 +252,23 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.97 - Actualizaciones de extensiones y plugins JS
+
+- Extensiones: al haber varios repos con el mismo paquete, la pantalla comprobaba la actualizacion
+  con el primero (`find`) pero instalaba el ultimo (`associateBy`), pudiendo descargar un APK mas
+  viejo o con otra firma y fallar siempre. `AnimeExtensionManager` elige ahora un unico candidato
+  por paquete (prioriza el repo cuya firma coincide con la extension instalada y la version mas
+  alta) y lo usa para estado, badge, descarga e instalacion; `checkForUpdates` y el equivalente de
+  manga tambien deduplican y solo marcan actualizacion si el `versionCode` sube (o es igual con
+  `libVersion` mayor), evitando "actualizaciones" que el sistema rechaza por degradacion. La
+  descarga de APK usa `CacheControl.FORCE_NETWORK`, valida que el paquete del APK coincida con la
+  extension y se crea la sesion de PackageInstaller con el tamano ya fijado. Se elimino el estado
+  de error persistente/boton de reintento de las listas de extensiones y los toasts duplicados.
+- Novelas: los plugins JS instalados se renderizan dentro de la seccion Instaladas de la pestana
+  de extensiones de novela (misma lista que las extensiones nativas), con cabecera Instaladas de
+  respaldo si solo hay plugins JS; los disponibles siguen en su seccion propia.
+- App 0.3.97 / 181.
+
 ## 0.3.96 - Descargas HTTPS, AniSkip, backup y extensiones
 
 - Descargas: `AnimeDownloader` fallaba en `getDuration`/FFmpeg con el OpenSSL de ffmpeg-kit-next

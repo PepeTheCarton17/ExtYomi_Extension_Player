@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import eu.kanade.tachiyomi.extension.anime.installer.InstallerAnime
 import eu.kanade.tachiyomi.util.system.hasMiuiPackageInstaller
 import eu.kanade.tachiyomi.util.system.toast
-import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.seconds
@@ -72,10 +71,7 @@ class AnimeExtensionInstallActivity : Activity() {
         val newStep = when (resultCode) {
             RESULT_OK -> InstallStep.Installed
             RESULT_CANCELED -> InstallStep.Idle
-            else -> {
-                toast(MR.strings.ext_install_failed)
-                InstallStep.Error
-            }
+            else -> InstallStep.Error
         }
         extensionManager.updateInstallStep(downloadId, newStep)
         // Advance the shared install queue so the next legacy install can show its prompt.

@@ -221,10 +221,9 @@ class MangaExtensionsScreenModel(
                 addDownloadState(extension, installStep)
             }
             .onCompletion {
+                removeDownloadState(extension)
                 if (lastStep == InstallStep.Error) {
                     withUIContext { context.toast(MR.strings.ext_install_failed) }
-                } else {
-                    removeDownloadState(extension)
                 }
             }
             .collect()
