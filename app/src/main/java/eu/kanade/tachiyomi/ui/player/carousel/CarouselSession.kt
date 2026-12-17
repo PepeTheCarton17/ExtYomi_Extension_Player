@@ -6,11 +6,14 @@ import eu.kanade.domain.items.episode.interactor.SyncEpisodesWithSource
 import eu.kanade.tachiyomi.animesource.CarouselAnimeSource
 import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import kotlinx.coroutines.CancellationException
 import tachiyomi.domain.entries.anime.interactor.GetAnimeByUrlAndSourceId
 import tachiyomi.domain.entries.anime.interactor.NetworkToLocalAnime
 import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.items.episode.interactor.GetEpisodeByUrlAndAnimeId
+import tachiyomi.domain.items.episode.model.Episode
+import tachiyomi.domain.items.episode.repository.EpisodeRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +36,7 @@ internal class CarouselMaterializer(
     private val networkToLocalAnime: NetworkToLocalAnime = Injekt.get(),
     private val getEpisodeByUrlAndAnimeId: GetEpisodeByUrlAndAnimeId = Injekt.get(),
     private val syncEpisodesWithSource: SyncEpisodesWithSource = Injekt.get(),
+    private val episodeRepository: EpisodeRepository = Injekt.get(),
 ) {
     private val cache = ConcurrentHashMap<String, Pair<Long, Long>>()
 
@@ -56,17 +60,55 @@ internal class CarouselMaterializer(
 
         var episode = getEpisodeByUrlAndAnimeId.await(item.episodeUrl, anime.id)
         if (episode == null) {
-            // SyncEpisodesWithSource expects the complete episode list from the source; syncing a
-            // partial list would remove the episodes missing from it.
-            val sourceEpisodes = source.getEpisodeList(anime.toSAnime())
-            val added = syncEpisodesWithSource.await(sourceEpisodes, anime, source, false)
+            // Source episode lists (a channel's Shorts tab, for example) can be paginated or not
+            // include an older feed item. Keep the full source list when available, but never
+            // drop the item that was asked to play: append it to the sync or insert it alone.
+            val sourceEpisodes = runCarouselCatching {
+                source.getEpisodeList(anime.toSAnime())
+            }.getOrNull()
+            var added = emptyList<Episode>()
+            if (!sourceEpisodes.isNullOrEmpty()) {
+                val episodesToSync = if (sourceEpisodes.any { it.url == item.episodeUrl }) {
+                    sourceEpisodes
+                } else {
+                    sourceEpisodes + fallbackSourceEpisode(item)
+                }
+                added = runCarouselCatching {
+                    syncEpisodesWithSource.await(episodesToSync, anime, source, false)
+                }.getOrDefault(emptyList())
+            }
             episode = added.firstOrNull { it.url == item.episodeUrl }
                 ?: getEpisodeByUrlAndAnimeId.await(item.episodeUrl, anime.id)
+            if (episode == null) {
+                val inserted = runCarouselCatching {
+                    episodeRepository.addAllEpisodes(listOf(fallbackEpisode(item, anime.id)))
+                }.getOrDefault(emptyList())
+                episode = inserted.firstOrNull { it.url == item.episodeUrl }
+                    ?: getEpisodeByUrlAndAnimeId.await(item.episodeUrl, anime.id)
+            }
         }
         val resolvedEpisode = episode ?: error("Episode not found: ${item.episodeUrl}")
         val result = anime.id to resolvedEpisode.id
         cache[cacheKey] = result
         return result
+    }
+
+    private fun fallbackSourceEpisode(item: CarouselFeedItem): SEpisode = SEpisode.create().apply {
+        url = item.episodeUrl
+        name = item.title.ifBlank { item.episodeUrl }
+        episode_number = item.episodeNumber.takeIf { it > 0f } ?: 1f
+    }
+
+    private fun fallbackEpisode(item: CarouselFeedItem, animeId: Long): Episode {
+        val now = System.currentTimeMillis()
+        return Episode.create().copy(
+            animeId = animeId,
+            url = item.episodeUrl,
+            name = item.title.ifBlank { item.episodeUrl },
+            episodeNumber = (item.episodeNumber.takeIf { it > 0f } ?: 1f).toDouble(),
+            dateFetch = now,
+            dateUpload = 0,
+        )
     }
 }
 

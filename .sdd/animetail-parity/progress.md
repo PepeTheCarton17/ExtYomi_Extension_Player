@@ -266,6 +266,10 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   los primeros MB desde disco.
 - Objetivo: al deslizar tras unos segundos de reproduccion, la materializacion ya esta en la
   cache en memoria y el proxy sirve los primeros MB desde disco sin esperar a la red.
+- `CarouselMaterializer` ya no falla con `Episode not found` cuando la lista de episodios de la
+  fuente (p. ej. la pestana Shorts de un canal paginada) no contiene el video del feed: si la
+  lista existe se agrega el episodio del feed a la sincronizacion, y si la lista falla o viene
+  vacia se inserta solo ese episodio en la base sin borrar los existentes.
 
 ## 0.3.86 - Orientacion del carrusel aplicada desde el intent
 
