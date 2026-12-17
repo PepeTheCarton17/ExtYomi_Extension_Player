@@ -266,7 +266,11 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   de error persistente/boton de reintento de las listas de extensiones y los toasts duplicados.
 - Novelas: los plugins JS instalados se renderizan dentro de la seccion Instaladas de la pestana
   de extensiones de novela (misma lista que las extensiones nativas), con cabecera Instaladas de
-  respaldo si solo hay plugins JS; los disponibles siguen en su seccion propia.
+  respaldo si solo hay plugins JS; los disponibles siguen en su seccion propia. El estado se lee
+  dentro de las lambdas para que instalar/quitar actualice la lista en vivo.
+- Novedades de la app: se reescribieron todas las cadenas `changelog_0_3_*` (base y es) en lenguaje
+  no tecnico, sin nombres de extensiones/repositorios ni WSA; las pantallas grandes se mencionan
+  como tales. Las notas tecnicas quedan solo en GitHub.
 - App 0.3.97 / 181.
 
 ## 0.3.96 - Descargas HTTPS, AniSkip, backup y extensiones
