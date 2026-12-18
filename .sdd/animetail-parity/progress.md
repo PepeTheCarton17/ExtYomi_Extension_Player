@@ -301,7 +301,8 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   `pref_carousel_not_interested_v1` (`CarouselNotInterestedEntry`); `applyCarouselRecommendationFilter`
   oculta videos silenciados y reduce canales silenciados a ~1/8 determinista (con respaldo si
   vaciara la pagina). `onCarouselNotInterested` reacciona en el feed y avisa a la extension;
-  el perfil muestra "Volver a recomendar canales (N)" si hay silenciados y
+  `reloadCarouselFeed` tambien lee `getCarouselMutedChannels()` para sumar canales silenciados
+  por la extension; el perfil muestra "Restablecer recomendaciones (N)" si hay silenciados y
   `onCarouselResetRecommendations` limpia local y `clearCarouselMutedChannels`.
 - API de extensiones (`source-api`): `CarouselAnimeSource.onCarouselNotInterested(item, muteChannel)`,
   `getCarouselMutedChannels()`, `clearCarouselMutedChannels()` y `CarouselMutedChannel`, con

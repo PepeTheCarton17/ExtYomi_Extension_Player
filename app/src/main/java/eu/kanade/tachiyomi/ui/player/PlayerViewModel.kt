@@ -499,6 +499,9 @@ class PlayerViewModel @JvmOverloads constructor(
 
     @Volatile
     private var carouselFollowedEntryUrls: Set<String> = emptySet()
+
+    @Volatile
+    private var carouselExtensionMutedChannels: Set<String> = emptySet()
     private var carouselStallRecoveryCount = 0
     private var carouselStallAnchorSeconds: Float? = null
     private var carouselPendingResumeMs: Long? = null
@@ -3618,6 +3621,7 @@ class PlayerViewModel @JvmOverloads constructor(
         carouselAllowWatched = false
         carouselPendingAdvance = false
         carouselFollowedEntryUrls = emptySet()
+        carouselExtensionMutedChannels = emptySet()
         carouselStallRecoveryCount = 0
         carouselStallAnchorSeconds = null
         carouselPendingResumeMs = null
@@ -3660,6 +3664,7 @@ class PlayerViewModel @JvmOverloads constructor(
         carouselAllowWatched = false
         carouselPendingAdvance = false
         carouselFollowedEntryUrls = emptySet()
+        carouselExtensionMutedChannels = emptySet()
         carouselStallRecoveryCount = 0
         carouselStallAnchorSeconds = null
         carouselPendingResumeMs = null
@@ -3730,6 +3735,7 @@ class PlayerViewModel @JvmOverloads constructor(
         carouselAllowWatched = false
         carouselPendingAdvance = false
         carouselFollowedEntryUrls = emptySet()
+        carouselExtensionMutedChannels = emptySet()
         carouselStallRecoveryCount = 0
         carouselStallAnchorSeconds = null
         carouselPendingResumeMs = null
@@ -4167,6 +4173,14 @@ class PlayerViewModel @JvmOverloads constructor(
                 description = metadata?.description,
             )
         }
+        val extensionMuted = (source as? CarouselAnimeSource)?.let { carouselSource ->
+            runCarouselCatching { carouselSource.getCarouselMutedChannels() }
+                .getOrDefault(emptyList())
+        }.orEmpty()
+        val localMutedChannels = carouselPreferences.notInterestedChannelsForSource(sourceId)
+        val localMutedChannelKeys = localMutedChannels.mapTo(mutableSetOf()) { it.key }
+        val mutedRecommendationCount = carouselPreferences.notInterestedCountForSource(sourceId) +
+            extensionMuted.count { normalizeCarouselChannel(it.entryUrl) !in localMutedChannelKeys }
         return CarouselSourceProfile(
             sourceId = sourceId,
             sourceName = source?.name ?: extension?.name.orEmpty(),
@@ -4180,7 +4194,7 @@ class PlayerViewModel @JvmOverloads constructor(
             bookmarked = bookmarked.sortedBy { it.title.lowercase(Locale.ROOT) },
             history = history + extraHistory.sortedBy { it.title.lowercase(Locale.ROOT) },
             following = mergedFollowing.values.sortedBy { it.title.lowercase(Locale.ROOT) },
-            mutedRecommendationCount = carouselPreferences.notInterestedCountForSource(sourceId),
+            mutedRecommendationCount = mutedRecommendationCount,
         )
     }
 
@@ -4260,6 +4274,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val sourceId = _carouselState.value.sourceId
         if (sourceId == -1L) return
         carouselPreferences.clearNotInterestedForSource(sourceId)
+        carouselExtensionMutedChannels = emptySet()
         _carouselState.update { current ->
             if (current.sourceId != sourceId) {
                 current
@@ -4314,6 +4329,8 @@ class PlayerViewModel @JvmOverloads constructor(
             sourceId,
             state.items.filterNot { it.carouselStableKey() == current.carouselStableKey() },
         )
+        carouselStallRecoveryCount = 0
+        carouselStallAnchorSeconds = null
         val target = state.currentIndex.coerceIn(0, (remaining.size - 1).coerceAtLeast(0))
         _carouselState.update { latest ->
             if (latest.sourceId != sourceId) {
@@ -4346,6 +4363,7 @@ class PlayerViewModel @JvmOverloads constructor(
         if (sourceId == -1L || items.isEmpty()) return items
         val mutedChannels = carouselPreferences.notInterestedChannelsForSource(sourceId)
             .mapTo(mutableSetOf()) { it.key }
+        mutedChannels += carouselExtensionMutedChannels
         val mutedVideos = carouselPreferences.notInterestedVideosForSource(sourceId)
         if (mutedChannels.isEmpty() && mutedVideos.isEmpty()) return items
         val withoutMutedVideos = if (mutedVideos.isEmpty()) {
@@ -5199,6 +5217,10 @@ class PlayerViewModel @JvmOverloads constructor(
                     .getOrDefault(emptyList())
                     .forEach { followed += normalizeCarouselChannel(it.entryUrl) }
                 carouselFollowedEntryUrls = followed
+                carouselExtensionMutedChannels = runCarouselCatching {
+                    source.getCarouselMutedChannels()
+                }.getOrDefault(emptyList())
+                    .mapTo(mutableSetOf()) { normalizeCarouselChannel(it.entryUrl) }
                 var loadedPage = 1
                 var lastHasNextPage = false
                 var items: List<CarouselFeedItem> = emptyList()

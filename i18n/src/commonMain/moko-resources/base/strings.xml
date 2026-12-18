@@ -908,7 +908,7 @@
     <string name="changelog_0_3_99_3">Carousel: subtitles no longer block long-press quick actions, holding to speed up leaves only subtitles visible, and long descriptions show “Show more”.</string>
     <string name="changelog_0_3_99_4">Carousel on emulators: D-pad up goes to the previous video and down to the next one.</string>
     <string name="changelog_0_3_99_5">Carousel: playback recovers when the buffer stops advancing, and videos from profiles you follow are no longer hidden as watched.</string>
-    <string name="changelog_0_3_99_6">Carousel: Quick actions now open from the three-dot menu and include options to stop recommending a channel or video; reset muted channels from the source profile.</string>
+    <string name="changelog_0_3_99_6">Carousel: Quick actions now open from the three-dot menu and include options to stop recommending a channel or video; reset recommendations from the source profile.</string>
     <string name="changelog_0_3_98_1">Home on large screens: when no video is playing or it is paused, the hero shows the full banner; while playing, the video takes the right half and the banner fits the left half.</string>
     <string name="changelog_0_3_98_2">Carousel: cleaner action buttons without a background, fixed profile image, a way to exit search results, and subtitles now appear and disappear in sync with the dialogue.</string>
     <string name="changelog_0_3_97_1">Extensions: updates work reliably again and the retry button after a failed update is gone.</string>

@@ -1030,7 +1030,7 @@
     <string name="carousel_not_interested_video">Don\'t recommend this video</string>
     <string name="carousel_channel_reduced">We\'ll show fewer videos from this channel</string>
     <string name="carousel_video_hidden">We won\'t recommend this video again</string>
-    <string name="carousel_profile_reset_recommendations">Recommend muted channels again (%1$d)</string>
+    <string name="carousel_profile_reset_recommendations">Reset recommendations (%1$d)</string>
     <string name="carousel_subtitles">Subtitles</string>
     <string name="carousel_audio">Audio</string>
     <string name="carousel_quality">Quality</string>

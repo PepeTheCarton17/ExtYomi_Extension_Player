@@ -525,7 +525,7 @@
     <string name="changelog_0_3_99_3">Carrusel: los subtítulos ya no bloquean mantener pulsado para abrir las acciones rápidas, al acelerar manteniendo pulsado solo se ven los subtítulos y las descripciones largas muestran “Ver más”.</string>
     <string name="changelog_0_3_99_4">Carrusel en emuladores: arriba cambia al video anterior y abajo al siguiente.</string>
     <string name="changelog_0_3_99_5">Carrusel: la reproducción se recupera si el búfer deja de avanzar y los videos de los perfiles que sigues ya no se ocultan como vistos.</string>
-    <string name="changelog_0_3_99_6">Carrusel: Acciones rápidas ahora se abren desde el menú de tres puntos e incluyen dejar de recomendar un canal o un video; restablece los canales silenciados desde el perfil de la fuente.</string>
+    <string name="changelog_0_3_99_6">Carrusel: Acciones rápidas ahora se abren desde el menú de tres puntos e incluyen dejar de recomendar un canal o un video; restablece las recomendaciones desde el perfil de la fuente.</string>
     <string name="changelog_0_3_98_1">Inicio en pantallas grandes: sin video o en pausa se ve el banner completo; al reproducir, el video ocupa la mitad derecha y el banner se ajusta a la mitad izquierda.</string>
     <string name="changelog_0_3_98_2">Carrusel: botones de acciones sin fondo, foto de perfil corregida, forma de salir de los resultados de búsqueda y subtítulos que aparecen y desaparecen sincronizados con el diálogo.</string>
     <string name="changelog_0_3_97_1">Extensiones: las actualizaciones vuelven a funcionar de forma fiable y se quitó el botón de reintentar cuando una actualización falla.</string>
