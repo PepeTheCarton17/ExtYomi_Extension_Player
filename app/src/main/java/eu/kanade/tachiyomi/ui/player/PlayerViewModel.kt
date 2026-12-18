@@ -480,6 +480,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var savedLoopStateValid = false
     private var carouselHoldOriginalSpeed: Float? = null
     private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
+
     // mpv keeps the last subtitle text; gate it with the current subtitle's [start, end] window so
     // carousel subtitles appear and disappear with the dialogue instead of lingering.
     private var carouselSubtitleRaw: String = ""
@@ -3624,13 +3625,14 @@ class PlayerViewModel @JvmOverloads constructor(
         val start = carouselSubtitleStartSeconds
         val end = carouselSubtitleEndSeconds
         val hasWindow = start != null && end != null && end >= start
-        val visible = raw.isNotBlank() && when {
-            hasWindow -> {
-                positionSeconds >= start!! - CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS &&
-                    positionSeconds <= end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS
+        val visible = raw.isNotBlank() &&
+            when {
+                hasWindow -> {
+                    positionSeconds >= start!! - CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS &&
+                        positionSeconds <= end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS
+                }
+                else -> true
             }
-            else -> true
-        }
         val display = if (visible) raw else ""
         _carouselState.update { state ->
             if (state.subtitleText == display) state else state.copy(subtitleText = display)
