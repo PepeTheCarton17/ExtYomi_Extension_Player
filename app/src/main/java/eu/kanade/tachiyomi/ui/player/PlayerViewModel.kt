@@ -1099,7 +1099,9 @@ class PlayerViewModel @JvmOverloads constructor(
     fun updatePlayBackPos(pos: Float): Boolean {
         stallDetector.onPosition(pos)
         if (_isCarouselMode.value) {
-            refreshCarouselSubtitle(pos.toDouble())
+            // time-pos observes as an integer; read mpv's double value so subtitle start/end
+            // gating is not truncated to the previous second and never flickers at line starts.
+            refreshCarouselSubtitle(currentCarouselPositionSeconds())
         }
         // An unasked jump to the last frame is not watched time; ignore it for progress/history.
         if (!earlyEndDetector.onPosition(pos, duration.value.takeIf { it > 0f })) return false

@@ -266,7 +266,12 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   Inicio del nav inferior vuelve al feed normal (`onCarouselExitSearchResults` ->
   `reloadCarouselFeed`). Subtitulos: se observan `sub-start`/`sub-end` (doble) y se leen al recibir
   `sub-text`; `PlayerViewModel` muestra el texto solo dentro de la ventana de la linea actual con
-  tolerancia de 0.15 s y lo limpia al cambiar de video/pista.
+  tolerancia de 0.15 s y lo limpia al cambiar de video/pista. Como `time-pos` se observa como
+  entero, la posicion para el filtro se lee como double de mpv para no truncar el inicio de linea.
+- Verificado en emulador 0.3.98: hero ancho (banner completo al cargar y en pausa; vista dividida
+  con video a la derecha al reproducir y al reanudar sin recargar), riel sin fondo y avatar
+  circular, resultados de busqueda con salida por boton/Back/Inicio, y subtitulos reales de Shorts
+  apareciendo, cambiando y desapareciendo en los huecos del dialogo.
 - App 0.3.98 / 182.
 
 ## 0.3.97 - Actualizaciones de extensiones y plugins JS
