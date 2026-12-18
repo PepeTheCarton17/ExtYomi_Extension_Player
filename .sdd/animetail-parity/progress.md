@@ -252,6 +252,62 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.99 - Carrusel: feed vacio, favoritos del perfil, gestos y D-pad
+
+- Feed vacio / scroll atascado: `CarouselFeedState.Empty` salia cuando todas las paginas
+  consultadas quedaban filtradas por el historial de vistos del carrusel; `Reintentar` repetia
+  el mismo filtro y no recuperaba nada. `reloadCarouselFeed` guarda la primera pagina sin
+  filtrar y cae a ella (activando `carouselAllowWatched` para la sesion) si no queda nada
+  visible; `onCarouselRetry` activa ese modo antes de recargar; `launchCarouselSearch` hace lo
+  mismo con resultados ya vistos; `onCarouselLoadMore` recorre varias paginas (hasta 4) hasta
+  encontrar elementos nuevos, cae a los vistos si todas estan filtradas y conserva el
+  `hasNextPage` parcial. Claves estables (`carouselStableKey`, `feedItemId` o
+  `entryUrl|episodeUrl`) para deduplicar y para `VerticalPager`. El `LaunchedEffect` del pager
+  espera a que termine cualquier scroll y depende tambien de `itemCount` para recolocarse tras
+  una recarga.
+- Favoritos: `CarouselPreferences` gana `pref_carousel_favorites_v1`
+  (`CarouselFavoriteEntry`: sourceId, entryUrl, animeId, titulo, portada). El riel
+  (`onCarouselToggleLibrary`) ya no escribe `anime.favorite` en la biblioteca normal: alterna el
+  favorito de la extension y actualiza `isFavorite` desde esas preferencias al reproducir y al
+  cargar metadatos (`refreshFavorite` completa animeId/titulo/portada). El perfil (`Mi lista`)
+  fusiona `anime.favorite` con los favoritos de la extension (por animeId o URL).
+- Perfil: `CarouselProfileEntryCard` usa `combinedClickable`; mantener pulsada una entrada
+  (`onCarouselProfileEntryLongPress`) carga las categorias de anime existentes y abre el
+  `ChangeCategoryDialog` reutilizado del lector; al confirmar aplica `SetAnimeCategories` y
+  `UpdateAnime.awaitUpdateFavorite(id, true)` (sin categorias de usuario guarda directo en la
+  biblioteca por defecto). Estado del dialogo en `CarouselSourceProfile.categoryDialog`.
+- Gestos/UI: `CarouselSubtitle` cambia `Surface` por `Box` con fondo/forma para no bloquear el
+  long-press de acciones rapidas (Surface añade un pointerInput vacio). Con `holdSpeed != null`
+  `CarouselActivePage` oculta scrim, barra superior, riel, caption, seekbar y navegacion y deja
+  solo el subtitulo abajo. `CarouselCaption` detecta desborde de titulo/descripcion con
+  `onTextLayout` y muestra `carousel_show_more` / `carousel_show_less` (Ver mas/Ver menos).
+  El riel usa `carousel_favorite` / `carousel_favorited`.
+- D-pad en emulador: `PlayerActivity.dispatchKeyEvent` intercepta `KEYCODE_DPAD_UP`/`DOWN` en
+  el feed del carrusel (sin perfil/busqueda/hoja) y llama `onCarouselPrevious` /
+  `onCarouselNext`; en el ultimo video, abajo dispara `onCarouselLoadMore` y avanza al cargar
+  (`carouselPendingAdvance`).
+- Buffer atascado: `startStallWatchdog` sigue vigilando en el carrusel despues del arranque.
+  Si la posicion no avanza 8 s sin pausa/carga/perfil/busqueda/hoja: primer intento hace
+  `seek` absoluto +0.25 s; el segundo invalida `HosterCache`, limpia `currentHosterList` y
+  relanza el item con `carouselPendingResumeMs` (`setVideo(position)`); el tercero muestra
+  `itemError` para reintentar. El contador se reinicia al cambiar de item o tras 3 s de
+  progreso.
+- Seguidos en el feed: `reloadCarouselFeed` reune `followedEntryUrlsForSource` y
+  `getCarouselFollowedProfiles` en `carouselFollowedEntryUrls`; `filterUnwatchedCarouselItems`
+  conserva los items de canales seguidos aunque esten en el historial de vistos.
+- Acciones rapidas y no recomendar: el menu de tres puntos (`CarouselTopBar`) agrega
+  `carousel_quick_actions` que abre la hoja local; `CarouselQuickActionsSheet` agrega
+  "Dejar de recomendar este canal/video". `CarouselPreferences` guarda
+  `pref_carousel_not_interested_v1` (`CarouselNotInterestedEntry`); `applyCarouselRecommendationFilter`
+  oculta videos silenciados y reduce canales silenciados a ~1/8 determinista (con respaldo si
+  vaciara la pagina). `onCarouselNotInterested` reacciona en el feed y avisa a la extension;
+  el perfil muestra "Volver a recomendar canales (N)" si hay silenciados y
+  `onCarouselResetRecommendations` limpia local y `clearCarouselMutedChannels`.
+- API de extensiones (`source-api`): `CarouselAnimeSource.onCarouselNotInterested(item, muteChannel)`,
+  `getCarouselMutedChannels()`, `clearCarouselMutedChannels()` y `CarouselMutedChannel`, con
+  keeps en `app/proguard-rules.pro` y `source-api/consumer-proguard.pro`.
+- App 0.3.99 / 183.
+
 ## 0.3.98 - Hero ancho, riel del carrusel, busqueda y subtitulos
 
 - Hero en pantallas grandes (`HeroVisual`): el banner vuelve a ocupar todo el hero cuando el

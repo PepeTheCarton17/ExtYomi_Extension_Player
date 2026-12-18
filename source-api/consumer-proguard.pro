@@ -17,6 +17,7 @@
 -keep class eu.kanade.tachiyomi.animesource.CarouselSection { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselFeedItem { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselFollowedProfile { *; }
+-keep class eu.kanade.tachiyomi.animesource.CarouselMutedChannel { *; }
 -keep class eu.kanade.tachiyomi.animesource.CarouselPage { *; }
 
 # Extensions that use a local HTTP server (HttpServer) bundle NanoHTTPD; R8 must not strip it.

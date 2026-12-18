@@ -1156,6 +1156,29 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isCarouselFeedDpadActive(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    viewModel.onCarouselNext()
+                } else {
+                    viewModel.onCarouselPrevious()
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isCarouselFeedDpadActive(event: KeyEvent): Boolean {
+        if (!viewModel.isCarouselMode.value) return false
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_UP && event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) {
+            return false
+        }
+        val state = viewModel.carouselState.value
+        return !state.profileVisible && !state.search.visible && viewModel.sheetShown.value == Sheets.None
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> {

@@ -941,6 +941,15 @@
     <string name="carousel_search_results_for">Resultados de: %1$s</string>
     <string name="carousel_search_exit">Salir de búsqueda</string>
     <string name="carousel_speed">Velocidad</string>
+    <string name="carousel_show_more">Ver más</string>
+    <string name="carousel_show_less">Ver menos</string>
+    <string name="carousel_favorite">Añadir a favoritos</string>
+    <string name="carousel_favorited">En favoritos</string>
+    <string name="carousel_not_interested_channel">Dejar de recomendar este canal</string>
+    <string name="carousel_not_interested_video">Dejar de recomendar este video</string>
+    <string name="carousel_channel_reduced">Verás menos videos de este canal</string>
+    <string name="carousel_video_hidden">Este video no se volverá a recomendar</string>
+    <string name="carousel_profile_reset_recommendations">Volver a recomendar canales (%1$d)</string>
     <string name="carousel_subtitles">Subtítulos</string>
     <string name="carousel_audio">Audio</string>
     <string name="carousel_quality">Calidad</string>

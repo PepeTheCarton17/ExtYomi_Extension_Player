@@ -74,6 +74,30 @@ fun CarouselOverlayHost(
                 viewModel.onCarouselUnfollowProfile(entryUrl)
             }
 
+            override fun onLongPressProfileEntry(animeId: Long) {
+                viewModel.onCarouselProfileEntryLongPress(animeId)
+            }
+
+            override fun onDismissProfileCategoryDialog() {
+                viewModel.onCarouselDismissProfileCategoryDialog()
+            }
+
+            override fun onConfirmProfileCategories(categoryIds: List<Long>) {
+                viewModel.onCarouselConfirmProfileCategories(categoryIds)
+            }
+
+            override fun onResetProfileRecommendations() {
+                viewModel.onCarouselResetRecommendations()
+            }
+
+            override fun onNotInterestedChannel() {
+                viewModel.onCarouselNotInterested(muteChannel = true)
+            }
+
+            override fun onNotInterestedVideo() {
+                viewModel.onCarouselNotInterested(muteChannel = false)
+            }
+
             override fun onVideoDragOffset(offsetY: Float) {
                 activity.setCarouselVideoTranslationY(offsetY)
             }

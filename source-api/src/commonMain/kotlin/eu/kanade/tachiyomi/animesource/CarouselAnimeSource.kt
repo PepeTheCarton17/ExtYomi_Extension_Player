@@ -49,6 +49,23 @@ interface CarouselAnimeSource : AnimeCatalogueSource {
     suspend fun getCarouselFollowedProfiles(): List<CarouselFollowedProfile> = emptyList()
 
     /**
+     * Optional hook for the app's "don't recommend this channel/video" quick actions.
+     * [muteChannel] true means the user wants to see far fewer videos from [item]'s channel;
+     * false hides that specific video. Extensions can persist their own server-side preference
+     * and return true; the app still keeps a local fallback and applies it to the feed.
+     */
+    suspend fun onCarouselNotInterested(
+        item: CarouselFeedItem,
+        muteChannel: Boolean,
+    ): Boolean = false
+
+    /** Channels the extension is currently muting/downranking, for display in the profile. */
+    suspend fun getCarouselMutedChannels(): List<CarouselMutedChannel> = emptyList()
+
+    /** Restores recommendations from every channel/video the extension muted. */
+    suspend fun clearCarouselMutedChannels() {}
+
+    /**
      * Follows or unfollows [profile] and returns the resulting state. Sources that only implement
      * [onCarouselAction] keep working through the default implementation.
      */
@@ -74,6 +91,12 @@ data class CarouselFollowedProfile(
     val title: String,
     val avatarUrl: String? = null,
     val description: String? = null,
+)
+
+data class CarouselMutedChannel(
+    val entryUrl: String,
+    val title: String = "",
+    val avatarUrl: String? = null,
 )
 
 data class CarouselConfig(

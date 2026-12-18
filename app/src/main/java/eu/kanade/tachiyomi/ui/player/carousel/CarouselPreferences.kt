@@ -17,6 +17,8 @@ class CarouselPreferences(
     private val watchedPref = preferenceStore.getString(WATCHED_KEY, "")
     private val followPref = preferenceStore.getString(FOLLOW_KEY, "")
     private val followProfilePref = preferenceStore.getString(FOLLOW_PROFILE_KEY, "")
+    private val favoritePref = preferenceStore.getString(FAVORITE_KEY, "")
+    private val notInterestedPref = preferenceStore.getString(NOT_INTERESTED_KEY, "")
     private val recentSearchPref = preferenceStore.getString(RECENT_SEARCH_KEY, "")
 
     @Volatile
@@ -27,6 +29,12 @@ class CarouselPreferences(
 
     @Volatile
     private var followProfileCache: List<LocalFollowedProfile>? = null
+
+    @Volatile
+    private var favoriteCache: List<CarouselFavoriteEntry>? = null
+
+    @Volatile
+    private var notInterestedCache: List<CarouselNotInterestedEntry>? = null
 
     fun watchedForSource(sourceId: Long): Set<CarouselWatchedKey> =
         readWatched()
@@ -85,6 +93,118 @@ class CarouselPreferences(
 
     fun isFollowing(sourceId: Long, entryUrl: String): Boolean =
         readFollows().contains(followKey(sourceId, entryUrl))
+
+    fun notInterestedChannelsForSource(sourceId: Long): List<CarouselNotInterestedEntry> =
+        readNotInterested().filter { it.sourceId == sourceId && it.channel }
+
+    fun notInterestedVideosForSource(sourceId: Long): List<CarouselNotInterestedEntry> =
+        readNotInterested().filter { it.sourceId == sourceId && !it.channel }
+
+    fun notInterestedCountForSource(sourceId: Long): Int =
+        readNotInterested().count { it.sourceId == sourceId }
+
+    fun addNotInterestedChannel(
+        sourceId: Long,
+        entryUrl: String,
+        title: String,
+        avatarUrl: String?,
+    ) {
+        if (sourceId == -1L || entryUrl.isBlank()) return
+        val key = normalizeCarouselChannel(entryUrl)
+        val current = readNotInterested()
+            .filterNot { it.sourceId == sourceId && it.channel && it.key == key }
+        writeNotInterested(
+            current + CarouselNotInterestedEntry(
+                sourceId = sourceId,
+                channel = true,
+                key = key,
+                title = title,
+                avatarUrl = avatarUrl,
+            ),
+        )
+    }
+
+    fun addNotInterestedVideo(
+        sourceId: Long,
+        feedKey: String,
+        episodeUrl: String,
+        title: String,
+    ) {
+        if (sourceId == -1L || (feedKey.isBlank() && episodeUrl.isBlank())) return
+        val key = feedKey.ifBlank { episodeUrl }
+        val current = readNotInterested()
+            .filterNot { it.sourceId == sourceId && !it.channel && it.key == key }
+        writeNotInterested(
+            current + CarouselNotInterestedEntry(
+                sourceId = sourceId,
+                channel = false,
+                key = key,
+                secondaryKey = episodeUrl,
+                title = title,
+            ),
+        )
+    }
+
+    fun clearNotInterestedForSource(sourceId: Long) {
+        val current = readNotInterested()
+        val updated = current.filterNot { it.sourceId == sourceId }
+        if (updated.size != current.size) writeNotInterested(updated)
+    }
+
+    /** Extension-only favorites shown in the source profile, never written to the normal library. */
+    fun favoritesForSource(sourceId: Long): List<CarouselFavoriteEntry> =
+        readFavorites().filter { it.sourceId == sourceId }
+
+    fun isFavorite(sourceId: Long, entryUrl: String): Boolean {
+        if (sourceId == -1L || entryUrl.isBlank()) return false
+        return readFavorites().any { it.sourceId == sourceId && it.entryUrl == entryUrl }
+    }
+
+    fun setFavorite(
+        sourceId: Long,
+        entryUrl: String,
+        animeId: Long,
+        title: String,
+        coverUrl: String?,
+        favorite: Boolean,
+    ) {
+        if (sourceId == -1L || entryUrl.isBlank()) return
+        val current = readFavorites()
+            .filterNot { it.sourceId == sourceId && it.entryUrl == entryUrl }
+        val updated = if (favorite) {
+            current + CarouselFavoriteEntry(
+                sourceId = sourceId,
+                entryUrl = entryUrl,
+                animeId = animeId,
+                title = title,
+                coverUrl = coverUrl,
+            )
+        } else {
+            current
+        }
+        writeFavorites(updated)
+    }
+
+    fun refreshFavorite(
+        sourceId: Long,
+        entryUrl: String,
+        animeId: Long,
+        title: String,
+        coverUrl: String?,
+    ) {
+        if (sourceId == -1L || entryUrl.isBlank()) return
+        val favorites = readFavorites()
+        val index = favorites.indexOfFirst { it.sourceId == sourceId && it.entryUrl == entryUrl }
+        if (index < 0) return
+        val current = favorites[index]
+        val updated = current.copy(
+            animeId = animeId.takeIf { it > 0L } ?: current.animeId,
+            title = title.ifBlank { current.title },
+            coverUrl = coverUrl ?: current.coverUrl,
+        )
+        if (updated == current) return
+        writeFavorites(favorites.toMutableList().also { it[index] = updated })
+    }
 
     fun setFollowing(
         sourceId: Long,
@@ -213,6 +333,93 @@ class CarouselPreferences(
         return parsed
     }
 
+    private fun readFavorites(): List<CarouselFavoriteEntry> {
+        favoriteCache?.let { return it }
+        val parsed = favoritePref.get()
+            .lineSequence()
+            .mapNotNull(::decodeFavoriteLine)
+            .toList()
+        favoriteCache = parsed
+        return parsed
+    }
+
+    private fun writeFavorites(items: List<CarouselFavoriteEntry>) {
+        favoriteCache = items
+        favoritePref.set(items.joinToString("\n", transform = ::encodeFavoriteLine))
+    }
+
+    private fun encodeFavoriteLine(item: CarouselFavoriteEntry): String = listOf(
+        item.sourceId.toString(),
+        encode(item.entryUrl),
+        item.animeId.toString(),
+        encode(item.title),
+        encode(item.coverUrl.orEmpty()),
+    ).joinToString("|")
+
+    private fun decodeFavoriteLine(line: String): CarouselFavoriteEntry? {
+        val parts = line.split('|')
+        if (parts.size < 5) return null
+        val sourceId = parts[0].toLongOrNull() ?: return null
+        val entryUrl = decode(parts[1])?.takeIf { it.isNotBlank() } ?: return null
+        val animeId = parts[2].toLongOrNull() ?: -1L
+        val title = decode(parts[3]).orEmpty()
+        val cover = decode(parts[4]).orEmpty().takeIf { it.isNotEmpty() }
+        return CarouselFavoriteEntry(
+            sourceId = sourceId,
+            entryUrl = entryUrl,
+            animeId = animeId,
+            title = title,
+            coverUrl = cover,
+        )
+    }
+
+    private fun readNotInterested(): List<CarouselNotInterestedEntry> {
+        notInterestedCache?.let { return it }
+        val parsed = notInterestedPref.get()
+            .lineSequence()
+            .mapNotNull(::decodeNotInterestedLine)
+            .toList()
+        notInterestedCache = parsed
+        return parsed
+    }
+
+    private fun writeNotInterested(items: List<CarouselNotInterestedEntry>) {
+        notInterestedCache = items
+        notInterestedPref.set(items.joinToString("\n", transform = ::encodeNotInterestedLine))
+    }
+
+    private fun encodeNotInterestedLine(item: CarouselNotInterestedEntry): String = listOf(
+        if (item.channel) "C" else "V",
+        item.sourceId.toString(),
+        encode(item.key),
+        encode(item.secondaryKey),
+        encode(item.title),
+        encode(item.avatarUrl.orEmpty()),
+    ).joinToString("|")
+
+    private fun decodeNotInterestedLine(line: String): CarouselNotInterestedEntry? {
+        val parts = line.split('|')
+        if (parts.size < 6) return null
+        val channel = when (parts[0]) {
+            "C" -> true
+            "V" -> false
+            else -> return null
+        }
+        val sourceId = parts[1].toLongOrNull() ?: return null
+        val key = decode(parts[2])?.takeIf { it.isNotBlank() } ?: return null
+        val secondary = decode(parts[3]).orEmpty()
+        val title = decode(parts[4]).orEmpty()
+        val avatar = decode(parts[5]).orEmpty().takeIf { it.isNotEmpty() }
+        return CarouselNotInterestedEntry(
+            sourceId = sourceId,
+            channel = channel,
+            key = key,
+            secondaryKey = secondary,
+            title = title,
+            avatarUrl = avatar,
+        )
+    }
+
     private fun readWatched(): List<CarouselWatchedItem> {
         watchedCache?.let { return it }
         val parsed = watchedPref.get()
@@ -281,10 +488,32 @@ class CarouselPreferences(
         private const val WATCHED_KEY = "pref_carousel_watched_v1"
         private const val FOLLOW_KEY = "pref_carousel_follow_v1"
         private const val FOLLOW_PROFILE_KEY = "pref_carousel_follow_profiles_v1"
+        private const val FAVORITE_KEY = "pref_carousel_favorites_v1"
+        private const val NOT_INTERESTED_KEY = "pref_carousel_not_interested_v1"
         private const val RECENT_SEARCH_KEY = "pref_carousel_recent_searches_v1"
         private const val MAX_WATCHED_ITEMS = 600
     }
 }
+
+data class CarouselFavoriteEntry(
+    val sourceId: Long,
+    val entryUrl: String,
+    val animeId: Long,
+    val title: String,
+    val coverUrl: String? = null,
+)
+
+data class CarouselNotInterestedEntry(
+    val sourceId: Long,
+    val channel: Boolean,
+    val key: String,
+    val secondaryKey: String = "",
+    val title: String = "",
+    val avatarUrl: String? = null,
+)
+
+fun normalizeCarouselChannel(entryUrl: String): String =
+    entryUrl.trim().trimEnd('/').lowercase()
 
 data class CarouselWatchedKey(
     val entryUrl: String,

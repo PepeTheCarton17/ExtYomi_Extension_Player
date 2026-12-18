@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.animesource.CarouselFeedItem
 import eu.kanade.tachiyomi.animesource.CarouselFollowedProfile
 import eu.kanade.tachiyomi.animesource.CarouselSection
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import tachiyomi.domain.category.model.Category
 
 sealed interface CarouselFeedState {
     data object Loading : CarouselFeedState
@@ -53,6 +54,12 @@ data class CarouselProfileEntry(
     val progress: Float? = null,
 )
 
+data class CarouselProfileCategoryDialog(
+    val animeId: Long,
+    val categories: List<Category>,
+    val selectedIds: Set<Long>,
+)
+
 data class CarouselSourceProfile(
     val sourceId: Long = -1L,
     val sourceName: String = "",
@@ -66,6 +73,8 @@ data class CarouselSourceProfile(
     val bookmarked: List<CarouselProfileEntry> = emptyList(),
     val history: List<CarouselProfileEntry> = emptyList(),
     val following: List<CarouselFollowedProfile> = emptyList(),
+    val categoryDialog: CarouselProfileCategoryDialog? = null,
+    val mutedRecommendationCount: Int = 0,
 ) {
     fun entriesFor(tab: CarouselProfileTab): List<CarouselProfileEntry> = when (tab) {
         CarouselProfileTab.MyList -> myList
@@ -149,6 +158,12 @@ interface CarouselUiCallbacks {
     fun onSelectProfileTab(tab: CarouselProfileTab)
     fun onRefreshProfile()
     fun onUnfollowProfile(entryUrl: String)
+    fun onLongPressProfileEntry(animeId: Long)
+    fun onDismissProfileCategoryDialog()
+    fun onConfirmProfileCategories(categoryIds: List<Long>)
+    fun onResetProfileRecommendations()
+    fun onNotInterestedChannel()
+    fun onNotInterestedVideo()
     fun onVideoDragOffset(offsetY: Float)
     fun onToggleLibrary()
     fun onDownload()
@@ -178,3 +193,7 @@ interface CarouselUiCallbacks {
     fun onHoldSpeedDrag(delta: Float)
     fun onHoldSpeedEnd()
 }
+
+/** Stable identifier even when an extension leaves [CarouselFeedItem.feedItemId] blank. */
+internal fun CarouselFeedItem.carouselStableKey(): String =
+    feedItemId.ifBlank { "$entryUrl|$episodeUrl" }

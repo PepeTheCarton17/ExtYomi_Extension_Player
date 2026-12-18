@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,8 +40,11 @@ import tachiyomi.presentation.core.i18n.stringResource
 internal fun CarouselQuickActionsSheet(
     isOnlineSource: Boolean,
     currentQuality: String? = null,
+    showNotInterested: Boolean = true,
     onDismissRequest: () -> Unit,
     onOpenSheet: (CarouselPlayerSheet) -> Unit,
+    onNotInterestedChannel: () -> Unit = {},
+    onNotInterestedVideo: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     PlayerSheet(onDismissRequest = onDismissRequest) {
@@ -79,6 +84,18 @@ internal fun CarouselQuickActionsSheet(
                     label = stringResource(AYMR.strings.carousel_quality),
                     value = currentQuality,
                     onClick = { onOpenSheet(CarouselPlayerSheet.Quality) },
+                )
+            }
+            if (showNotInterested) {
+                CarouselQuickActionRow(
+                    icon = Icons.Outlined.Block,
+                    label = stringResource(AYMR.strings.carousel_not_interested_channel),
+                    onClick = onNotInterestedChannel,
+                )
+                CarouselQuickActionRow(
+                    icon = Icons.Outlined.VisibilityOff,
+                    label = stringResource(AYMR.strings.carousel_not_interested_video),
+                    onClick = onNotInterestedVideo,
                 )
             }
             CarouselQuickActionRow(

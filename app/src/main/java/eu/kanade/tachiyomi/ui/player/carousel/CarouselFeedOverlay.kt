@@ -84,6 +84,7 @@ import eu.kanade.tachiyomi.animesource.CarouselRailAction
 import eu.kanade.tachiyomi.util.system.DeviceCapabilities
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import mihon.core.designsystem.utils.isMediumWidthWindow
 import tachiyomi.i18n.MR
@@ -215,10 +216,13 @@ private fun CarouselFeedPager(
         pageCount = { state.items.size },
     )
 
-    LaunchedEffect(state.currentIndex) {
-        if (state.items.isEmpty()) return@LaunchedEffect
-        val target = state.currentIndex.coerceIn(0, state.items.lastIndex)
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != target) {
+    LaunchedEffect(state.currentIndex, itemCount) {
+        if (itemCount == 0) return@LaunchedEffect
+        val target = state.currentIndex.coerceIn(0, itemCount - 1)
+        // Wait for an in-progress swipe or refresh replacement to settle before snapping the
+        // pager, otherwise a reload during a gesture can leave the feed on an invalid page.
+        snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+        if (pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
         }
     }
@@ -264,7 +268,7 @@ private fun CarouselFeedPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            key = { index -> state.items.getOrNull(index)?.feedItemId ?: index },
+            key = { index -> state.items.getOrNull(index)?.carouselStableKey() ?: index },
         ) { page ->
             val item = state.items.getOrNull(page) ?: return@VerticalPager
             if (page == state.currentIndex) {
@@ -293,6 +297,7 @@ private fun CarouselFeedPager(
                 state = state,
                 item = activeItem,
                 callbacks = callbacks,
+                onOpenQuickActions = { showQuickActions = true },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -313,10 +318,19 @@ private fun CarouselFeedPager(
             CarouselQuickActionsSheet(
                 isOnlineSource = state.isOnlineSource,
                 currentQuality = carouselQualityLabel(state.currentQualityTitle),
+                showNotInterested = !state.isEntryPlaylistMode,
                 onDismissRequest = { showQuickActions = false },
                 onOpenSheet = { sheet ->
                     showQuickActions = false
                     callbacks.onOpenSheet(sheet)
+                },
+                onNotInterestedChannel = {
+                    showQuickActions = false
+                    callbacks.onNotInterestedChannel()
+                },
+                onNotInterestedVideo = {
+                    showQuickActions = false
+                    callbacks.onNotInterestedVideo()
                 },
             )
         }
@@ -366,111 +380,119 @@ private fun CarouselActivePage(
     state: CarouselUiState,
     item: CarouselFeedItem,
     callbacks: CarouselUiCallbacks,
+    onOpenQuickActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cleanView = state.holdSpeed != null
     Box(modifier = modifier.fillMaxSize()) {
-        // Soft scrims for legibility over the real video surface.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.58f),
-                        0.22f to Color.Transparent,
-                        0.68f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.74f),
+        if (!cleanView) {
+            // Soft scrims for legibility over the real video surface.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.58f),
+                            0.22f to Color.Transparent,
+                            0.68f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.74f),
+                        ),
                     ),
-                ),
-        )
+            )
+        }
 
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-            ) {
-                CarouselTopBar(state = state, callbacks = callbacks)
-                if (state.search.showingResultsInFeed) {
-                    CarouselSearchResultsBar(
-                        query = state.search.query,
-                        onExit = callbacks::onExitSearchResults,
-                    )
-                }
-                state.holdSpeed?.let { speed ->
-                    Surface(
+            if (cleanView) {
+                // Speed-boost gesture: keep the video clean and leave only the subtitle.
+                if (state.subtitleText.isNotBlank()) {
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(top = MaterialTheme.padding.extraSmall),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = Color.Black.copy(alpha = 0.62f),
-                        contentColor = Color.White,
-                    ) {
-                        Text(
-                            text = stringResource(AYMR.strings.player_speed, speed),
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(
                                 horizontal = MaterialTheme.padding.medium,
-                                vertical = MaterialTheme.padding.extraSmall,
+                                vertical = MaterialTheme.padding.medium,
                             ),
-                        )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CarouselSubtitle(text = state.subtitleText)
                     }
                 }
-            }
-
-            CarouselCenterContent(
-                state = state,
-                callbacks = callbacks,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            CarouselActionRail(
-                state = state,
-                item = item,
-                callbacks = callbacks,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = MaterialTheme.padding.small),
-            )
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-            ) {
+            } else {
                 Column(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = MaterialTheme.padding.medium),
+                        .statusBarsPadding(),
                 ) {
-                    if (state.subtitleText.isNotBlank()) {
-                        CarouselSubtitle(
-                            text = state.subtitleText,
-                            modifier = Modifier.padding(bottom = MaterialTheme.padding.small),
+                    CarouselTopBar(
+                        state = state,
+                        callbacks = callbacks,
+                        onOpenQuickActions = onOpenQuickActions,
+                    )
+                    if (state.search.showingResultsInFeed) {
+                        CarouselSearchResultsBar(
+                            query = state.search.query,
+                            onExit = callbacks::onExitSearchResults,
                         )
                     }
-                    CarouselCaption(
-                        state = state,
-                        item = item,
-                        callbacks = callbacks,
+                }
+
+                CarouselCenterContent(
+                    state = state,
+                    callbacks = callbacks,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                CarouselActionRail(
+                    state = state,
+                    item = item,
+                    callbacks = callbacks,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = MaterialTheme.padding.small),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(end = RailClearance),
-                    )
-                    Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
-                    CarouselSeekBar(
-                        position = state.playbackPosition,
-                        duration = state.playbackDuration,
-                        buffered = state.bufferedPosition,
-                        onSeek = callbacks::onSeek,
-                        modifier = Modifier.fillMaxWidth(),
+                            .padding(horizontal = MaterialTheme.padding.medium),
+                    ) {
+                        if (state.subtitleText.isNotBlank()) {
+                            CarouselSubtitle(
+                                text = state.subtitleText,
+                                modifier = Modifier.padding(bottom = MaterialTheme.padding.small),
+                            )
+                        }
+                        CarouselCaption(
+                            state = state,
+                            item = item,
+                            callbacks = callbacks,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = RailClearance),
+                        )
+                        Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
+                        CarouselSeekBar(
+                            position = state.playbackPosition,
+                            duration = state.playbackDuration,
+                            buffered = state.bufferedPosition,
+                            onSeek = callbacks::onSeek,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    CarouselBottomNav(
+                        destination = CarouselDestination.Feed,
+                        onSelect = callbacks::onDestinationSelected,
+                        overVideo = true,
                     )
                 }
-                CarouselBottomNav(
-                    destination = CarouselDestination.Feed,
-                    onSelect = callbacks::onDestinationSelected,
-                    overVideo = true,
-                )
             }
         }
     }
@@ -482,6 +504,7 @@ private val RailClearance = 72.dp
 private fun CarouselTopBar(
     state: CarouselUiState,
     callbacks: CarouselUiCallbacks,
+    onOpenQuickActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -545,6 +568,18 @@ private fun CarouselTopBar(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(AYMR.strings.carousel_quick_actions),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenQuickActions()
+                    },
+                )
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -731,9 +766,9 @@ private fun CarouselActionRail(
                 CarouselRailAction.Library -> CarouselRailButton(
                     icon = if (state.isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                     contentDescription = if (state.isFavorite) {
-                        stringResource(MR.strings.in_library)
+                        stringResource(AYMR.strings.carousel_favorited)
                     } else {
-                        stringResource(MR.strings.add_to_library)
+                        stringResource(AYMR.strings.carousel_favorite)
                     },
                     onClick = callbacks::onToggleLibrary,
                     highlighted = state.isFavorite,
@@ -925,23 +960,27 @@ private fun CarouselSubtitle(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            color = Color.Black.copy(alpha = 0.62f),
-            contentColor = Color.White,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.widthIn(max = MaterialTheme.padding.extraLarge * 10),
+        // A plain Box instead of Surface: Surface adds an empty pointerInput that swallows
+        // long-press events aimed at the quick-actions zone underneath.
+        Box(
+            modifier = Modifier
+                .widthIn(max = MaterialTheme.padding.extraLarge * 10)
+                .clip(MaterialTheme.shapes.small)
+                .background(Color.Black.copy(alpha = 0.62f))
+                .padding(
+                    horizontal = MaterialTheme.padding.small,
+                    vertical = MaterialTheme.padding.extraSmall,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
+                color = Color.White,
                 textAlign = TextAlign.Center,
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(
-                    horizontal = MaterialTheme.padding.small,
-                    vertical = MaterialTheme.padding.extraSmall,
-                ),
             )
         }
     }
@@ -962,6 +1001,14 @@ private fun CarouselCaption(
     callbacks: CarouselUiCallbacks,
     modifier: Modifier = Modifier,
 ) {
+    // The entry title is a clickable row to the entry; the video title and description can be
+    // expanded when they overflow the two-line preview, showing "Show more / Show less".
+    var expanded by remember(item.feedItemId) { mutableStateOf(false) }
+    var titleTruncated by remember(item.feedItemId) { mutableStateOf(false) }
+    var descriptionTruncated by remember(item.feedItemId) { mutableStateOf(false) }
+    val description = item.description?.takeIf { it.isNotBlank() }
+    val textMaxLines = if (expanded) Int.MAX_VALUE else 2
+    val textOverflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
@@ -983,17 +1030,36 @@ private fun CarouselCaption(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = LocalContentColor.current,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = textMaxLines,
+            overflow = textOverflow,
+            onTextLayout = { result ->
+                if (!expanded) titleTruncated = result.hasVisualOverflow
+            },
         )
-        item.description?.takeIf { it.isNotBlank() }?.let { description ->
+        description?.let { text ->
             Text(
-                text = description,
+                text = text,
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalContentColor.current.copy(alpha = 0.78f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = textMaxLines,
+                overflow = textOverflow,
+                onTextLayout = { result ->
+                    if (!expanded) descriptionTruncated = result.hasVisualOverflow
+                },
             )
+        }
+        if (expanded || titleTruncated || descriptionTruncated) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (expanded) AYMR.strings.carousel_show_less else AYMR.strings.carousel_show_more,
+                    ),
+                    color = LocalContentColor.current,
+                )
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 package eu.kanade.tachiyomi.ui.player.carousel
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,9 +50,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.entries.components.ItemCover
 import eu.kanade.tachiyomi.animesource.CarouselFollowedProfile
+import kotlinx.collections.immutable.toImmutableList
 import mihon.core.designsystem.utils.isExpandedWidthWindow
+import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -127,6 +131,13 @@ internal fun CarouselProfileOverlay(
                             vertical = MaterialTheme.padding.small,
                         ),
                     )
+                    if (profile.mutedRecommendationCount > 0) {
+                        ProfileRecommendationReset(
+                            count = profile.mutedRecommendationCount,
+                            onReset = callbacks::onResetProfileRecommendations,
+                            modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+                        )
+                    }
                     ProfileTabRow(
                         profile = profile,
                         callbacks = callbacks,
@@ -146,6 +157,17 @@ internal fun CarouselProfileOverlay(
                 onSelect = callbacks::onDestinationSelected,
             )
         }
+    }
+
+    profile.categoryDialog?.let { dialog ->
+        ChangeCategoryDialog(
+            initialSelection = dialog.categories
+                .mapAsCheckboxState { it.id in dialog.selectedIds }
+                .toImmutableList(),
+            onDismissRequest = callbacks::onDismissProfileCategoryDialog,
+            onEditCategories = {},
+            onConfirm = { include, _ -> callbacks.onConfirmProfileCategories(include) },
+        )
     }
 }
 
@@ -174,6 +196,13 @@ private fun ProfileSidePanel(
                 vertical = MaterialTheme.padding.small,
             ),
         )
+        if (profile.mutedRecommendationCount > 0) {
+            ProfileRecommendationReset(
+                count = profile.mutedRecommendationCount,
+                onReset = callbacks::onResetProfileRecommendations,
+                modifier = Modifier.padding(horizontal = MaterialTheme.padding.medium),
+            )
+        }
         ProfileVerticalTabs(
             profile = profile,
             callbacks = callbacks,
@@ -253,6 +282,20 @@ private fun ProfileHeader(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun ProfileRecommendationReset(
+    count: Int,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        onClick = onReset,
+        modifier = modifier.heightIn(min = 48.dp),
+    ) {
+        Text(text = stringResource(AYMR.strings.carousel_profile_reset_recommendations, count))
     }
 }
 
@@ -468,6 +511,7 @@ private fun ProfileTabContent(
                         CarouselProfileEntryCard(
                             entry = entry,
                             onClick = { callbacks.onOpenProfileEntry(entry.animeId) },
+                            onLongClick = { callbacks.onLongPressProfileEntry(entry.animeId) },
                         )
                     }
                 }
@@ -731,12 +775,17 @@ private fun CarouselFollowedProfileCard(
 private fun CarouselProfileEntryCard(
     entry: CarouselProfileEntry,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val downloadedLabel = stringResource(AYMR.strings.carousel_downloaded)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
     ) {
         Box(

@@ -1022,6 +1022,15 @@
     <string name="carousel_search_results_for">Results for: %1$s</string>
     <string name="carousel_search_exit">Exit search</string>
     <string name="carousel_speed">Speed</string>
+    <string name="carousel_show_more">Show more</string>
+    <string name="carousel_show_less">Show less</string>
+    <string name="carousel_favorite">Add to favorites</string>
+    <string name="carousel_favorited">In favorites</string>
+    <string name="carousel_not_interested_channel">Don\'t recommend this channel</string>
+    <string name="carousel_not_interested_video">Don\'t recommend this video</string>
+    <string name="carousel_channel_reduced">We\'ll show fewer videos from this channel</string>
+    <string name="carousel_video_hidden">We won\'t recommend this video again</string>
+    <string name="carousel_profile_reset_recommendations">Recommend muted channels again (%1$d)</string>
     <string name="carousel_subtitles">Subtitles</string>
     <string name="carousel_audio">Audio</string>
     <string name="carousel_quality">Quality</string>
