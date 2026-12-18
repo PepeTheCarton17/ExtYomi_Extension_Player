@@ -488,6 +488,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var savedLoopStateValid = false
     private var carouselHoldOriginalSpeed: Float? = null
     private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
+
     // When every fetched page was filtered out as already watched, replay them for this session
     // instead of leaving the feed empty forever.
     @Volatile
