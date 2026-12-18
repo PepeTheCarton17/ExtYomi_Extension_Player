@@ -45,6 +45,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -390,6 +391,12 @@ private fun CarouselActivePage(
                     .statusBarsPadding(),
             ) {
                 CarouselTopBar(state = state, callbacks = callbacks)
+                if (state.search.showingResultsInFeed) {
+                    CarouselSearchResultsBar(
+                        query = state.search.query,
+                        onExit = callbacks::onExitSearchResults,
+                    )
+                }
                 state.holdSpeed?.let { speed ->
                     Surface(
                         modifier = Modifier
@@ -568,6 +575,46 @@ private fun CarouselTopBar(
 }
 
 @Composable
+private fun CarouselSearchResultsBar(
+    query: String,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = if (query.isBlank()) {
+        stringResource(AYMR.strings.carousel_search_results)
+    } else {
+        stringResource(AYMR.strings.carousel_search_results_for, query)
+    }
+    Surface(
+        modifier = modifier
+            .padding(horizontal = MaterialTheme.padding.medium)
+            .fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = Color.Black.copy(alpha = 0.48f),
+        contentColor = Color.White,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = MaterialTheme.padding.medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onExit) {
+                Text(
+                    text = stringResource(AYMR.strings.carousel_search_exit),
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CarouselCenterContent(
     state: CarouselUiState,
     callbacks: CarouselUiCallbacks,
@@ -671,9 +718,7 @@ private fun CarouselActionRail(
 ) {
     if (state.config.actions.isEmpty()) return
     Column(
-        modifier = modifier
-            .background(Color.Black.copy(alpha = 0.34f), MaterialTheme.shapes.extraLarge)
-            .padding(vertical = MaterialTheme.padding.extraSmall),
+        modifier = modifier.padding(vertical = MaterialTheme.padding.extraSmall),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         state.config.actions.forEach { action ->
@@ -727,7 +772,7 @@ private fun CarouselProfileRailButton(
             contentAlignment = Alignment.Center,
         ) {
             if (!item.coverUrl.isNullOrBlank()) {
-                ItemCover.Book(
+                ItemCover.Square(
                     data = item.coverUrl,
                     modifier = Modifier.size(40.dp),
                     contentDescription = item.entryTitle,

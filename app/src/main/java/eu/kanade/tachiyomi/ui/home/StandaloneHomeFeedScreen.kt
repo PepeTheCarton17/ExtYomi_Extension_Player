@@ -259,7 +259,7 @@ private fun heroBannerUrl(
     item.sourceBannerUrl ?: item.bannerUrl ?: item.sourceCoverUrl ?: item.coverUrl
 }
 
-/** Left-to-right fade when only the cover is shown; right-to-left while the player is active. */
+/** Left-to-right fade over the full cover; both-edge fade while the player is active. */
 @Composable
 private fun HeroCoverGradient(
     videoVisible: Boolean,
@@ -268,13 +268,14 @@ private fun HeroCoverGradient(
     Box(
         modifier = modifier.background(
             if (videoVisible) {
-                // The title panel sits on the left, next to the player: darken that side for
-                // readability and let the artwork meet the player unaltered on the right.
+                // Active split layout: fade the banner on both its outer left edge and at the
+                // right edge where it meets the player, leaving the artwork clear in the middle.
                 Brush.horizontalGradient(
                     0f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.90f),
-                    0.38f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
-                    0.72f to Color.Transparent,
-                    1f to Color.Transparent,
+                    0.22f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
+                    0.48f to Color.Transparent,
+                    0.76f to Color.Transparent,
+                    1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.92f),
                 )
             } else {
                 Brush.horizontalGradient(
@@ -1752,7 +1753,7 @@ internal fun HeroCarousel(
                         },
                         onLongPress = handOffToPlayer,
                     )
-                    if (wide && loadedKey == itemKey) {
+                    if (wide && videoVisible) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(WIDE_TEXT_WIDTH)
@@ -1913,8 +1914,8 @@ private fun BoxScope.HeroVisual(
     onLongPress: () -> Unit,
 ) {
     if (wide) {
-        // The player keeps its full-height half; the banner moves to the other half and is shown
-        // complete (Fit), never resized into a cropped copy.
+        // The player keeps its full-height half; while it is actively playing the banner fills
+        // the free half (cropped from its left edge) and while paused/loading it spans the hero.
         if (canPreparePreview) {
             HeroPreviewSurface(
                 controller = controller,
@@ -1927,21 +1928,21 @@ private fun BoxScope.HeroVisual(
                     .fillMaxHeight(),
             )
         }
-        // Before the first frame the cover keeps the whole hero; once the player has something to
-        // show, the cover docks into the left half and the player takes the right half. `loadedKey`
-        // survives a pause, so pausing does not send the cover back over the player.
-        val playerStarted = loadedKey == contentKey
-        val bannerWidth = if (playerStarted) WIDE_TEXT_WIDTH else 1f
+        // Without an actively playing preview (still loading, paused or scrolling) the banner
+        // takes the whole hero again. Once the video is playing on the right half, the banner
+        // adapts to the free left half and is anchored to its left edge so the wide artwork shows
+        // its left portion instead of a center crop. `loadedKey` survives a pause, so resuming
+        // keeps the existing mpv instance alive without reloading.
+        val bannerWidth = if (videoVisible) WIDE_TEXT_WIDTH else 1f
         val bannerModifier = Modifier
             .align(Alignment.CenterStart)
             .fillMaxWidth(bannerWidth)
             .fillMaxHeight()
-        // AniList banners are very wide strips (about 4.75:1). Fit left thick empty bands above
-        // and below them beside the 16:9 player; Crop fills the full height of the free half.
         AsyncImage(
             model = heroBannerUrl(item, wide),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
+            alignment = if (videoVisible) Alignment.CenterStart else Alignment.Center,
             modifier = bannerModifier,
         )
         HeroCoverGradient(

@@ -51,10 +51,15 @@ fun CarouselOverlayHost(
                     CarouselDestination.Feed -> {
                         viewModel.onCarouselSearchClose()
                         viewModel.onCarouselProfileClose()
+                        viewModel.onCarouselExitSearchResults()
                     }
                     CarouselDestination.Search -> viewModel.onCarouselSearchOpen()
                     CarouselDestination.Profile -> viewModel.onCarouselProfileOpen()
                 }
+            }
+
+            override fun onCloseProfile() {
+                viewModel.onCarouselProfileClose()
             }
 
             override fun onSelectProfileTab(tab: CarouselProfileTab) {
@@ -139,6 +144,10 @@ fun CarouselOverlayHost(
 
             override fun onCloseSearch() {
                 viewModel.onCarouselSearchClose()
+            }
+
+            override fun onExitSearchResults() {
+                viewModel.onCarouselExitSearchResults()
             }
 
             override fun onSearchQueryChange(query: String) {

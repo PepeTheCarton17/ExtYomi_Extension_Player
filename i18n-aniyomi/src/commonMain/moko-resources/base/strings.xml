@@ -1018,6 +1018,9 @@
     <string name="carousel_search_clear_filters">Clear filter</string>
     <string name="carousel_search_empty">No results</string>
     <string name="carousel_search_recent">Recent searches</string>
+    <string name="carousel_search_results">Search results</string>
+    <string name="carousel_search_results_for">Results for: %1$s</string>
+    <string name="carousel_search_exit">Exit search</string>
     <string name="carousel_speed">Speed</string>
     <string name="carousel_subtitles">Subtitles</string>
     <string name="carousel_audio">Audio</string>

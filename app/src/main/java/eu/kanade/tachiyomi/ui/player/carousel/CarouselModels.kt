@@ -91,6 +91,8 @@ data class CarouselWatchedItem(
 
 data class CarouselSearchUiState(
     val visible: Boolean = false,
+    // True after opening a search result into the feed: swiping now navigates only those results.
+    val showingResultsInFeed: Boolean = false,
     val query: String = "",
     val isLoading: Boolean = false,
     val hasSearched: Boolean = false,
@@ -143,6 +145,7 @@ interface CarouselUiCallbacks {
     fun onOpenEntry()
     fun onOpenProfileEntry(animeId: Long)
     fun onDestinationSelected(destination: CarouselDestination)
+    fun onCloseProfile()
     fun onSelectProfileTab(tab: CarouselProfileTab)
     fun onRefreshProfile()
     fun onUnfollowProfile(entryUrl: String)
@@ -158,6 +161,7 @@ interface CarouselUiCallbacks {
     fun onOpenQuickActions()
     fun onOpenSearch()
     fun onCloseSearch()
+    fun onExitSearchResults()
     fun onSearchQueryChange(query: String)
     fun onSearchSubmit()
     fun onSearchRecentClick(query: String)

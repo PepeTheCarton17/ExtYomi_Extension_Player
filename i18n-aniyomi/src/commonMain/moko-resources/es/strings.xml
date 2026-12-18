@@ -937,6 +937,9 @@
     <string name="carousel_search_clear_filters">Quitar filtro</string>
     <string name="carousel_search_empty">Sin resultados</string>
     <string name="carousel_search_recent">Búsquedas recientes</string>
+    <string name="carousel_search_results">Resultados de búsqueda</string>
+    <string name="carousel_search_results_for">Resultados de: %1$s</string>
+    <string name="carousel_search_exit">Salir de búsqueda</string>
     <string name="carousel_speed">Velocidad</string>
     <string name="carousel_subtitles">Subtítulos</string>
     <string name="carousel_audio">Audio</string>

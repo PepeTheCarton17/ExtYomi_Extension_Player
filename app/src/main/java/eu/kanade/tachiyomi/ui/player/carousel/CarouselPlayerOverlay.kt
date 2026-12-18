@@ -19,13 +19,16 @@ fun CarouselPlayerOverlay(
     callbacks: CarouselUiCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    // Only intercept Back while the in-player search/profile screen is visible. Sheets and the
-    // feed itself leave Back to the activity.
-    BackHandler(enabled = state.profileVisible || state.search.visible) {
-        if (state.profileVisible) {
-            callbacks.onDestinationSelected(CarouselDestination.Feed)
-        } else {
-            callbacks.onCloseSearch()
+    // Intercept Back while the in-player search/profile screen is visible or while the feed is
+    // showing search results, so Back first returns to the normal feed. Sheets and the normal feed
+    // leave Back to the activity.
+    BackHandler(
+        enabled = state.profileVisible || state.search.visible || state.search.showingResultsInFeed,
+    ) {
+        when {
+            state.profileVisible -> callbacks.onCloseProfile()
+            state.search.visible -> callbacks.onCloseSearch()
+            else -> callbacks.onExitSearchResults()
         }
     }
 

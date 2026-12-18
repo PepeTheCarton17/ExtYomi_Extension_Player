@@ -903,6 +903,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_98_1">Home on large screens: when no video is playing or it is paused, the hero shows the full banner; while playing, the video takes the right half and the banner fits the left half.</string>
+    <string name="changelog_0_3_98_2">Carousel: cleaner action buttons without a background, fixed profile image, a way to exit search results, and subtitles now appear and disappear in sync with the dialogue.</string>
     <string name="changelog_0_3_97_1">Extensions: updates work reliably again and the retry button after a failed update is gone.</string>
     <string name="changelog_0_3_97_2">Novels: installed add-ons now appear alongside native extensions in the Installed section.</string>
     <string name="changelog_0_3_96_1">Downloads: episode downloads work correctly again.</string>

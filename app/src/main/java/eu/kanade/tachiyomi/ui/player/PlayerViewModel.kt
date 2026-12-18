@@ -216,6 +216,7 @@ private const val CAROUSEL_PREFETCH_CLEANUP_DISTANCE = 5
 private const val CAROUSEL_SEARCH_RECENT_LIMIT = 8
 private const val CAROUSEL_MAX_WATCHED_SKIP_PAGES = 4
 private const val CAROUSEL_SUBTITLE_SCALE = 0.55
+private const val CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS = 0.15
 
 class PlayerViewModelProviderFactory(
     private val activity: PlayerActivity,
@@ -479,6 +480,12 @@ class PlayerViewModel @JvmOverloads constructor(
     private var savedLoopStateValid = false
     private var carouselHoldOriginalSpeed: Float? = null
     private var carouselHoldCurrentSpeed: Float = CAROUSEL_HOLD_SPEED_BASE
+    // mpv keeps the last subtitle text; gate it with the current subtitle's [start, end] window so
+    // carousel subtitles appear and disappear with the dialogue instead of lingering.
+    private var carouselSubtitleRaw: String = ""
+    private var carouselSubtitleStartSeconds: Double? = null
+    private var carouselSubtitleEndSeconds: Double? = null
+    private var carouselSubtitleHideJob: Job? = null
 
     init {
         viewModelScope.launchIO {
@@ -644,9 +651,7 @@ class PlayerViewModel @JvmOverloads constructor(
         _selectedSubtitles.update { Pair(-1, -1) }
         isLoadingTracks.update { true }
         if (isCarouselMode.value) {
-            _carouselState.update { state ->
-                if (state.subtitleText.isEmpty()) state else state.copy(subtitleText = "")
-            }
+            resetCarouselSubtitle()
         }
     }
 
@@ -1092,6 +1097,9 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun updatePlayBackPos(pos: Float): Boolean {
         stallDetector.onPosition(pos)
+        if (_isCarouselMode.value) {
+            refreshCarouselSubtitle(pos.toDouble())
+        }
         // An unasked jump to the last frame is not watched time; ignore it for progress/history.
         if (!earlyEndDetector.onPosition(pos, duration.value.takeIf { it > 0f })) return false
         onSecondReached(pos.toInt(), duration.value.toInt())
@@ -3479,6 +3487,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
         val sourceName = sourceManager.get(sourceId)?.name.orEmpty()
         val recent = recentQueriesFor(sourceId)
+        clearCarouselSubtitleTracking()
         _carouselState.value = CarouselUiState(
             sourceId = sourceId,
             sourceName = sourceName,
@@ -3525,6 +3534,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val online = resolveIsOnlineSource(source ?: currentSource.value, anime, episode)
         val (downloadState, downloadProgress) = currentDownloadSnapshot(anime, episode, resolvedSourceId)
         val recent = recentQueriesFor(resolvedSourceId)
+        clearCarouselSubtitleTracking()
         _carouselState.value = CarouselUiState(
             sourceId = resolvedSourceId,
             sourceName = sourceName,
@@ -3567,6 +3577,7 @@ class PlayerViewModel @JvmOverloads constructor(
             restoreCarouselLoopState()
         }
         _isCarouselMode.value = false
+        clearCarouselSubtitleTracking()
         _carouselState.value = CarouselUiState()
         carouselCleanedIndices.clear()
         carouselMaterializer.clear()
@@ -3574,10 +3585,82 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     /** Mirrors mpv's current subtitle line into the carousel overlay state. */
-    fun updateCarouselSubtitle(text: String) {
+    fun updateCarouselSubtitle(
+        text: String,
+        startSeconds: Double? = null,
+        endSeconds: Double? = null,
+    ) {
         if (!_isCarouselMode.value || isLoadingEpisode.value) return
+        carouselSubtitleRaw = text
+        carouselSubtitleStartSeconds = startSeconds?.takeIf { it.isFinite() }
+        carouselSubtitleEndSeconds = endSeconds?.takeIf { it.isFinite() }
+        refreshCarouselSubtitle(currentCarouselPositionSeconds())
+    }
+
+    fun updateCarouselSubtitleStart(startSeconds: Double) {
+        if (!_isCarouselMode.value || !startSeconds.isFinite()) return
+        carouselSubtitleStartSeconds = startSeconds
+        refreshCarouselSubtitle(currentCarouselPositionSeconds())
+    }
+
+    fun updateCarouselSubtitleEnd(endSeconds: Double) {
+        if (!_isCarouselMode.value || !endSeconds.isFinite()) return
+        carouselSubtitleEndSeconds = endSeconds
+        refreshCarouselSubtitle(currentCarouselPositionSeconds())
+    }
+
+    private fun currentCarouselPositionSeconds(): Double {
+        val mpvPosition = runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull()
+            ?.takeIf { it.isFinite() }
+        return mpvPosition ?: pos.value.toDouble()
+    }
+
+    private fun refreshCarouselSubtitle(
+        positionSeconds: Double,
+        scheduleHide: Boolean = true,
+    ) {
+        if (!_isCarouselMode.value) return
+        val raw = carouselSubtitleRaw
+        val start = carouselSubtitleStartSeconds
+        val end = carouselSubtitleEndSeconds
+        val hasWindow = start != null && end != null && end >= start
+        val visible = raw.isNotBlank() && when {
+            hasWindow -> {
+                positionSeconds >= start!! - CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS &&
+                    positionSeconds <= end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS
+            }
+            else -> true
+        }
+        val display = if (visible) raw else ""
         _carouselState.update { state ->
-            if (state.subtitleText == text) state else state.copy(subtitleText = text)
+            if (state.subtitleText == display) state else state.copy(subtitleText = display)
+        }
+        carouselSubtitleHideJob?.cancel()
+        if (visible && hasWindow && scheduleHide) {
+            val remaining = end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS - positionSeconds
+            val speed = playbackSpeed.value.coerceAtLeast(0.1f)
+            if (remaining > 0.0) {
+                carouselSubtitleHideJob = viewModelScope.launch {
+                    delay(((remaining / speed) * 1000.0).toLong().coerceAtLeast(1L) + 20L)
+                    if (!_isCarouselMode.value) return@launch
+                    refreshCarouselSubtitle(currentCarouselPositionSeconds(), scheduleHide = false)
+                }
+            }
+        }
+    }
+
+    private fun clearCarouselSubtitleTracking() {
+        carouselSubtitleHideJob?.cancel()
+        carouselSubtitleHideJob = null
+        carouselSubtitleRaw = ""
+        carouselSubtitleStartSeconds = null
+        carouselSubtitleEndSeconds = null
+    }
+
+    private fun resetCarouselSubtitle() {
+        clearCarouselSubtitleTracking()
+        _carouselState.update { state ->
+            if (state.subtitleText.isEmpty()) state else state.copy(subtitleText = "")
         }
     }
 
@@ -3991,10 +4074,39 @@ class PlayerViewModel @JvmOverloads constructor(
                 itemLoading = true,
                 itemError = null,
                 profileVisible = false,
-                search = current.search.copy(visible = false, items = emptyList()),
+                search = current.search.copy(
+                    visible = false,
+                    showingResultsInFeed = true,
+                    items = emptyList(),
+                    isLoading = false,
+                    error = null,
+                ),
             )
         }
         playCarouselItem(index)
+    }
+
+    /** Leaves the search-results feed loaded by [onCarouselSearchResultClick] and reloads the normal feed. */
+    fun onCarouselExitSearchResults() {
+        if (!_isCarouselMode.value) return
+        val state = _carouselState.value
+        if (!state.search.showingResultsInFeed || state.isEntryPlaylistMode) return
+        _carouselState.update { current ->
+            current.copy(
+                search = current.search.copy(
+                    visible = false,
+                    showingResultsInFeed = false,
+                    items = emptyList(),
+                    isLoading = false,
+                    error = null,
+                ),
+            )
+        }
+        reloadCarouselFeed(
+            sourceId = state.sourceId,
+            sectionId = null,
+            preferredPlayIndex = null,
+        )
     }
 
     fun onCarouselSelectFeedSection(sectionId: String?) {
@@ -4598,6 +4710,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 hasNextPage = false,
                 selectedFeedSectionId = sectionId,
                 isEntryPlaylistMode = false,
+                search = current.search.copy(showingResultsInFeed = false),
             )
         }
         carouselFeedJob = viewModelScope.launch(Dispatchers.IO) {
@@ -4823,6 +4936,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         carouselPlayJob?.cancel()
         getHosterVideoLinksJob?.cancel()
+        resetCarouselSubtitle()
         updateIsLoadingHosters(false)
         carouselPrefetchJob?.cancel()
         carouselPrefetchJob = null

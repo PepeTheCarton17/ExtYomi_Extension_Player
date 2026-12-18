@@ -1009,7 +1009,11 @@ class PlayerActivity : BaseActivity() {
             "secondary-sid" -> trackId(value)?.let {
                 viewModel.updateSubtitle(viewModel.selectedSubtitles.value.first, it)
             }
-            "sub-text" -> viewModel.updateCarouselSubtitle(value)
+            "sub-text" -> {
+                val start = runCatching { MPVLib.getPropertyDouble("sub-start") }.getOrNull()
+                val end = runCatching { MPVLib.getPropertyDouble("sub-end") }.getOrNull()
+                viewModel.updateCarouselSubtitle(value, start, end)
+            }
             "hwdec", "hwdec-current" -> viewModel.getDecoder()
             "user-data/aniyomi" -> viewModel.handleLuaInvocation(property, value)
         }
@@ -1021,6 +1025,8 @@ class PlayerActivity : BaseActivity() {
         when (property) {
             "speed" -> viewModel.playbackSpeed.update { value.toFloat() }
             "video-params/aspect" -> if (isPipSupportedAndEnabled) createPipParams()
+            "sub-start" -> viewModel.updateCarouselSubtitleStart(value)
+            "sub-end" -> viewModel.updateCarouselSubtitleEnd(value)
         }
     }
 

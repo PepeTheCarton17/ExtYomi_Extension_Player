@@ -520,6 +520,8 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_98_1">Inicio en pantallas grandes: sin video o en pausa se ve el banner completo; al reproducir, el video ocupa la mitad derecha y el banner se ajusta a la mitad izquierda.</string>
+    <string name="changelog_0_3_98_2">Carrusel: botones de acciones sin fondo, foto de perfil corregida, forma de salir de los resultados de búsqueda y subtítulos que aparecen y desaparecen sincronizados con el diálogo.</string>
     <string name="changelog_0_3_97_1">Extensiones: las actualizaciones vuelven a funcionar de forma fiable y se quitó el botón de reintentar cuando una actualización falla.</string>
     <string name="changelog_0_3_97_2">Novelas: los complementos instalados ahora aparecen junto a las extensiones nativas en la sección Instaladas.</string>
     <string name="changelog_0_3_96_1">Descargas: las descargas de episodios vuelven a funcionar correctamente.</string>

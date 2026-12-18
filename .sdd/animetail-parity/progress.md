@@ -252,6 +252,23 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.98 - Hero ancho, riel del carrusel, busqueda y subtitulos
+
+- Hero en pantallas grandes (`HeroVisual`): el banner vuelve a ocupar todo el hero cuando el
+  preview no esta reproduciendo (cargando, en pausa o haciendo scroll), y el overlay ancho de
+  titulo solo se usa mientras `videoVisible`. Con el video activo ocupa la mitad izquierda,
+  anclado al borde izquierdo (`Alignment.CenterStart`) para mostrar la parte izquierda del banner
+  ancho en vez del centro, con degradado en ambos bordes; al pausar se tapa el fotograma con el
+  banner completo y al tocar la derecha se reanuda el mismo mpv sin recargar.
+- Carrusel: `CarouselActionRail` sin background; avatar del perfil con `ItemCover.Square` (antes
+  `Book` 2:3 dentro de un cuadro fijo, que lo comprimia). Busqueda: `showingResultsInFeed` en
+  `CarouselSearchUiState`, barra "Resultados de: <consulta>" con "Salir de busqueda" y el tab
+  Inicio del nav inferior vuelve al feed normal (`onCarouselExitSearchResults` ->
+  `reloadCarouselFeed`). Subtitulos: se observan `sub-start`/`sub-end` (doble) y se leen al recibir
+  `sub-text`; `PlayerViewModel` muestra el texto solo dentro de la ventana de la linea actual con
+  tolerancia de 0.15 s y lo limpia al cambiar de video/pista.
+- App 0.3.98 / 182.
+
 ## 0.3.97 - Actualizaciones de extensiones y plugins JS
 
 - Extensiones: al haber varios repos con el mismo paquete, la pantalla comprobaba la actualizacion
