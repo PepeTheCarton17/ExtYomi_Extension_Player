@@ -153,10 +153,13 @@ class PlayerActivity : BaseActivity() {
     // handed over so a slow quality/AniSkip response can never merge stale chapters afterwards.
     @Volatile
     private var fileLoadedJob: Job? = null
+
     @Volatile
     private var aniSkipJob: Job? = null
+
     @Volatile
     private var chaptersReadyPlaybackId = -1
+
     @Volatile
     private var aniSkipRequestedPlaybackId = -1
 

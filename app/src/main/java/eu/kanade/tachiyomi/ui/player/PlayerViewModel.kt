@@ -345,6 +345,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private val _chapters = MutableStateFlow<List<IndexedSegment>>(emptyList())
     val chapters = _chapters.asStateFlow()
+
     // Chapters are rebuilt from layers so a late mpv chapter-list event, a new quality or a
     // failed/slow AniSkip request can never leave stale timestamps from another video behind.
     private var playerChapters: List<IndexedSegment> = emptyList()
