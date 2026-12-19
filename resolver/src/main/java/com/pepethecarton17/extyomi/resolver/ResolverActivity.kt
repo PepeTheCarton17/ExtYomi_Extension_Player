@@ -125,6 +125,7 @@ class ResolverActivity : Activity() {
 
     private fun openExtYomi() {
         val packages = listOf(
+            "com.pepethecarton17.extyomi.preview3",
             "com.pepethecarton17.extyomi.preview2",
             "com.pepethecarton17.extyomi.preview",
             "com.pepethecarton17.extyomi",

@@ -911,6 +911,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_1_1">New app identity: if you come from the previous version, uninstall it, install this build and restore your backup.</string>
+    <string name="changelog_0_4_1_2">If you used the external links module, uninstall the old one before installing it again.</string>
     <string name="changelog_0_4_0_1">Advanced settings: new custom DNS over HTTPS option lets you use your own server.</string>
     <string name="changelog_0_3_100_1">Repositories: current extension repositories can be added and updated again.</string>
     <string name="changelog_0_3_100_2">Repositories: when a repository cannot be reached, a clearer message is shown instead of saying the URL is invalid.</string>

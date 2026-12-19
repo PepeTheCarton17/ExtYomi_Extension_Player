@@ -112,9 +112,9 @@ object ExternalResolverClient {
     fun isInstalled(context: Context): Boolean = installedVersion(context) != null
 
     /**
-     * Adds the URL Module repo, replacing the old resolver-repo with the same signing key.
-     * Both repos share the Preview key, so keeping the old one makes the new one a duplicate
-     * fingerprint and the extension manager keeps serving the stale index/APK.
+     * Adds the URL Module repo, replacing the old resolver-repo and refreshing the current repo
+     * entry. A new module signature must replace any fingerprint restored from a backup, or the
+     * extension manager would keep treating the newly signed module as untrusted.
      */
     suspend fun ensureExtensionRepo(context: Context) {
         // A resolver installed with the private installer is not a package, so the bound service
@@ -128,6 +128,9 @@ object ExternalResolverClient {
         val deleteRepo = Injekt.get<DeleteAnimeExtensionRepo>()
         val createRepo = Injekt.get<CreateAnimeExtensionRepo>()
         runCatching { deleteRepo.await(OLD_REPO_URL) }
+        // Recreate the current repo entry as well so a restored backup/old fingerprint is
+        // replaced by the fingerprint of the newly signed module.
+        runCatching { deleteRepo.await(REPO_URL) }
         createRepo.await(REPO_URL)
     }
 

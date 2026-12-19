@@ -252,6 +252,27 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.1 - Nueva identidad (firma + preview3) y URL Module 14.7.0
+
+- Play Protect siguio bloqueando 0.4.0 aunque solo cambiaba `versionName` (mismo `versionCode`
+  185, misma firma y codigo de 0.3.101), asi que se rota la identidad completa:
+  - Clave nueva en `C:\Users\1784f\.extyomi\extyomi-preview-2026-preview3.p12` (alias `extyomi`,
+    RSA 4096, valida hasta 2054); SHA-256 del certificado
+    `27b1c1b0e84a02a68e0601ce518646eef9b5d8673a07501be0a40c4b20c2379b`.
+  - Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` del repo Preview
+    actualizados a la clave nueva (solo Preview; stable sin tocar).
+  - Preview pasa a `applicationIdSuffix = ".preview3"`
+    (`com.pepethecarton17.extyomi.preview3`), `versionCode = 186`, `versionName = "0.4.1"`.
+  - `ResolverActivity.openExtYomi` reconoce `preview3` (y conserva los paquetes anteriores como
+    respaldo). `ExternalResolverClient.ensureExtensionRepo` borra y vuelve a crear el repo actual
+    de `Module_Extension` para reemplazar un fingerprint viejo restaurado de un backup.
+- URL Module pasa a 14.7.0 (1407000), firmado con la clave nueva; `Module_Extension` actualiza
+  `repo.json` al fingerprint nuevo, `index.pb` a resolver-v14.7.0 y el README avisa que hay que
+  desinstalar el modulo anterior (firma vieja) antes de instalar 14.7.0.
+- La instalacion nueva de Preview no actualiza sobre `preview2`: hay que desinstalar la app
+  anterior, instalar `preview-v0.4.1`, restaurar backup y reinstalar URL Module.
+- App 0.4.1 / 186.
+
 ## 0.4.0 - Mismo codigo que 0.3.101 con versionName nuevo (prueba Play Protect)
 
 - Se conserva el DNS sobre HTTPS personalizado y el resto de cambios de 0.3.101/0.3.100; solo
