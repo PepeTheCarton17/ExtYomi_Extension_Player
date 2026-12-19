@@ -22,7 +22,7 @@ android {
         applicationId = "com.pepethecarton17.extyomi"
 
         versionCode = 185
-        versionName = "0.3.101"
+        versionName = "0.4.0"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")

@@ -29,9 +29,9 @@ object AppChangelog {
     val entries: List<AppChangelogEntry> = listOf(
         AppChangelogEntry(
             versionCode = 185,
-            versionName = "0.3.101",
+            versionName = "0.4.0",
             changes = listOf(
-                MR.strings.changelog_0_3_101_1,
+                MR.strings.changelog_0_4_0_1,
             ),
         ),
         AppChangelogEntry(

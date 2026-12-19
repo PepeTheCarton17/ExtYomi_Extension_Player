@@ -252,12 +252,13 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
-## 0.3.101 - DNS sobre HTTPS personalizado (paridad Animetail)
+## 0.4.0 - Mismo codigo que 0.3.101 con versionName nuevo (prueba Play Protect)
 
-- Ajustes > Avanzado > Red: nueva opcion `Custom` / `Personalizado` en el selector DoH
-  (`PREF_DOH_CUSTOM = 14`), con campos para la URL DoH personalizada (`doh_custom_url`) y hosts de
-  arranque opcionales separados por comas (`doh_custom_bootstrap`), como en la nightly reciente
-  de Animetail.
+- Se conserva el DNS sobre HTTPS personalizado y el resto de cambios de 0.3.101/0.3.100; solo
+  cambia `versionName` de `0.3.101` a `0.4.0` manteniendo `versionCode = 185`, sin tocar firma
+  (`b79a51a7...`), applicationId (`com.pepethecarton17.extyomi.preview2`), permisos ni manifiesto.
+- Release nueva `preview-v0.4.0` para comprobar si Play Protect sigue bloqueando la actualizacion
+  o si solo estaba marcada la version anterior.
 - La URL se valida al guardar (URL valida y esquema https; avisos `error_doh_custom_invalid` y
   `error_doh_custom_must_use_https`) y cada host de arranque se valida con `InetAddress`
   (`error_doh_custom_bootstrap_invalid`). Los campos solo se muestran cuando el proveedor es
@@ -265,7 +266,7 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - `DohProviders.dohCustom()` construye `DnsOverHttps` con la URL indicada y los
   `bootstrapDnsHosts` opcionales; `NetworkHelper` lo aplica cuando `PREF_DOH_CUSTOM` esta
   seleccionado y cae al DNS del sistema si la URL falta o no es https valida.
-- App 0.3.101 / 185.
+- App 0.4.0 / 185.
 
 ## 0.3.100 - Repositorios Mihon nuevos, DNS y descarga X/Twitter
 

@@ -520,7 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
-    <string name="changelog_0_3_101_1">Ajustes avanzados: nueva opción de DNS sobre HTTPS personalizado para usar tu propio servidor.</string>
+    <string name="changelog_0_4_0_1">Ajustes avanzados: nueva opción de DNS sobre HTTPS personalizado para usar tu propio servidor.</string>
     <string name="changelog_0_3_100_1">Repositorios: los repositorios de extensiones actuales vuelven a poder añadirse y actualizarse.</string>
     <string name="changelog_0_3_100_2">Repositorios: cuando no se puede conectar con un repositorio se muestra un aviso más claro en lugar de indicar que la dirección no es correcta.</string>
     <string name="changelog_0_3_100_3">Enlaces externos: las descargas de videos de Twitter vuelven a funcionar, también en publicaciones marcadas como sensibles.</string>
