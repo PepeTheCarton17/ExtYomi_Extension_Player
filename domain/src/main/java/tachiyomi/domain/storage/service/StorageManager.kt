@@ -61,7 +61,6 @@ class StorageManager(
     private fun hasReadWriteAccess(uri: Uri): Boolean {
         if (uri.scheme != "content") return true
         val resolver = context.contentResolver
-        val resolver = context.contentResolver
         val read = context.checkCallingOrSelfUriPermission(
             uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION,
