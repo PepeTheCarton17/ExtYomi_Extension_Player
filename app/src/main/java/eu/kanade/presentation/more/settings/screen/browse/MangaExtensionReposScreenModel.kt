@@ -34,6 +34,7 @@ class MangaExtensionReposScreenModel(
 
     private val _events: Channel<RepoEvent> = Channel(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
+    private var pendingSourceUrl: String? = null
 
     init {
         screenModelScope.launchIO {
@@ -57,11 +58,14 @@ class MangaExtensionReposScreenModel(
         screenModelScope.launchIO {
             when (val result = createExtensionRepo.await(baseUrl)) {
                 CreateMangaExtensionRepo.Result.InvalidUrl -> _events.send(RepoEvent.InvalidUrl)
+                CreateMangaExtensionRepo.Result.FetchFailed -> _events.send(RepoEvent.FetchFailed)
                 CreateMangaExtensionRepo.Result.RepoAlreadyExists -> _events.send(RepoEvent.RepoAlreadyExists)
                 is CreateMangaExtensionRepo.Result.DuplicateFingerprint -> {
+                    pendingSourceUrl = baseUrl.trim()
                     showDialog(RepoDialog.Conflict(result.oldRepo, result.newRepo))
                 }
                 CreateMangaExtensionRepo.Result.Success -> {
+                    pendingSourceUrl = null
                     sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(baseUrl), baseUrl.trim())
                 }
                 else -> {}
@@ -77,8 +81,13 @@ class MangaExtensionReposScreenModel(
      * @param newRepo The repo to insert
      */
     fun replaceRepo(newRepo: ExtensionRepo) {
+        val sourceUrl = pendingSourceUrl
+        pendingSourceUrl = null
         screenModelScope.launchIO {
             replaceExtensionRepo.await(newRepo)
+            if (sourceUrl != null) {
+                sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(newRepo.baseUrl), sourceUrl)
+            }
         }
     }
 
@@ -115,6 +124,7 @@ class MangaExtensionReposScreenModel(
     }
 
     fun dismissDialog() {
+        pendingSourceUrl = null
         mutableState.update {
             when (it) {
                 RepoScreenState.Loading -> it
@@ -127,6 +137,7 @@ class MangaExtensionReposScreenModel(
 sealed class RepoEvent {
     sealed class LocalizedMessage(val stringRes: StringResource) : RepoEvent()
     data object InvalidUrl : LocalizedMessage(MR.strings.invalid_repo_name)
+    data object FetchFailed : LocalizedMessage(MR.strings.error_repo_fetch_failed)
     data object RepoAlreadyExists : LocalizedMessage(MR.strings.error_repo_exists)
     data object IncompatibleFormat : LocalizedMessage(AYMR.strings.error_repo_incompatible_format)
     data object Checking : LocalizedMessage(AYMR.strings.novel_repo_checking)

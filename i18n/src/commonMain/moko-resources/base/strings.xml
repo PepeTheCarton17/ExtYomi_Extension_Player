@@ -495,6 +495,7 @@
     <string name="error_repo_exists">This repo already exists!</string>
     <string name="action_delete_repo">Delete repo</string>
     <string name="invalid_repo_name">Invalid repo URL</string>
+    <string name="error_repo_fetch_failed">Could not load the repository. Check the address and your connection, then try again.</string>
     <string name="delete_repo_confirmation">Do you wish to delete the repo \"%s\"?</string>
     <string name="add_repo_confirmation">Do you wish to add the repo \"%s\"?</string>
     <string name="action_open_repo">Open source repo</string>
@@ -903,6 +904,10 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_100_1">Repositories: current extension repositories can be added and updated again.</string>
+    <string name="changelog_0_3_100_2">Repositories: when a repository cannot be reached, a clearer message is shown instead of saying the URL is invalid.</string>
+    <string name="changelog_0_3_100_3">External links: video downloads from Twitter work again, including posts marked as sensitive.</string>
+    <string name="changelog_0_3_100_4">Advanced settings: removed a DNS provider that no longer works.</string>
     <string name="changelog_0_3_99_1">Carousel: fixed the occasional “No chapters available” screen, stuck swiping and the Retry button that did nothing.</string>
     <string name="changelog_0_3_99_2">Carousel: favorites now stay only in the profile instead of the normal library; long-press an entry in the profile to pick categories and save it to your library.</string>
     <string name="changelog_0_3_99_3">Carousel: subtitles no longer block long-press quick actions, holding to speed up leaves only subtitles visible, and long descriptions show “Show more”.</string>

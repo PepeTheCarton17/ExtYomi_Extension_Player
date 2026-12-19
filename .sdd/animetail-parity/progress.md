@@ -252,6 +252,31 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.100 - Repositorios Mihon nuevos, DNS y descarga X/Twitter
+
+- Repositorios: el fallo "la direccion URL del repositorio no parece ser correcta" al anadir los
+  repos actuales de Mihon era porque `ExtensionRepoService` solo leia `repo.json` (formato
+  antiguo). Ahora prueba en orden `repo.json`, `index.pb` (gzip + `ExtensionStoreMetaProtoDto` con
+  campos 1-4 de `NetworkExtensionStore`) e `index.json` (`ExtensionStoreMetaDto`), manteniendo la
+  normalizacion de `ExtensionRepoUrl` (quita `index.min.json`, `index.json` e `index.pb` antes de
+  pedir esos archivos). Sirve para repos como Keiyoushi que solo publican `index.pb`/`index.json`
+  y hace que `Update*ExtensionRepo` deje de fallar con 404 al iniciar.
+- Alta de repos: `CreateMangaExtensionRepo`/`CreateAnimeExtensionRepo` devuelven `FetchFailed`
+  cuando la URL es valida pero no se pudo leer el repo, en vez de `InvalidUrl`; las pantallas
+  muestran el nuevo aviso `error_repo_fetch_failed` y `ExtensionRepoService` registra la URL en
+  el error.
+- Anime: `AnimeExtensionApi` anade el indice `index.json` del formato nuevo (despues de
+  `index.min.json` y antes de `index.pb`), con DTOs propios y serializador explicito para R8.
+- Ajustes > Avanzado > Red: se quita el proveedor DoH de Mullvad (`PREF_DOH_MULLVAD`,
+  `dohMullvad()` y la entrada del selector); la migracion `RemoveMullvadDohMigration` (version
+  184) borra el id antiguo 9 para que las instalaciones afectadas vuelvan al DNS del sistema.
+- URL Module 14.6.0 (1406000): `ResolverService.download()` ahora hace los intentos en
+  directorios separados y, si falla yt-dlp con un enlace X/Twitter, obtiene la URL directa del
+  video desde `api.vxtwitter.com` (posts sensibles/edad) y reintenta con
+  `twitter:api=syndication` si no hay video; antes la descarga usaba solo yt-dlp sin los
+  fallbacks de la resolucion, por eso los posts marcados como sensibles no descargaban.
+- App 0.3.100 / 184.
+
 ## 0.3.99 - Carrusel: feed vacio, favoritos del perfil, gestos y D-pad
 
 - Feed vacio / scroll atascado: `CarouselFeedState.Empty` salia cuando todas las paginas

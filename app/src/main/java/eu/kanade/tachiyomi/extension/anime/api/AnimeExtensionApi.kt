@@ -12,11 +12,13 @@ import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.decodeFromJsonResponse
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import mihon.domain.extensionrepo.anime.interactor.GetAnimeExtensionRepo
@@ -59,26 +61,55 @@ internal class AnimeExtensionApi {
     private suspend fun getExtensions(extRepo: ExtensionRepo): List<AnimeExtension.Available> {
         val repoBaseUrl = ExtensionRepoUrl.normalize(extRepo.baseUrl)
         if (repoBaseUrl.isBlank()) return emptyList()
-        val jsonExtensions = try {
+        return getClassicExtensions(repoBaseUrl)
+            .ifEmpty { getNewFormatExtensions(repoBaseUrl) }
+            .ifEmpty { getProtoBufExtensions(repoBaseUrl) }
+    }
+
+    private suspend fun getClassicExtensions(repoBaseUrl: String): List<AnimeExtension.Available> {
+        return try {
             // Bust the HTTP cache: a stale index keeps serving an old resolver version/APK.
             val response = networkService.client
                 .newCall(GET("$repoBaseUrl/index.min.json?ts=${System.currentTimeMillis()}"))
                 .awaitSuccess()
 
-            with(json) {
+            val extensions = with(json) {
                 response
                     .parseAs<List<AnimeExtensionJsonObject>>()
                     .toExtensions(repoBaseUrl)
             }
+            if (extensions.isNotEmpty()) {
+                // Remember the index the repo actually serves so its Copy button returns a real URL.
+                sourcePreferences.rememberRepoSourceUrlIfAbsent(repoBaseUrl, "$repoBaseUrl/index.min.json")
+            }
+            extensions
         } catch (e: Throwable) {
             logcat(LogPriority.DEBUG) { "JSON index unavailable for $repoBaseUrl (${e.message})" }
             emptyList()
         }
-        if (jsonExtensions.isNotEmpty()) {
-            // Remember the index the repo actually serves so its Copy button returns a real URL.
-            sourcePreferences.rememberRepoSourceUrlIfAbsent(repoBaseUrl, "$repoBaseUrl/index.min.json")
+    }
+
+    private suspend fun getNewFormatExtensions(repoBaseUrl: String): List<AnimeExtension.Available> {
+        return try {
+            val response = networkService.client
+                .newCall(GET("$repoBaseUrl/index.json?ts=${System.currentTimeMillis()}"))
+                .awaitSuccess()
+
+            val extensions = with(json) {
+                // Explicit serializer lookup so R8 full mode keeps the nested store graph.
+                decodeFromJsonResponse(AnimeExtensionStoreJsonObject.serializer(), response)
+                    .extensionList
+                    .extensions
+                    .toExtensions(repoBaseUrl)
+            }
+            if (extensions.isNotEmpty()) {
+                sourcePreferences.rememberRepoSourceUrlIfAbsent(repoBaseUrl, "$repoBaseUrl/index.json")
+            }
+            extensions
+        } catch (e: Throwable) {
+            logcat(LogPriority.DEBUG) { "New-format index unavailable for $repoBaseUrl (${e.message})" }
+            emptyList()
         }
-        return jsonExtensions.ifEmpty { getProtoBufExtensions(repoBaseUrl) }
     }
 
     private suspend fun getProtoBufExtensions(repoBaseUrl: String): List<AnimeExtension.Available> {
@@ -217,6 +248,46 @@ internal class AnimeExtensionApi {
             }
     }
 
+    @JvmName("toExtensionsNewFormat")
+    private fun List<NewAnimeExtensionJsonObject>.toExtensions(
+        repoUrl: String,
+    ): List<AnimeExtension.Available> {
+        return mapNotNull { ext ->
+            val libVersion = ext.extensionLib.content.toDoubleOrNull()
+                ?: ext.extensionLib.content.substringBeforeLast('.').toDoubleOrNull()
+                ?: return@mapNotNull null
+            if (libVersion < AnimeExtensionLoader.LIB_VERSION_MIN ||
+                libVersion > AnimeExtensionLoader.LIB_VERSION_MAX
+            ) {
+                return@mapNotNull null
+            }
+            val apkUrl = ext.resources.apkUrl.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            AnimeExtension.Available(
+                name = ext.name.substringAfter("Aniyomi: "),
+                pkgName = ext.packageName,
+                versionName = ext.versionName,
+                versionCode = ext.versionCode.content.toLongOrNull() ?: 0L,
+                libVersion = libVersion,
+                lang = ext.packageName.substringAfterLast("extension.").substringBefore('.'),
+                isNsfw = ext.contentWarning?.equals("CONTENT_WARNING_SAFE", ignoreCase = true) == false,
+                isTorrent = false,
+                sources = ext.sources?.map { source ->
+                    AnimeExtension.Available.AnimeSource(
+                        id = source.id.content.toLongOrNull() ?: 0L,
+                        lang = source.language,
+                        name = source.name,
+                        baseUrl = source.homeUrl.orEmpty(),
+                    )
+                }.orEmpty(),
+                apkName = apkUrl.substringAfterLast('/'),
+                iconUrl = ext.resources.iconUrl?.takeIf { it.isNotBlank() }
+                    ?: "$repoUrl/icon/${ext.packageName}.png",
+                repoUrl = repoUrl,
+                apkUrl = rewriteJsDelivrToRaw(apkUrl),
+            )
+        }
+    }
+
     fun getApkUrl(extension: AnimeExtension.Available): String {
         val explicitUrl = extension.apkUrl ?: extension.apkName.takeIf {
             it.startsWith("http://") || it.startsWith("https://")
@@ -273,3 +344,40 @@ private val extensionAnimeSourceMapper: (AnimeExtensionSourceJsonObject) -> Anim
         baseUrl = it.baseUrl,
     )
 }
+
+// Mihon 0.20+ / tachiyomix 1.6 store index (index.json): same shape as the manga API's parser.
+@Serializable
+private data class AnimeExtensionStoreJsonObject(
+    val extensionList: AnimeExtensionListJsonObject,
+)
+
+@Serializable
+private data class AnimeExtensionListJsonObject(
+    val extensions: List<NewAnimeExtensionJsonObject>,
+)
+
+@Serializable
+private data class NewAnimeExtensionJsonObject(
+    val name: String,
+    val packageName: String,
+    val resources: NewAnimeExtensionResourcesJsonObject,
+    val extensionLib: JsonPrimitive,
+    val versionCode: JsonPrimitive,
+    val versionName: String,
+    val contentWarning: String? = null,
+    val sources: List<NewAnimeExtensionSourceJsonObject>? = null,
+)
+
+@Serializable
+private data class NewAnimeExtensionResourcesJsonObject(
+    val apkUrl: String,
+    val iconUrl: String? = null,
+)
+
+@Serializable
+private data class NewAnimeExtensionSourceJsonObject(
+    val id: JsonPrimitive,
+    val name: String,
+    val language: String,
+    val homeUrl: String? = null,
+)

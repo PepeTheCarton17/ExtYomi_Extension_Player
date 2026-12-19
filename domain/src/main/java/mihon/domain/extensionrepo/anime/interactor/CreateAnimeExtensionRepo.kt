@@ -23,7 +23,7 @@ class CreateAnimeExtensionRepo(
         val baseUrl = ExtensionRepoUrl.normalize(validatedUrl)
         if (baseUrl.isBlank()) return Result.InvalidUrl
 
-        return service.fetchRepoDetails(baseUrl)?.let { insert(it) } ?: Result.InvalidUrl
+        return service.fetchRepoDetails(baseUrl)?.let { insert(it) } ?: Result.FetchFailed
     }
 
     private suspend fun insert(repo: ExtensionRepo): Result {
@@ -67,6 +67,7 @@ class CreateAnimeExtensionRepo(
     sealed interface Result {
         data class DuplicateFingerprint(val oldRepo: ExtensionRepo, val newRepo: ExtensionRepo) : Result
         data object InvalidUrl : Result
+        data object FetchFailed : Result
         data object RepoAlreadyExists : Result
         data object Success : Result
         data object Error : Result

@@ -29,6 +29,7 @@ class AnimeExtensionReposScreenModel(
 
     private val _events: Channel<RepoEvent> = Channel(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()
+    private var pendingSourceUrl: String? = null
 
     init {
         screenModelScope.launchIO {
@@ -52,11 +53,14 @@ class AnimeExtensionReposScreenModel(
         screenModelScope.launchIO {
             when (val result = createExtensionRepo.await(baseUrl)) {
                 CreateAnimeExtensionRepo.Result.InvalidUrl -> _events.send(RepoEvent.InvalidUrl)
+                CreateAnimeExtensionRepo.Result.FetchFailed -> _events.send(RepoEvent.FetchFailed)
                 CreateAnimeExtensionRepo.Result.RepoAlreadyExists -> _events.send(RepoEvent.RepoAlreadyExists)
                 is CreateAnimeExtensionRepo.Result.DuplicateFingerprint -> {
+                    pendingSourceUrl = baseUrl.trim()
                     showDialog(RepoDialog.Conflict(result.oldRepo, result.newRepo))
                 }
                 CreateAnimeExtensionRepo.Result.Success -> {
+                    pendingSourceUrl = null
                     sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(baseUrl), baseUrl.trim())
                 }
                 else -> {}
@@ -72,8 +76,13 @@ class AnimeExtensionReposScreenModel(
      * @param newRepo The repo to insert
      */
     fun replaceRepo(newRepo: ExtensionRepo) {
+        val sourceUrl = pendingSourceUrl
+        pendingSourceUrl = null
         screenModelScope.launchIO {
             replaceExtensionRepo.await(newRepo)
+            if (sourceUrl != null) {
+                sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(newRepo.baseUrl), sourceUrl)
+            }
         }
     }
 
@@ -110,6 +119,7 @@ class AnimeExtensionReposScreenModel(
     }
 
     fun dismissDialog() {
+        pendingSourceUrl = null
         mutableState.update {
             when (it) {
                 RepoScreenState.Loading -> it

@@ -53,4 +53,5 @@ val migrations: List<Migration>
         NovelLibraryTabMigration(),
         NormalizeExtensionReposMigration(),
         SeparateNovelReposMigration(),
+        RemoveMullvadDohMigration(),
     )

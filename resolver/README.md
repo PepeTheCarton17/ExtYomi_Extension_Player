@@ -44,8 +44,10 @@ gallery-dl, Python or FFmpeg code; it only binds to this module's exported servi
 - `MSG_DOWNLOAD` (3) with the URL in `url` and an optional `ParcelFileDescriptor` in `fd`:
   downloads with yt-dlp + bundled FFmpeg (video+audio up to 720p, merged to MP4) into the module
   cache and copies the file into the descriptor; replies `{"status":"ok","ext":"mp4"}` or an
-  error. ExtYomi then imports the file into its own downloads cache. Without `fd` (older clients)
-  it keeps the legacy YTDLnis headless handoff.
+  error. For X/Twitter links that yt-dlp rejects (age-restricted/sensitive posts), it downloads
+  the direct video URL from the same public embed metadata used by resolve, and retries with
+  `twitter:api=syndication` if that metadata has no video. ExtYomi then imports the file into its
+  own downloads cache. Without `fd` (older clients) it keeps the legacy YTDLnis headless handoff.
 - Build the bundle with the six pure-Python packages (`gallery-dl`, `requests`, `urllib3`,
   `certifi`, `charset_normalizer`, `idna`) plus a `__main__.py` calling `gallery_dl.main()`.
   Compiled `.pyd`/`.exe` files are removed so the same zip works on Android.

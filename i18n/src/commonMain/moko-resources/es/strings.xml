@@ -520,6 +520,10 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_100_1">Repositorios: los repositorios de extensiones actuales vuelven a poder añadirse y actualizarse.</string>
+    <string name="changelog_0_3_100_2">Repositorios: cuando no se puede conectar con un repositorio se muestra un aviso más claro en lugar de indicar que la dirección no es correcta.</string>
+    <string name="changelog_0_3_100_3">Enlaces externos: las descargas de videos de Twitter vuelven a funcionar, también en publicaciones marcadas como sensibles.</string>
+    <string name="changelog_0_3_100_4">Ajustes avanzados: se quitó un proveedor de DNS que ya no funciona.</string>
     <string name="changelog_0_3_99_1">Carrusel: corregido el “No hay capítulos disponibles” que aparecía a veces, el deslizamiento atascado y el botón Reintentar que no hacía nada.</string>
     <string name="changelog_0_3_99_2">Carrusel: los favoritos ya solo se guardan en el perfil y no en la biblioteca normal; mantén pulsada una entrada del perfil para elegir categorías y añadirla a tu biblioteca.</string>
     <string name="changelog_0_3_99_3">Carrusel: los subtítulos ya no bloquean mantener pulsado para abrir las acciones rápidas, al acelerar manteniendo pulsado solo se ven los subtítulos y las descripciones largas muestran “Ver más”.</string>
@@ -1087,6 +1091,7 @@
     <string name="error_repo_exists">¡Este repositorio ya existe!</string>
     <string name="pref_library_update_smart_update">Actualizaciones inteligentes</string>
     <string name="invalid_repo_name">La dirección URL del repositorio no parece ser correcta</string>
+    <string name="error_repo_fetch_failed">No se pudo cargar el repositorio. Comprueba la dirección y tu conexión e inténtalo de nuevo.</string>
     <string name="action_add_repo_message">Añade más repositorios a Nekoyomi; la dirección URL tiene que terminar en «index.min.json».</string>
     <string name="delete_repo_confirmation">¿Seguro que quieres borrar el repositorio «%s»?</string>
     <string name="action_delete_repo">Borrar repositorio</string>

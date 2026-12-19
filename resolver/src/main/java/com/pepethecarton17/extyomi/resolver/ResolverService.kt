@@ -112,20 +112,40 @@ class ResolverService : Service() {
         try {
             YoutubeDL.getInstance().init(applicationContext)
             YtDlpMaintenance.ensureFresh(applicationContext)
-            val request = YoutubeDLRequest(url)
-            request.addOption("-f", "bv*+ba/b")
-            request.addOption("-S", "res:720")
-            request.addOption("--merge-output-format", "mp4")
-            request.addOption("--no-playlist")
-            request.addOption("--no-warnings")
-            request.addOption("--cookies", cookieFile.absolutePath)
-            request.addOption("-o", File(workDir, "video.%(ext)s").absolutePath)
-            YoutubeDL.getInstance().execute(request, "extyomi-dl-${System.nanoTime()}")
-            val media = workDir.listFiles()
-                ?.filter { it.isFile && it.name.startsWith("video.") && !it.name.endsWith(".part") }
-                ?.maxByOrNull { it.length() }
-            if (media == null || media.length() <= 0L) {
-                reply(replyTo, error("No se pudo descargar el video"))
+            var lastFailure: Throwable? = null
+            fun attempt(targetUrl: String, syndication: Boolean = false): File? {
+                val attemptDir = File(workDir, "attempt-${System.nanoTime()}").apply { mkdirs() }
+                return try {
+                    downloadWithYtDlp(targetUrl, cookieFile, attemptDir, syndication)
+                } catch (e: Throwable) {
+                    lastFailure = e
+                    Log.w(TAG, "download attempt failed for $targetUrl", e)
+                    null
+                }
+            }
+
+            var media = attempt(url)
+            if (media == null && isTwitterUrl(url)) {
+                // Sensitive/age-restricted X/Twitter posts reject yt-dlp's API, but their public
+                // embed metadata still points at the direct MP4, which downloads like any video.
+                val fallbackUrl = runCatching { fetchVxTwitter(url, null) }
+                    .onFailure { Log.w(TAG, "X/Twitter download metadata failed", it) }
+                    .getOrNull()
+                    ?.videoItems
+                    ?.firstNotNullOfOrNull { item ->
+                        item.optString("url").takeIf {
+                            it.startsWith("http://") || it.startsWith("https://")
+                        }
+                    }
+                if (fallbackUrl != null) {
+                    media = attempt(fallbackUrl)
+                }
+                if (media == null) {
+                    media = attempt(url, syndication = true)
+                }
+            }
+            if (media == null) {
+                reply(replyTo, error(lastFailure?.let { errorMessage(it) } ?: "No se pudo descargar el video"))
                 return
             }
             FileInputStream(media).use { input ->
@@ -149,6 +169,33 @@ class ResolverService : Service() {
             runCatching { pfd.close() }
             runCatching { workDir.deleteRecursively() }
         }
+    }
+
+    private fun downloadWithYtDlp(
+        targetUrl: String,
+        cookieFile: File,
+        outDir: File,
+        syndication: Boolean,
+    ): File {
+        val request = YoutubeDLRequest(targetUrl)
+        request.addOption("-f", "bv*+ba/b")
+        request.addOption("-S", "res:720")
+        request.addOption("--merge-output-format", "mp4")
+        request.addOption("--no-playlist")
+        request.addOption("--no-warnings")
+        request.addOption("--cookies", cookieFile.absolutePath)
+        if (syndication) {
+            request.addOption("--extractor-args", "twitter:api=syndication")
+        }
+        request.addOption("-o", File(outDir, "video.%(ext)s").absolutePath)
+        YoutubeDL.getInstance().execute(request, "extyomi-dl-${System.nanoTime()}")
+        val media = outDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("video.") && !it.name.endsWith(".part") }
+            ?.maxByOrNull { it.length() }
+        if (media == null || media.length() <= 0L) {
+            throw IllegalStateException("No se pudo descargar el video")
+        }
+        return media
     }
 
     /**
