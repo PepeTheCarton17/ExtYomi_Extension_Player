@@ -252,6 +252,21 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.3.101 - DNS sobre HTTPS personalizado (paridad Animetail)
+
+- Ajustes > Avanzado > Red: nueva opcion `Custom` / `Personalizado` en el selector DoH
+  (`PREF_DOH_CUSTOM = 14`), con campos para la URL DoH personalizada (`doh_custom_url`) y hosts de
+  arranque opcionales separados por comas (`doh_custom_bootstrap`), como en la nightly reciente
+  de Animetail.
+- La URL se valida al guardar (URL valida y esquema https; avisos `error_doh_custom_invalid` y
+  `error_doh_custom_must_use_https`) y cada host de arranque se valida con `InetAddress`
+  (`error_doh_custom_bootstrap_invalid`). Los campos solo se muestran cuando el proveedor es
+  Custom y recuerdan que hay que reiniciar la app.
+- `DohProviders.dohCustom()` construye `DnsOverHttps` con la URL indicada y los
+  `bootstrapDnsHosts` opcionales; `NetworkHelper` lo aplica cuando `PREF_DOH_CUSTOM` esta
+  seleccionado y cae al DNS del sistema si la URL falta o no es https valida.
+- App 0.3.101 / 185.
+
 ## 0.3.100 - Repositorios Mihon nuevos, DNS y descarga X/Twitter
 
 - Repositorios: el fallo "la direccion URL del repositorio no parece ser correcta" al anadir los

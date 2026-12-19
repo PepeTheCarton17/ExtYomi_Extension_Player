@@ -844,6 +844,13 @@
     <string name="label_network">Networking</string>
     <string name="pref_clear_cookies">Clear cookies</string>
     <string name="pref_dns_over_https">DNS over HTTPS (DoH)</string>
+    <string name="pref_doh_custom_url">Custom DoH URL</string>
+    <string name="pref_doh_custom_url_summary">Example: https://dns.example/dns-query</string>
+    <string name="error_doh_custom_invalid">Invalid DoH URL</string>
+    <string name="error_doh_custom_must_use_https">Custom DoH must use https</string>
+    <string name="pref_doh_custom_bootstrap">Custom DoH bootstrap hosts</string>
+    <string name="pref_doh_custom_bootstrap_summary">Comma-separated IPs (optional). Example: 1.1.1.1,8.8.8.8</string>
+    <string name="error_doh_custom_bootstrap_invalid">Invalid bootstrap host: %1$s</string>
     <string name="pref_user_agent_string">Default user agent string</string>
     <string name="error_user_agent_string_blank">User agent string can not be blank</string>
     <string name="error_user_agent_string_invalid">Invalid user agent string</string>
@@ -904,6 +911,7 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_101_1">Advanced settings: new custom DNS over HTTPS option lets you use your own server.</string>
     <string name="changelog_0_3_100_1">Repositories: current extension repositories can be added and updated again.</string>
     <string name="changelog_0_3_100_2">Repositories: when a repository cannot be reached, a clearer message is shown instead of saying the URL is invalid.</string>
     <string name="changelog_0_3_100_3">External links: video downloads from Twitter work again, including posts marked as sensitive.</string>

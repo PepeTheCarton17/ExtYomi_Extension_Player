@@ -48,6 +48,7 @@ import eu.kanade.tachiyomi.network.PREF_DOH_ADGUARD
 import eu.kanade.tachiyomi.network.PREF_DOH_ALIDNS
 import eu.kanade.tachiyomi.network.PREF_DOH_CLOUDFLARE
 import eu.kanade.tachiyomi.network.PREF_DOH_CONTROLD
+import eu.kanade.tachiyomi.network.PREF_DOH_CUSTOM
 import eu.kanade.tachiyomi.network.PREF_DOH_DNSPOD
 import eu.kanade.tachiyomi.network.PREF_DOH_GOOGLE
 import eu.kanade.tachiyomi.network.PREF_DOH_LIBREDNS
@@ -71,6 +72,7 @@ import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
@@ -84,6 +86,7 @@ import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.net.InetAddress
 
 object SettingsAdvancedScreen : SearchableSettings {
 
@@ -249,6 +252,12 @@ object SettingsAdvancedScreen : SearchableSettings {
 
         val userAgentPref = networkPreferences.defaultUserAgent()
         val userAgent by userAgentPref.collectAsState()
+        val dohProviderPref = networkPreferences.dohProvider()
+        val dohProvider by dohProviderPref.collectAsState()
+        val dohCustomUrlPref = networkPreferences.dohCustomUrl()
+        val dohCustomBootstrapPref = networkPreferences.dohCustomBootstrap()
+        val errorDohCustomBootstrapInvalid =
+            stringResource(MR.strings.error_doh_custom_bootstrap_invalid)
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.label_network),
@@ -281,7 +290,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                     },
                 ),
                 Preference.PreferenceItem.ListPreference(
-                    preference = networkPreferences.dohProvider(),
+                    preference = dohProviderPref,
                     entries = persistentMapOf(
                         -1 to stringResource(MR.strings.disabled),
                         PREF_DOH_CLOUDFLARE to "Cloudflare",
@@ -296,9 +305,53 @@ object SettingsAdvancedScreen : SearchableSettings {
                         PREF_DOH_NJALLA to "Njalla",
                         PREF_DOH_SHECAN to "Shecan",
                         PREF_DOH_LIBREDNS to "LibreDNS",
+                        PREF_DOH_CUSTOM to stringResource(AYMR.strings.single_action_custom),
                     ),
                     title = stringResource(MR.strings.pref_dns_over_https),
                     onValueChanged = {
+                        context.toast(MR.strings.requires_app_restart)
+                        true
+                    },
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = dohCustomUrlPref,
+                    title = stringResource(MR.strings.pref_doh_custom_url),
+                    subtitle = stringResource(MR.strings.pref_doh_custom_url_summary),
+                    enabled = dohProvider == PREF_DOH_CUSTOM,
+                    onValueChanged = {
+                        val value = it.trim()
+                        val parsed = value.toHttpUrlOrNull()
+                        if (parsed == null) {
+                            context.toast(MR.strings.error_doh_custom_invalid)
+                            return@EditTextPreference false
+                        }
+                        if (!parsed.scheme.equals("https", ignoreCase = true)) {
+                            context.toast(MR.strings.error_doh_custom_must_use_https)
+                            return@EditTextPreference false
+                        }
+                        context.toast(MR.strings.requires_app_restart)
+                        true
+                    },
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = dohCustomBootstrapPref,
+                    title = stringResource(MR.strings.pref_doh_custom_bootstrap),
+                    subtitle = stringResource(MR.strings.pref_doh_custom_bootstrap_summary),
+                    enabled = dohProvider == PREF_DOH_CUSTOM,
+                    onValueChanged = {
+                        val raw = it.trim()
+                        if (raw.isEmpty()) {
+                            context.toast(MR.strings.requires_app_restart)
+                            return@EditTextPreference true
+                        }
+                        val parts = raw.split(',').map { part -> part.trim() }.filter { part -> part.isNotEmpty() }
+                        for (part in parts) {
+                            val valid = runCatching { InetAddress.getByName(part) }.isSuccess
+                            if (!valid) {
+                                context.toast(errorDohCustomBootstrapInvalid.format(part))
+                                return@EditTextPreference false
+                            }
+                        }
                         context.toast(MR.strings.requires_app_restart)
                         true
                     },

@@ -520,6 +520,7 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_3_101_1">Ajustes avanzados: nueva opción de DNS sobre HTTPS personalizado para usar tu propio servidor.</string>
     <string name="changelog_0_3_100_1">Repositorios: los repositorios de extensiones actuales vuelven a poder añadirse y actualizarse.</string>
     <string name="changelog_0_3_100_2">Repositorios: cuando no se puede conectar con un repositorio se muestra un aviso más claro en lugar de indicar que la dirección no es correcta.</string>
     <string name="changelog_0_3_100_3">Enlaces externos: las descargas de videos de Twitter vuelven a funcionar, también en publicaciones marcadas como sensibles.</string>
@@ -632,6 +633,13 @@
     <string name="update_check_eol">Esta versión de Android ya no es compatible</string>
     <string name="clipboard_copy_error">No se pudo copiar al portapapeles</string>
     <string name="pref_dns_over_https">DNS sobre HTTPS (DoH)</string>
+    <string name="pref_doh_custom_url">URL DoH personalizada</string>
+    <string name="pref_doh_custom_url_summary">Ejemplo: https://dns.example/dns-query</string>
+    <string name="error_doh_custom_invalid">URL de DoH no válida</string>
+    <string name="error_doh_custom_must_use_https">El DoH personalizado debe usar https</string>
+    <string name="pref_doh_custom_bootstrap">Servidores de arranque DoH</string>
+    <string name="pref_doh_custom_bootstrap_summary">IPs separadas por comas (opcional). Ejemplo: 1.1.1.1,8.8.8.8</string>
+    <string name="error_doh_custom_bootstrap_invalid">Servidor de arranque no válido: %1$s</string>
     <string name="pref_download_new_categories_details">Los elementos de las categorías excluidas no se descargarán, aunque sí estén en alguna categoría con descargas.</string>
     <string name="pref_category_auto_download">Descarga automática</string>
     <string name="rotation_landscape">En horizontal</string>

@@ -5,9 +5,11 @@ import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import okhttp3.Cache
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import java.io.File
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class NetworkHelper(
@@ -52,6 +54,18 @@ class NetworkHelper(
             PREF_DOH_NJALLA -> builder.dohNajalla()
             PREF_DOH_SHECAN -> builder.dohShecan()
             PREF_DOH_LIBREDNS -> builder.dohLibreDNS()
+            PREF_DOH_CUSTOM -> {
+                val custom = preferences.dohCustomUrl().get().trim()
+                val parsed = custom.toHttpUrlOrNull()
+                if (parsed != null && parsed.scheme.equals("https", ignoreCase = true)) {
+                    val bootstrapHosts = preferences.dohCustomBootstrap().get()
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .mapNotNull { host -> runCatching { InetAddress.getByName(host) }.getOrNull() }
+                    builder.dohCustom(custom, bootstrapHosts)
+                }
+            }
             else -> builder
         }
     }
