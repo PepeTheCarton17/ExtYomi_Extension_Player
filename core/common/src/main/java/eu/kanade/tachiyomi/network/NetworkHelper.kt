@@ -64,6 +64,8 @@ class NetworkHelper(
                         .filter { it.isNotEmpty() }
                         .mapNotNull { host -> runCatching { InetAddress.getByName(host) }.getOrNull() }
                     builder.dohCustom(custom, bootstrapHosts)
+                } else {
+                    builder
                 }
             }
             else -> builder
