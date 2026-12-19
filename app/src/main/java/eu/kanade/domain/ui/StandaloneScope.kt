@@ -131,11 +131,11 @@ object StandaloneScope {
 
     private fun hasReadWriteAccess(context: Context, uri: Uri): Boolean {
         val resolver = context.contentResolver
-        val read = resolver.checkCallingOrSelfUriPermission(
+        val read = context.checkCallingOrSelfUriPermission(
             uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION,
         ) == PackageManager.PERMISSION_GRANTED
-        val write = resolver.checkCallingOrSelfUriPermission(
+        val write = context.checkCallingOrSelfUriPermission(
             uri,
             Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
         ) == PackageManager.PERMISSION_GRANTED
