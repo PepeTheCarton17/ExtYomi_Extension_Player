@@ -119,6 +119,7 @@ import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.ui.player.utils.AniSkipApi
 import eu.kanade.tachiyomi.ui.player.utils.ChapterSkipMode
 import eu.kanade.tachiyomi.ui.player.utils.ChapterSkipPlanner
+import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
 import eu.kanade.tachiyomi.ui.player.utils.EpisodeProgressSaver
 import eu.kanade.tachiyomi.ui.player.utils.PlaybackEarlyEndDetector
@@ -279,7 +280,6 @@ class PlayerViewModel @JvmOverloads constructor(
 
     // Guards the watch counter so an episode is counted at most once per time it's opened.
     private var countedEpisodeId: Long? = null
-    private var aniSkipFetchedEpisodeId: Long? = null
 
     private val _currentAnime = MutableStateFlow<Anime?>(null)
     val currentAnime = _currentAnime.asStateFlow()
@@ -345,6 +345,13 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private val _chapters = MutableStateFlow<List<IndexedSegment>>(emptyList())
     val chapters = _chapters.asStateFlow()
+    // Chapters are rebuilt from layers so a late mpv chapter-list event, a new quality or a
+    // failed/slow AniSkip request can never leave stale timestamps from another video behind.
+    private var playerChapters: List<IndexedSegment> = emptyList()
+    private var sourceStamps: List<TimeStamp> = emptyList()
+    private var downloadStamps: List<TimeStamp> = emptyList()
+    private var aniSkipStamps: List<TimeStamp> = emptyList()
+    private var chapterDurationSeconds: Int? = null
     private val _currentChapter = MutableStateFlow<IndexedSegment?>(null)
     val currentChapter = _currentChapter.asStateFlow()
     private val _skipIntroText = MutableStateFlow<String?>(null)
@@ -867,10 +874,10 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun loadChapters() {
         val chapters = mutableListOf<IndexedSegment>()
-        val count = MPVLib.getPropertyInt("chapter-list/count")!!
+        val count = MPVLib.getPropertyInt("chapter-list/count") ?: 0
         for (i in 0 until count) {
-            val title = MPVLib.getPropertyString("chapter-list/$i/title")
-            val time = MPVLib.getPropertyInt("chapter-list/$i/time")!!
+            val title = MPVLib.getPropertyString("chapter-list/$i/title").orEmpty()
+            val time = MPVLib.getPropertyInt("chapter-list/$i/time") ?: continue
             chapters.add(
                 IndexedSegment(
                     name = title,
@@ -879,11 +886,46 @@ class PlayerViewModel @JvmOverloads constructor(
                 ),
             )
         }
-        updateChapters(chapters.sortedBy { it.start })
+        playerChapters = chapters.sortedBy { it.start }
+        rebuildChapters()
     }
 
-    fun updateChapters(chapters: List<IndexedSegment>) {
-        _chapters.update { _ -> chapters }
+    fun setSourceTimestamps(stamps: List<TimeStamp>, durationSeconds: Int? = null) {
+        sourceStamps = stamps
+        rebuildChapters(durationSeconds)
+    }
+
+    fun setDownloadTimestamps(stamps: List<TimeStamp>, durationSeconds: Int? = null) {
+        downloadStamps = stamps
+        rebuildChapters(durationSeconds)
+    }
+
+    fun setAniSkipTimestamps(stamps: List<TimeStamp>, durationSeconds: Int? = null) {
+        aniSkipStamps = stamps
+        rebuildChapters(durationSeconds)
+    }
+
+    /** Drops every chapter layer from the previous video as soon as a new file is handed to mpv. */
+    fun resetChaptersForFile() {
+        playerChapters = emptyList()
+        sourceStamps = emptyList()
+        downloadStamps = emptyList()
+        aniSkipStamps = emptyList()
+        chapterDurationSeconds = null
+        _currentChapter.update { _ -> null }
+        _chapters.update { _ -> emptyList() }
+    }
+
+    private fun rebuildChapters(durationSeconds: Int? = null) {
+        if (durationSeconds != null && durationSeconds > 0) {
+            chapterDurationSeconds = durationSeconds
+        }
+        val mediaDuration = chapterDurationSeconds ?: duration.value.takeIf { it > 0f }?.toInt()
+        var merged = playerChapters
+        merged = ChapterUtils.mergeChapters(merged, sourceStamps, mediaDuration)
+        merged = ChapterUtils.mergeChapters(merged, downloadStamps, mediaDuration)
+        merged = ChapterUtils.mergeChapters(merged, aniSkipStamps, mediaDuration)
+        _chapters.update { _ -> merged }
     }
 
     fun selectChapter(index: Int) {
@@ -1156,10 +1198,12 @@ class PlayerViewModel @JvmOverloads constructor(
         // Before mpv gets the file, so its first playback restart is never missed
         stallDetector.start()
         earlyEndDetector.start()
-        // A new file starts with a clean skip planner: positions/chapters from the previous video
-        // must not mark chapters of this one as already handled.
+        // A new file starts with a clean skip planner and chapter layers: positions/chapters from
+        // the previous video must not mark chapters of this one as already handled or linger in
+        // the seek bar.
         chapterSkipPlanner.reset()
         _skipIntroText.update { null }
+        resetChaptersForFile()
         failedPlaybackId.set(-1)
         duration.update { 0f }
         ++playbackId
@@ -3364,8 +3408,6 @@ class PlayerViewModel @JvmOverloads constructor(
     suspend fun aniSkipResponse(playerDuration: Int?): List<TimeStamp>? {
         val anime = currentAnime.value ?: return null
         val episode = currentEpisode.value ?: return null
-        val episodeId = episode.id ?: return null
-        if (aniSkipFetchedEpisodeId == episodeId) return null
         val duration = playerDuration?.takeIf { it > 0 } ?: return null
         val episodeNumber = resolveEpisodeNumber(episode)?.takeIf { it > 0 } ?: return null
 
@@ -3394,7 +3436,6 @@ class PlayerViewModel @JvmOverloads constructor(
                     logcat { "AniSkip: no tracks for anime ${anime.id}; title lookup malId=$malId" }
                 }
             }
-            if (stamps != null) aniSkipFetchedEpisodeId = episodeId
             stamps
         }
     }
@@ -3421,7 +3462,6 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun resetChapterSkipState() {
         chapterSkipPlanner.reset()
-        aniSkipFetchedEpisodeId = null
         _skipIntroText.update { null }
     }
 

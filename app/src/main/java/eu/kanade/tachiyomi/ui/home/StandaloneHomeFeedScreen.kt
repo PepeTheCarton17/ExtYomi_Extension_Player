@@ -132,8 +132,12 @@ import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.activeNetworkState
 import eu.kanade.tachiyomi.util.system.networkStateFlow
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
@@ -1599,28 +1603,48 @@ internal fun HeroCarousel(
     }
 
     // Resolve the preview for the page being shown, and drop it as soon as previews are not allowed.
-    // The first resolution waits for the feed to finish refreshing so Home loads fast.
-    LaunchedEffect(pagerState.currentPage, previewAllowed, preview, requestTick) {
+    // Wait for the pager to settle so dragging through cards doesn't resolve/tear down previews
+    // for every page passed and auto-rotation doesn't cancel itself mid-animation.
+    val settledPage = pagerState.settledPage
+    val settledItemKey = items.getOrNull(settledPage)?.let(StandaloneFeedScreenModel::heroKey)
+    LaunchedEffect(settledPage, previewAllowed, preview, requestTick) {
         if (!previewAllowed) {
             onStopPreview()
         } else {
             // Start as soon as the hero exists. Waiting for the whole feed refresh made the first
             // preview several seconds slower than opening the same episode manually.
-            items.getOrNull(pagerState.currentPage)?.let(onRequestPreview)
+            items.getOrNull(settledPage)?.let(onRequestPreview)
         }
     }
 
     // The hero only rotates while its preview is actually playing, as asked.
-    val playing = loadedKey != null && !paused && !listScrolling
+    val playing = loadedKey != null && loadedKey == settledItemKey && !paused && !listScrolling
+    val currentPlaying by rememberUpdatedState(playing)
     val heroAutoScrollPreference = remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>().homeHeroAutoScroll() }
-    LaunchedEffect(autoScroll, rotationSeconds, playing, items.size) {
-        if (!autoScroll || !playing || items.size <= 1) return@LaunchedEffect
+    // Not keyed on the preview/playing state: changing the preview must not cancel a page
+    // animation already in progress (that made each rotation jump at the page change).
+    LaunchedEffect(autoScroll, rotationSeconds, items.size) {
+        if (!autoScroll || items.size <= 1) return@LaunchedEffect
+        val interval = rotationSeconds.coerceIn(30, 120) * 1_000L
         while (true) {
-            delay(rotationSeconds.coerceIn(30, 120) * 1_000L)
+            // Start counting only while the settled card's preview is playing.
+            snapshotFlow { currentPlaying }.first { it }
+            val stayedPlaying = withTimeoutOrNull(interval) {
+                snapshotFlow { currentPlaying }.first { !it }
+                false
+            } == null
+            if (!stayedPlaying) continue
             // Belt and suspenders: the switch can be turned off while this timer is already
             // sleeping, before the state recomposition cancels this effect.
             if (!autoScroll || !heroAutoScrollPreference.get()) break
-            pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+            val nextPage = (pagerState.settledPage + 1) % items.size
+            try {
+                pagerState.animateScrollToPage(nextPage)
+            } catch (e: CancellationException) {
+                // A manual drag cancels the animation; only leave the loop when the effect
+                // itself is being cancelled.
+                if (!isActive) throw e
+            }
         }
     }
 
@@ -1649,8 +1673,8 @@ internal fun HeroCarousel(
         ) { page ->
             val item = items[page]
             val itemKey = StandaloneFeedScreenModel.heroKey(item)
-            val isPreviewPage = page == pagerState.currentPage && preview?.key == itemKey
-            val canPreparePreview = page == pagerState.currentPage &&
+            val isPreviewPage = page == settledPage && preview?.key == itemKey
+            val canPreparePreview = page == settledPage &&
                 previewAllowed &&
                 (item.isAnime || item.sourceKind == StandaloneFeedScreenModel.KIND_ANIME)
             val activePreview = preview?.takeIf { it.key == itemKey }

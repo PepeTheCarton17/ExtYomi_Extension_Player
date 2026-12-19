@@ -5,7 +5,6 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionUpdateNotifier
 import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
-import eu.kanade.tachiyomi.extension.anime.model.AnimeLoadResult
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionLoader
 import eu.kanade.tachiyomi.extension.api.ExtensionIndexPbDto
 import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
@@ -181,36 +180,15 @@ internal class AnimeExtensionApi {
         // Update extension repo details
         updateExtensionRepo.awaitAll()
 
-        val extensions = if (fromAvailableExtensionList) {
-            animeExtensionManager.availableExtensionsFlow.value
-        } else {
-            findExtensions().also { lastExtCheck.set(Instant.now().toEpochMilli()) }
-        }
+        // Use the extension manager's canonical selection (which prefers the repository whose
+        // signing key matches the installed APK) so the badge, the Anime extensions list and the
+        // notified updates can't disagree. The old check picked the highest version across every
+        // repository and wrote its own counter, which left a false "updates pending" badge when
+        // another repository listed a higher version signed with a different key.
+        animeExtensionManager.findAvailableExtensions(showErrorToast = false)
+        lastExtCheck.set(Instant.now().toEpochMilli())
 
-        val installedExtensions = AnimeExtensionLoader.loadExtensions(context)
-            .filterIsInstance<AnimeLoadResult.Success>()
-            .map { it.extension }
-
-        val extensionsByPkg = extensions.groupBy { it.pkgName }.mapValues { (_, candidates) ->
-            candidates.maxWithOrNull(
-                compareBy<AnimeExtension.Available>({ it.versionCode }, { it.libVersion }, { it.versionName }),
-            )!!
-        }
-        val extensionsWithUpdate = mutableListOf<AnimeExtension.Installed>()
-        for (installedExt in installedExtensions) {
-            val pkgName = installedExt.pkgName
-            val availableExt = extensionsByPkg[pkgName] ?: continue
-
-            val hasUpdate = availableExt.versionCode > installedExt.versionCode ||
-                (
-                    availableExt.versionCode == installedExt.versionCode &&
-                        availableExt.libVersion > installedExt.libVersion
-                    )
-            if (hasUpdate) {
-                extensionsWithUpdate.add(installedExt)
-            }
-        }
-
+        val extensionsWithUpdate = animeExtensionManager.installedExtensionsWithUpdate()
         sourcePreferences.animeExtensionUpdatesCount().set(extensionsWithUpdate.size)
         if (extensionsWithUpdate.isNotEmpty()) {
             ExtensionUpdateNotifier(context).promptUpdates(

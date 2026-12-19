@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
 import eu.kanade.tachiyomi.extension.api.extensionLanguage
 import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
 import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
-import eu.kanade.tachiyomi.extension.manga.model.MangaLoadResult
 import eu.kanade.tachiyomi.extension.manga.util.MangaExtensionLoader
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -214,30 +213,12 @@ internal class MangaExtensionApi {
         // Update extension repo details
         updateExtensionRepo.awaitAll()
 
-        val extensions = if (fromAvailableExtensionList) {
-            extensionManager.availableExtensionsFlow.value
-        } else {
-            findExtensions().also { lastExtCheck.set(Instant.now().toEpochMilli()) }
-        }
+        // Use the extension manager's own refresh so the stored flags, the badge counter and the
+        // notified list all refer to the same installed/repository snapshot.
+        extensionManager.findAvailableExtensions(showErrorToast = false)
+        lastExtCheck.set(Instant.now().toEpochMilli())
 
-        val installedExtensions = MangaExtensionLoader.loadMangaExtensions(context)
-            .filterIsInstance<MangaLoadResult.Success>()
-            .map { it.extension }
-
-        val extensionsWithUpdate = mutableListOf<MangaExtension.Installed>()
-        for (installedExt in installedExtensions) {
-            val pkgName = installedExt.pkgName
-            val availableExt = extensions.find { it.pkgName == pkgName } ?: continue
-            val hasUpdate = availableExt.versionCode > installedExt.versionCode ||
-                (
-                    availableExt.versionCode == installedExt.versionCode &&
-                        availableExt.libVersion > installedExt.libVersion
-                    )
-            if (hasUpdate) {
-                extensionsWithUpdate.add(installedExt)
-            }
-        }
-
+        val extensionsWithUpdate = extensionManager.installedExtensionsWithUpdate()
         sourcePreferences.mangaExtensionUpdatesCount().set(extensionsWithUpdate.size)
         if (extensionsWithUpdate.isNotEmpty()) {
             ExtensionUpdateNotifier(context).promptUpdates(extensionsWithUpdate.map { it.name })

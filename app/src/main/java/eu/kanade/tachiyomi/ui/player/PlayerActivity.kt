@@ -91,7 +91,6 @@ import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
-import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
 import eu.kanade.tachiyomi.ui.player.utils.DownloadSegmentStamps
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
@@ -102,6 +101,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
@@ -148,6 +148,17 @@ class PlayerActivity : BaseActivity() {
 
     @Volatile
     private var currentPlaybackId = 0
+
+    // Async work tied to the file currently handed to mpv. Cancelled as soon as another file is
+    // handed over so a slow quality/AniSkip response can never merge stale chapters afterwards.
+    @Volatile
+    private var fileLoadedJob: Job? = null
+    @Volatile
+    private var aniSkipJob: Job? = null
+    @Volatile
+    private var chaptersReadyPlaybackId = -1
+    @Volatile
+    private var aniSkipRequestedPlaybackId = -1
 
     /** Server an extension started for the video currently playing, stopped on the next video. */
     private var httpServer: HttpServer? = null
@@ -946,7 +957,15 @@ class PlayerActivity : BaseActivity() {
             "volume" -> viewModel.setMPVVolume(value.toInt())
             "volume-max" -> viewModel.volumeBoostCap = value.toInt() - 100
             // "chapter" -> viewModel.updateChapter(value)
-            "duration" -> viewModel.duration.update { value.toFloat() }
+            "duration" -> {
+                viewModel.duration.update { value.toFloat() }
+                // A late duration may be what lets a chapter skip decide its end (and it also
+                // makes the skip planner evaluate the current position again).
+                viewModel.setChapter(viewModel.pos.value)
+                if (currentPlaybackId == chaptersReadyPlaybackId) {
+                    requestAniSkip(currentPlaybackId, value.toInt())
+                }
+            }
             "user-data/current-anime/intro-length" -> viewModel.setAnimeSkipIntroLength(value)
         }
     }
@@ -1034,7 +1053,9 @@ class PlayerActivity : BaseActivity() {
         if (player.isExiting) return
         when (eventId) {
             MPVLib.mpvEventId.MPV_EVENT_FILE_LOADED -> {
-                viewModel.viewModelScope.launchIO { fileLoaded() }
+                val playbackId = currentPlaybackId
+                fileLoadedJob?.cancel()
+                fileLoadedJob = viewModel.viewModelScope.launchIO { fileLoaded(playbackId) }
             }
             MPVLib.mpvEventId.MPV_EVENT_SEEK -> viewModel.isLoading.update { true }
             MPVLib.mpvEventId.MPV_EVENT_PLAYBACK_RESTART -> {
@@ -1393,6 +1414,16 @@ class PlayerActivity : BaseActivity() {
         if (player.isExiting) return
         if (video == null) return
 
+        // The previous file's pending setup/AniSkip work must not touch the new video.
+        synchronized(this) {
+            fileLoadedJob?.cancel()
+            fileLoadedJob = null
+            aniSkipJob?.cancel()
+            aniSkipJob = null
+            chaptersReadyPlaybackId = -1
+            aniSkipRequestedPlaybackId = -1
+        }
+
         // The server of the previous extension video is no longer needed.
         httpServer?.stop()
         httpServer = null
@@ -1654,49 +1685,78 @@ class PlayerActivity : BaseActivity() {
     // at void eu.kanade.tachiyomi.ui.player.PlayerActivity.fileLoaded() (PlayerActivity.kt:1874)
     // at void eu.kanade.tachiyomi.ui.player.PlayerActivity.event(int) (PlayerActivity.kt:1566)
     // at void is.xyz.mpv.MPVLib.event(int) (MPVLib.java:86)
-    private suspend fun fileLoaded() {
-        if (player.isExiting) return
+    private suspend fun fileLoaded(playbackId: Int) {
+        if (player.isExiting || playbackId != currentPlaybackId) return
         viewModel.resetChapterSkipState()
+        // Start the new file with no chapters from the previous video, then read the chapters
+        // mpv embedded in this file. Source timestamps, download segments and AniSkip are added as
+        // separate layers so a late chapter-list event can't wipe them and a new quality can't
+        // inherit old timings.
+        viewModel.resetChaptersForFile()
+        viewModel.loadChapters()
         setMpvOptions()
         setMpvMediaTitle()
         setupPlayerOrientation()
-        setupChapters()
+        if (player.isExiting || playbackId != currentPlaybackId) return
+        setupChapters(playbackId)
         // A downloaded file has none of the source's timestamps; use the ones saved at download
-        setupDownloadSegments()
+        setupDownloadSegments(playbackId)
+        if (player.isExiting || playbackId != currentPlaybackId) return
         setupTracks()
+        chaptersReadyPlaybackId = playbackId
+        if (!canRequestAniSkip(playbackId)) return
 
         // aniSkip stuff. mpv reports the duration a moment after FILE_LOADED, so querying here
         // with a null/zero duration used to return no stamps and leave the skip button missing.
+        var duration = player.duration?.takeIf { it > 0 }
+        val deadline = System.currentTimeMillis() + ANISKIP_DURATION_TIMEOUT_MS
+        while (duration == null && System.currentTimeMillis() < deadline) {
+            if (player.isExiting || playbackId != currentPlaybackId) return
+            if (aniSkipRequestedPlaybackId == playbackId) break
+            delay(250)
+            duration = player.duration?.takeIf { it > 0 }
+        }
+        if (duration != null) {
+            requestAniSkip(playbackId, duration)
+        }
+    }
+
+    private fun canRequestAniSkip(playbackId: Int): Boolean {
+        if (player.isExiting || playbackId != currentPlaybackId) return false
+        if (playbackId != chaptersReadyPlaybackId) return false
+        if (aniSkipRequestedPlaybackId == playbackId) return false
+        if (!viewModel.introSkipEnabled || viewModel.isCarouselMode.value) return false
+        if (!playerPreferences.aniSkipEnabled().get()) return false
         if (
-            viewModel.introSkipEnabled &&
-            !viewModel.isCarouselMode.value &&
-            playerPreferences.aniSkipEnabled().get() &&
-            !(
-                playerPreferences.disableAniSkipOnChapters().get() &&
-                    viewModel.chapters.value.any { it.chapterType != ChapterType.Other }
-                )
+            playerPreferences.disableAniSkipOnChapters().get() &&
+            viewModel.chapters.value.any { it.chapterType != ChapterType.Other }
         ) {
-            val episodeId = viewModel.currentEpisode.value?.id
-            var duration = player.duration
-            val deadline = System.currentTimeMillis() + ANISKIP_DURATION_TIMEOUT_MS
-            while ((duration == null || duration <= 0) && System.currentTimeMillis() < deadline) {
-                delay(250)
-                duration = player.duration
+            return false
+        }
+        return viewModel.currentEpisode.value?.id != null
+    }
+
+    /**
+     * Fetches AniSkip once for [playbackId] and merges the result only if that same file is still
+     * the one handed to mpv. Triggered by file setup and again if the duration arrives later.
+     */
+    @Synchronized
+    private fun requestAniSkip(playbackId: Int, duration: Int) {
+        if (duration <= 0 || !canRequestAniSkip(playbackId)) return
+        val episodeId = viewModel.currentEpisode.value?.id ?: return
+        aniSkipRequestedPlaybackId = playbackId
+        aniSkipJob?.cancel()
+        aniSkipJob = viewModel.viewModelScope.launchIO {
+            val stamps = runCatching { viewModel.aniSkipResponse(duration) }.getOrNull() ?: return@launchIO
+            if (player.isExiting || playbackId != currentPlaybackId) return@launchIO
+            if (viewModel.currentEpisode.value?.id != episodeId) return@launchIO
+            val localized = stamps.map { stamp ->
+                val name = stamp.type.getStringRes()?.let(::stringResource) ?: stamp.name
+                if (name == stamp.name) stamp else stamp.copy(name = name)
             }
-            if (duration != null && duration > 0) {
-                viewModel.aniSkipResponse(duration)?.let { stamps ->
-                    if (player.isExiting || viewModel.currentEpisode.value?.id != episodeId) return@let
-                    viewModel.updateChapters(
-                        ChapterUtils.mergeChapters(
-                            currentChapters = viewModel.chapters.value,
-                            stamps = stamps,
-                            duration = duration,
-                        ),
-                    )
-                    viewModel.resetChapterSkipState()
-                    viewModel.setChapter(player.timePos?.toFloat() ?: viewModel.pos.value)
-                }
-            }
+            viewModel.setAniSkipTimestamps(localized, duration)
+            viewModel.resetChapterSkipState()
+            viewModel.setChapter(player.timePos?.toFloat() ?: viewModel.pos.value)
         }
     }
 
@@ -1774,8 +1834,8 @@ class PlayerActivity : BaseActivity() {
         viewModel.isLoadingTracks.update { _ -> false }
     }
 
-    private fun setupChapters() {
-        if (player.isExiting) return
+    private fun setupChapters(playbackId: Int) {
+        if (player.isExiting || playbackId != currentPlaybackId) return
 
         val timestamps = viewModel.currentVideo.value?.timestamps?.takeIf { it.isNotEmpty() }
             ?.map { timestamp ->
@@ -1789,19 +1849,13 @@ class PlayerActivity : BaseActivity() {
             }
             ?: return
 
-        viewModel.updateChapters(
-            ChapterUtils.mergeChapters(
-                currentChapters = viewModel.chapters.value,
-                stamps = timestamps,
-                duration = player.duration,
-            ),
-        )
+        viewModel.setSourceTimestamps(timestamps, player.duration)
         viewModel.setChapter(viewModel.pos.value)
     }
 
     /** Adds the openings/endings stored for a downloaded file that the video has none of yet. */
-    private suspend fun setupDownloadSegments() {
-        if (player.isExiting) return
+    private suspend fun setupDownloadSegments(playbackId: Int) {
+        if (player.isExiting || playbackId != currentPlaybackId) return
         val video = viewModel.currentVideo.value ?: return
         val episodeId = viewModel.currentEpisode.value?.id ?: return
         val existingTypes = video.timestamps.map { it.type }.toSet() + viewModel.chapters.value.map { it.chapterType }
@@ -1812,18 +1866,13 @@ class PlayerActivity : BaseActivity() {
         // The player may have closed or moved on to another video while the segments were read
         if (
             player.isExiting ||
+            playbackId != currentPlaybackId ||
             viewModel.currentEpisode.value?.id != episodeId ||
             viewModel.currentVideo.value != video
         ) {
             return
         }
-        viewModel.updateChapters(
-            ChapterUtils.mergeChapters(
-                currentChapters = viewModel.chapters.value,
-                stamps = stamps,
-                duration = player.duration,
-            ),
-        )
+        viewModel.setDownloadTimestamps(stamps, player.duration)
         viewModel.setChapter(viewModel.pos.value)
     }
 

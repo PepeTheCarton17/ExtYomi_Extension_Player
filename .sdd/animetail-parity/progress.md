@@ -252,6 +252,34 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.4 - Autoscroll fluido, aviso de actualizaciones y AniSkip por calidad
+
+- Lector e Inicio: `WebtoonViewer` y `TextViewer` usan `Dispatchers.Main.immediate` en el scope del
+  autoscroll, asi que `AutoScrollFrameClock` reanuda el bucle dentro del callback de
+  `Choreographer` en el mismo frame en lugar de rebotar por un mensaje del Handler (que anadia
+  stutter visible). El hero de Inicio ya no reinicia/cancela la rotacion cuando cambia la vista
+  previa: el efecto de autoavance no depende de `playing`/`preview` y la resolucion de previews usa
+  `pagerState.settledPage`, de modo que la animacion de cambio de pagina termina completa y el
+  video no se destruye a mitad del deslizamiento.
+- Extensiones: el badge de Anime se calcula con la misma lista filtrada que muestra la pantalla
+  (como Manga/Novelas) y ya no lee el contador compartido `animeext_updates_count`. El chequeo de
+  inicio (`AnimeExtensionApi.checkForUpdates` y `MangaExtensionApi.checkForUpdates`) delega en
+  `findAvailableExtensions()` del manager y usa sus flags `hasUpdate`/`installedExtensionsWithUpdate()`,
+  con la seleccion canonica por firma de repositorio. Antes elegia la version mas alta de cualquier
+  repo y escribia su propio contador, dejando un badge falso que desaparecia al abrir Extensiones.
+- Reproductor / AniSkip: los capitulos se reconstruyen por capas (mpv, timestamps de la fuente,
+  segmentos descargados y AniSkip). `onVideoHandedToPlayer()` y `fileLoaded()` limpian las capas del
+  video anterior y vuelven a leer los capitulos del archivo actual; un evento tardio `chapter-list`
+  reconstruye sin borrar los stamps tipados. `fileLoaded` es un unico job cancelable con guardas por
+  `playbackId` y la peticion AniSkip se guarda por `playbackId`, se cancela al cambiar de calidad y
+  tambien se dispara cuando `duration` llega tarde. Asi una respuesta lenta de una calidad anterior
+  no mezcla tiempos en la nueva ni deja capitulos huerfanos.
+- `ChapterSkipPlanner`: AutoSkip/countdown ya no marcan un capitulo como procesado si no se pudo
+  calcular el final (p. ej. duracion 0); se reintenta al conocer la duracion. El observer `duration`
+  reevalua `setChapter` en la posicion actual.
+- Tests: `ChapterSkipPlannerTest` cubre el reintento de AutoSkip cuando la duracion llega despues.
+- App 0.4.4 / 189.
+
 ## 0.4.3 - Instalacion de extensiones, URL Module visible, novelas restauradas y flecha unificada
 
 - Instalar extensiones desde repos fallaba con `Downloaded APK package 'X' does not match X-...`:

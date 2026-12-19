@@ -9,7 +9,9 @@ import kotlin.coroutines.resume
  * VSync, so scrolling no longer drifts the way it did with `delay(16)`. The returned delta time also
  * keeps the configured dp/s constant on 60/90/120 Hz screens.
  *
- * Must be used from the main thread (both viewers run their scroll job on [kotlinx.coroutines.MainScope]).
+ * Must be used from the main thread with [kotlinx.coroutines.Dispatchers.Main.immediate]: the
+ * coroutine then resumes inline inside the frame callback (instead of being posted through a
+ * Handler message for the next frame, which added visible stutter to the scroll).
  */
 class AutoScrollFrameClock {
 

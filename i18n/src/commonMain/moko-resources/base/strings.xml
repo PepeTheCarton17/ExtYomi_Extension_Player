@@ -911,6 +911,10 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_4_1">Reader and Home: automatic scrolling is smoother and no longer stutters at page changes.</string>
+    <string name="changelog_0_4_4_2">Extensions: the pending updates badge now matches the updates shown in the Anime and Manga extension lists.</string>
+    <string name="changelog_0_4_4_3">Player: AniSkip loads reliably when switching video quality and skips openings and endings as configured.</string>
+    <string name="changelog_0_4_4_4">Player: opening and ending marks from a previous video no longer carry over to another quality or episode.</string>
     <string name="changelog_0_4_3_1">Extensions: installing extensions from repositories works again.</string>
     <string name="changelog_0_4_3_2">External links: the resolver module appears in the extensions list again so it can be installed.</string>
     <string name="changelog_0_4_3_3">Library: restored novels stay in the Novels section from the first load.</string>

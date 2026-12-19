@@ -91,6 +91,19 @@ class ChapterSkipPlannerTest {
     }
 
     @Test
+    fun `auto skip retries when the duration is reported after the opening starts`() {
+        val planner = ChapterSkipPlanner()
+
+        // Without a duration the end of an opening with no following chapter is unknown.
+        val early = planner.onPosition(1L, 10f, 0f, listOf(opening), settings())
+        assertTrue(early is ChapterSkipPlanner.Action.ShowSkipButton)
+
+        // Once the duration exists the same opening is skipped instead of staying a button.
+        val action = planner.onPosition(1L, 11f, 1_440f, listOf(opening), settings())
+        assertTrue(action is ChapterSkipPlanner.Action.EndOfEpisode)
+    }
+
+    @Test
     fun `the skip button still skips an opening after its chapter list changes`() {
         val planner = ChapterSkipPlanner()
         val openingEnd = ChapterSkipPlanner.Chapter(90f, ChapterType.Other, "")

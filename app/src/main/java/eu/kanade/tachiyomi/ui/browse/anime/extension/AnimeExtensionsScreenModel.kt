@@ -7,7 +7,6 @@ import cafe.adriel.voyager.core.model.screenModelScope
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.anime.interactor.GetAnimeExtensionsByType
-import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.extension.InstallStep
@@ -38,7 +37,6 @@ import uy.kohesive.injekt.api.get
 import kotlin.time.Duration.Companion.seconds
 
 class AnimeExtensionsScreenModel(
-    preferences: SourcePreferences = Injekt.get(),
     basePreferences: BasePreferences = Injekt.get(),
     private val extensionManager: AnimeExtensionManager = Injekt.get(),
     private val getExtensions: GetAnimeExtensionsByType = Injekt.get(),
@@ -148,22 +146,22 @@ class AnimeExtensionsScreenModel(
                     itemsGroups.putAll(languagesWithExtensions)
                 }
 
-                itemsGroups
+                // The tab badge follows the same filtered list the screen shows (like the manga
+                // and novel tabs) instead of the shared counter, which can include updates the
+                // list hides or a stale startup check.
+                itemsGroups to _updates.size
             }
-                .collectLatest {
+                .collectLatest { (groups, updateCount) ->
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
-                            items = it,
+                            items = groups,
+                            updates = updateCount,
                         )
                     }
                 }
         }
         screenModelScope.launchIO { findAvailableExtensions() }
-
-        preferences.animeExtensionUpdatesCount().changes()
-            .onEach { mutableState.update { state -> state.copy(updates = it) } }
-            .launchIn(screenModelScope)
 
         basePreferences.extensionInstaller().changes()
             .onEach { mutableState.update { state -> state.copy(installer = it) } }

@@ -29,8 +29,9 @@ import eu.kanade.tachiyomi.util.system.isNightMode
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -63,7 +64,8 @@ class TextViewer(private val activity: ReaderActivity) : Viewer {
 
     private val fontStore = NovelFontStore(activity.applicationContext)
 
-    private val scope = MainScope()
+    // Immediate main dispatcher so the auto-scroll loop resumes inline inside the frame callback.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val adapter = TextViewerAdapter(readerPreferences.novelTextScale().get(), currentStyle())
 

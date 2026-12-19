@@ -155,15 +155,18 @@ class MangaExtensionManager(
 
     /**
      * Finds the available extensions in the [api] and updates [availableExtensionsMapFlow].
+     * Returns the available list so callers can reuse the same snapshot the update flags used.
      */
-    suspend fun findAvailableExtensions() {
+    suspend fun findAvailableExtensions(showErrorToast: Boolean = true): List<MangaExtension.Available> {
         reloadInstalledExtensions()
 
         val extensions: List<MangaExtension.Available> = try {
             api.findExtensions()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            withUIContext { context.toast(MR.strings.extension_api_error) }
+            if (showErrorToast) {
+                withUIContext { context.toast(MR.strings.extension_api_error) }
+            }
             emptyList()
         }
 
@@ -172,7 +175,12 @@ class MangaExtensionManager(
         availableExtensionsMapFlow.value = extensions.associateBy { it.storageKey() }
         updatedInstalledExtensionsStatuses(extensions)
         setupAvailableExtensionsSourcesDataMap(extensions)
+        return extensions
     }
+
+    /** Installed manga/novel extensions the latest check flagged as having an update. */
+    fun installedExtensionsWithUpdate(): List<MangaExtension.Installed> =
+        installedExtensionsMapFlow.value.values.filter { it.hasUpdate }
 
     /**
      * Enables the additional sub-languages in the app first run. This addresses

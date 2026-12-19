@@ -520,6 +520,10 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_4_1">Lector e Inicio: el desplazamiento automático va más fluido y sin cortes al cambiar de página.</string>
+    <string name="changelog_0_4_4_2">Extensiones: el aviso de actualizaciones pendientes ahora coincide con las que aparecen en las listas de extensiones de Anime y Manga.</string>
+    <string name="changelog_0_4_4_3">Reproductor: AniSkip se carga de forma fiable al cambiar de calidad y salta las intros y endings según lo configurado.</string>
+    <string name="changelog_0_4_4_4">Reproductor: las marcas de intro y ending de un vídeo anterior ya no se quedan al cambiar de calidad o de episodio.</string>
     <string name="changelog_0_4_3_1">Extensiones: vuelve a funcionar la instalación de extensiones desde los repositorios.</string>
     <string name="changelog_0_4_3_2">Enlaces externos: el módulo de resolución vuelve a aparecer en la lista de extensiones para poder instalarlo.</string>
     <string name="changelog_0_4_3_3">Biblioteca: las novelas restauradas se quedan en Novelas desde la primera carga.</string>

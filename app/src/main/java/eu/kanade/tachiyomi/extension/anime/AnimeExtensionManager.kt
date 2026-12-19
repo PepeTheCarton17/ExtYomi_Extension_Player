@@ -164,8 +164,9 @@ class AnimeExtensionManager(
 
     /**
      * Finds the available anime extensions in the [api] and updates [availableExtensionsMapFlow].
+     * Returns the canonical candidate list (one entry per package, repository/signature aware).
      */
-    suspend fun findAvailableExtensions() {
+    suspend fun findAvailableExtensions(showErrorToast: Boolean = true): List<AnimeExtension.Available> {
         // PackageManager is the source of truth for installed versions: refresh it so updates
         // installed by another app (or a missed package broadcast) don't keep showing as pending.
         reloadInstalledExtensions()
@@ -174,7 +175,9 @@ class AnimeExtensionManager(
             api.findExtensions()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            withUIContext { context.toast(MR.strings.extension_api_error) }
+            if (showErrorToast) {
+                withUIContext { context.toast(MR.strings.extension_api_error) }
+            }
             emptyList()
         }
 
@@ -188,7 +191,12 @@ class AnimeExtensionManager(
         availableExtensionsMapFlow.value = selected
         updatedInstalledAnimeExtensionsStatuses(selected.values.toList())
         setupAvailableAnimeExtensionsSourcesDataMap(selected.values.toList())
+        return selected.values.toList()
     }
+
+    /** Installed anime extensions the latest canonical check flagged as having an update. */
+    fun installedExtensionsWithUpdate(): List<AnimeExtension.Installed> =
+        installedExtensionsMapFlow.value.values.filter { it.hasUpdate }
 
     /**
      * Collapses duplicate package names across repositories. When the package is already installed,

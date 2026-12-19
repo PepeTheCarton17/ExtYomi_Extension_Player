@@ -141,8 +141,12 @@ class ChapterSkipPlanner {
             ChapterSkipMode.AutoSkip -> {
                 countdown = null
                 lastShownChapter = null
-                handledChapterStarts += chapter.start
-                skip(chapter, end, duration)
+                val action = skip(chapter, end, duration)
+                // If the end is unknown yet (e.g. mpv hasn't reported the duration) only the
+                // button is shown; don't mark the chapter handled so auto-skip can retry as soon
+                // as the duration is available.
+                if (action !is Action.ShowSkipButton) handledChapterStarts += chapter.start
+                action
             }
 
             ChapterSkipMode.Countdown, ChapterSkipMode.PlayNext -> {
@@ -152,10 +156,13 @@ class ChapterSkipPlanner {
                 val secondsLeft = settings.countdownSeconds - elapsed
                 val playNext = mode == ChapterSkipMode.PlayNext
                 if (secondsLeft <= 0) {
-                    countdown = null
-                    lastShownChapter = null
-                    handledChapterStarts += chapter.start
-                    if (playNext) Action.PlayNext(chapter) else skip(chapter, end, duration)
+                    val action = if (playNext) Action.PlayNext(chapter) else skip(chapter, end, duration)
+                    if (action !is Action.ShowSkipButton) {
+                        countdown = null
+                        lastShownChapter = null
+                        handledChapterStarts += chapter.start
+                    }
+                    action
                 } else {
                     lastShownChapter = chapter
                     Action.CountingDown(chapter, secondsLeft, started = current == null, playNext = playNext)
