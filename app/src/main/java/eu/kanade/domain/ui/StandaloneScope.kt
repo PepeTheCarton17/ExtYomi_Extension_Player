@@ -1,12 +1,15 @@
 package eu.kanade.domain.ui
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import eu.kanade.domain.extension.anime.interactor.TrustAnimeExtension
 import eu.kanade.domain.extension.manga.interactor.TrustMangaExtension
 import org.json.JSONObject
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.storage.service.StoragePreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
@@ -79,17 +82,7 @@ object StandaloneScope {
         val downloadsRootUri = config.optString("downloadsRootUri", "")
         preferences.standaloneDownloadsUri().set(downloadsRootUri)
         if (downloadsRootUri.isNotEmpty()) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    Uri.parse(downloadsRootUri),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-            runCatching {
-                Injekt.get<tachiyomi.domain.storage.service.StoragePreferences>()
-                    .baseStorageDirectory()
-                    .set(downloadsRootUri)
-            }
+            adoptDownloadsRoot(context, downloadsRootUri)
         }
 
         // The standalone app has its own preferences, so pre-trust the extension it was built for.
@@ -111,4 +104,48 @@ object StandaloneScope {
 
     /** Source id to filter by for the given content kind, or -1 when unscoped. */
     fun sourceIdFor(kind: String): Long = if (appliesTo(kind)) sourceId else -1L
+
+    /**
+     * Uses the host's downloads tree only after the standalone app really holds read/write access
+     * to it. The host grants the tree during sync; storing an ungranted SAF URI would make every
+     * startup try to recreate its folders and leave numbered duplicates.
+     */
+    fun adoptDownloadsRoot(context: Context, root: String): Boolean {
+        if (root.isBlank()) return false
+        val uri = Uri.parse(root)
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            if (!hasReadWriteAccess(context, uri)) return false
+        }
+        return runCatching {
+            Injekt.get<StoragePreferences>()
+                .baseStorageDirectory()
+                .set(root)
+        }.isSuccess
+    }
+
+    private fun hasReadWriteAccess(context: Context, uri: Uri): Boolean {
+        val resolver = context.contentResolver
+        val read = resolver.checkCallingOrSelfUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val write = resolver.checkCallingOrSelfUriPermission(
+            uri,
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (read && write) return true
+        val key = uri.toString()
+        return resolver.persistedUriPermissions.any { permission ->
+            permission.isReadPermission &&
+                permission.isWritePermission &&
+                (permission.uri == uri ||
+                    key.startsWith(permission.uri.toString().trimEnd('/') + "/"))
+        }
+    }
 }

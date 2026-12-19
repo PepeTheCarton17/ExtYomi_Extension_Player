@@ -1,6 +1,9 @@
 package tachiyomi.domain.storage.service
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.util.storage.DiskUtil
@@ -44,8 +47,36 @@ class StorageManager(
     }
 
     private fun getBaseDir(uri: String): UniFile? {
-        return UniFile.fromUri(context, uri.toUri())
-            .takeIf { it?.exists() == true }
+        return runCatching {
+            val parsed = uri.toUri()
+            // A SAF tree the app cannot read and write would only produce Permission Denial
+            // errors; older standalone builds also answered those failures by asking the provider
+            // to create `name (1)`, `name (2)`... on every launch. Treat it as unavailable instead.
+            if (!hasReadWriteAccess(parsed)) return null
+            UniFile.fromUri(context, parsed)
+                .takeIf { it?.exists() == true }
+        }.getOrNull()
+    }
+
+    private fun hasReadWriteAccess(uri: Uri): Boolean {
+        if (uri.scheme != "content") return true
+        val resolver = context.contentResolver
+        val read = resolver.checkCallingOrSelfUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val write = resolver.checkCallingOrSelfUriPermission(
+            uri,
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (read && write) return true
+        val key = uri.toString()
+        return resolver.persistedUriPermissions.any { permission ->
+            permission.isReadPermission &&
+                permission.isWritePermission &&
+                (permission.uri == uri ||
+                    key.startsWith(permission.uri.toString().trimEnd('/') + "/"))
+        }
     }
 
     /**
@@ -143,22 +174,49 @@ class StorageManager(
         }
     }
 
-    /**
-     * Deletes only directories named exactly like a managed folder plus a SAF numeric suffix
-     * (`downloads (1)`, `mpv-config (2)`, ...) and only when we can prove they are empty. Anything
-     * with content, or whose listing cannot be read, is left untouched.
-     */
     private fun cleanupNumberedDuplicates(parent: UniFile, names: Collection<String>) {
-        val children = parent.listFiles() ?: return
+        val children = runCatching { parent.listFiles() }.getOrNull() ?: return
         for (child in children) {
             if (!child.isDirectory) continue
             val name = child.name ?: continue
             if (names.none { name.isNumberedDuplicateOf(it) }) continue
-            if (child.listFiles()?.isEmpty() != true) continue
-            // SAF providers can keep advertising a numbered document after the file is gone; a
-            // failed delete must not abort the rest of the cleanup.
-            runCatching { child.delete() }
+            deleteIfDisposableDuplicate(child)
         }
+    }
+
+    /**
+     * Deletes a numbered duplicate only when its whole subtree holds nothing useful: empty
+     * folders and `.nomedia` markers left behind by older startups. Any real content keeps the
+     * folder untouched.
+     */
+    private fun deleteIfDisposableDuplicate(dir: UniFile) {
+        if (!isDisposableTree(dir)) return
+        deleteTreeContents(dir)
+        // SAF providers can keep advertising a numbered document after the file is gone; a
+        // failed delete must not abort the rest of the cleanup.
+        runCatching { dir.delete() }
+    }
+
+    private fun isDisposableTree(dir: UniFile): Boolean {
+        if (!dir.isDirectory) return false
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return false
+        return children.all { child ->
+            if (child.isDirectory) {
+                isDisposableTree(child)
+            } else {
+                child.name == NOMEDIA_FILE
+            }
+        }
+    }
+
+    private fun deleteTreeContents(dir: UniFile): Boolean {
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return false
+        for (child in children) {
+            if (child.isDirectory && !deleteTreeContents(child)) return false
+            val deleted = runCatching { child.delete() }.getOrDefault(false)
+            if (!deleted && runCatching { child.exists() }.getOrDefault(true)) return false
+        }
+        return true
     }
 }
 
@@ -169,7 +227,8 @@ internal fun String.isNumberedDuplicateOf(base: String): Boolean {
 }
 
 private fun UniFile.findExistingDirectory(name: String): UniFile? {
-    return listFiles()?.firstOrNull { it.isDirectory && it.name?.trim() == name }
+    return runCatching { listFiles() }.getOrNull()
+        ?.firstOrNull { it.isDirectory && it.name?.trim() == name }
 }
 
 /**
@@ -177,14 +236,17 @@ private fun UniFile.findExistingDirectory(name: String): UniFile? {
  *
  * Some SAF providers answer `createDirectory("downloads")` with `downloads (1)` even though
  * `downloads` exists, and `listFiles()` can race with the provider. In that case the real folder is
- * looked up again and the empty numbered copy is removed instead of being left behind.
+ * looked up again and the empty numbered copy is removed instead of being left behind. If the
+ * parent cannot even be listed (for example after losing its URI permission), nothing is created.
  */
 fun UniFile.ensureDirectory(name: String): UniFile? {
-    findExistingDirectory(name)?.let { return it }
-    val created = createDirectory(name) ?: return null
+    val children = runCatching { listFiles() }.getOrNull() ?: return null
+    children.firstOrNull { it.isDirectory && it.name?.trim() == name }?.let { return it }
+    val created = runCatching { createDirectory(name) }.getOrNull() ?: return null
     val createdName = created.name?.trim()
     if (createdName != null && createdName != name) {
-        val existing = findFile(name)?.takeIf { it.isDirectory } ?: findExistingDirectory(name)
+        val existing = runCatching { findFile(name) }.getOrNull()?.takeIf { it.isDirectory }
+            ?: findExistingDirectory(name)
         if (existing != null) {
             if (createdName.isNumberedDuplicateOf(name) && created.listFiles()?.isEmpty() == true) {
                 runCatching { created.delete() }
@@ -195,6 +257,7 @@ fun UniFile.ensureDirectory(name: String): UniFile? {
     return created
 }
 
+private const val NOMEDIA_FILE = ".nomedia"
 private val NUMBERED_SUFFIX_REGEX = Regex("""\s*\(\d+\)""")
 
 private val MANAGED_ROOT_DIRECTORIES = listOf(

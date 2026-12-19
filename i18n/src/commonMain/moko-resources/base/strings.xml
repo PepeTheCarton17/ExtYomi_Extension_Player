@@ -911,6 +911,8 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_2_1">Independent apps: fixed duplicate folders being created in storage.</string>
+    <string name="changelog_0_4_2_2">Storage: old empty duplicate folders left behind by previous versions are cleaned up.</string>
     <string name="changelog_0_4_1_1">New app identity: if you come from the previous version, uninstall it, install this build and restore your backup.</string>
     <string name="changelog_0_4_1_2">If you used the external links module, uninstall the old one before installing it again.</string>
     <string name="changelog_0_4_0_1">Advanced settings: new custom DNS over HTTPS option lets you use your own server.</string>

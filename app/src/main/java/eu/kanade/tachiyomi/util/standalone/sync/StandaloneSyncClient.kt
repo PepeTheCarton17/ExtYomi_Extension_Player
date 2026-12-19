@@ -8,9 +8,6 @@ import androidx.core.content.FileProvider
 import eu.kanade.domain.ui.StandaloneScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import tachiyomi.domain.storage.service.StoragePreferences
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import java.io.File
 
 /** Standalone side of the sync: handshake → push local changes → pull the merged snapshot. */
@@ -41,14 +38,7 @@ object StandaloneSyncClient {
             handshake.getString(StandaloneDataProvider.KEY_DOWNLOADS_ROOT_URI)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { root ->
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(
-                            Uri.parse(root),
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                        )
-                    }
-                    Injekt.get<StoragePreferences>().baseStorageDirectory().set(root)
+                    StandaloneScope.adoptDownloadsRoot(context, root)
                 }
 
             val store = StandaloneSyncStore(context)

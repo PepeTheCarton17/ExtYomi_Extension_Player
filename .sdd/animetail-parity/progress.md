@@ -252,6 +252,31 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.2 - Carpetas duplicadas: apps independientes con SAF y limpieza
+
+- Causa en WSA: las apps independientes viejas del paquete anterior
+  (`com.pepethecarton17.extyomi.preview.standalone.*`) seguian instaladas y su proveedor de sync
+  apunta al host viejo (`...preview.standalonesync`), ya desinstalado. Ademas, al restaurar un
+  respaldo, `HostStandaloneSyncManager` las despertaba cada 30 s intentando sincronizarlas. Esas
+  apps tenian guardado el arbol SAF `primary:Extyomi` del host pero sin permiso persistente; al
+  arrancar, `ensureDirectory` no podia listar y pedia `createDirectory("downloads")`, que el
+  proveedor convertia en `downloads (1)`, `downloads (2)`... (y lo mismo con `autobackup`,
+  `local`, `localanime`, `localnovel`, `mpv-config`). En el celular no pasa porque usa la ruta
+  `file://` por defecto, sin SAF.
+- `StorageManager.getBaseDir` rechaza URIs `content://` sin permiso real de lectura/escritura;
+  `ensureDirectory` no crea nada si no puede listar el padre. Asi ninguna app (ni una standalone
+  vieja con el codigo nuevo) vuelve a pedir carpetas numeradas sin acceso.
+- `StandaloneScope.adoptDownloadsRoot` solo guarda el arbol del host tras obtener permiso
+  persistente real; `StandaloneScope.initializeFromAssets` y `StandaloneSyncClient` lo usan.
+- `HostStandaloneSyncManager.syncAll` solo sincroniza apps independientes cuyo paquete empieza
+  por el `applicationId` actual, para no despertar ni tocar apps de identidades anteriores.
+- Limpieza al iniciar: se eliminan duplicados numerados (`downloads (N)`, `mpv-config (N)`, ...)
+  cuyo arbol entero solo contiene carpetas vacias y archivos `.nomedia`; si hay contenido real se
+  deja intacto.
+- Las apps independientes viejas (`preview.standalone.*`) hay que desinstalarlas en WSA; no pueden
+  sincronizar con preview3 y hay que regenerarlas desde Preview 0.4.2 si se quieren usar.
+- App 0.4.2 / 187.
+
 ## 0.4.1 - Nueva identidad (firma + preview3) y URL Module 14.7.0
 
 - Play Protect siguio bloqueando 0.4.0 aunque solo cambiaba `versionName` (mismo `versionCode`
