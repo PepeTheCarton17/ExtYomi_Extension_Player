@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.backup.models
 
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import eu.kanade.tachiyomi.ui.reader.loader.NovelSourceCompat
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
 import tachiyomi.domain.entries.manga.model.Manga
@@ -30,6 +31,8 @@ data class BackupManga(
     @ProtoNumber(17) var categories: List<Long> = emptyList(),
     // Novel category orders for a novel entry (novels are manga entries with their own categories).
     @ProtoNumber(110) var novelCategories: List<Long> = emptyList(),
+    // Persisted novel flag. Older backups lack it, so restore also derives it from the source.
+    @ProtoNumber(111) var isNovel: Boolean = false,
     @ProtoNumber(18) var tracking: List<BackupTracking> = emptyList(),
     // Bump by 100 for values that are not saved/implemented in 1.x but are used in 0.x
     @ProtoNumber(100) var favorite: Boolean = true,
@@ -62,6 +65,9 @@ data class BackupManga(
             lastModifiedAt = this@BackupManga.lastModifiedAt,
             favoriteModifiedAt = this@BackupManga.favoriteModifiedAt,
             version = this@BackupManga.version,
+            isNovel = this@BackupManga.isNovel ||
+                this@BackupManga.novelCategories.isNotEmpty() ||
+                NovelSourceCompat.isNovelSource(this@BackupManga.source),
         )
     }
 }

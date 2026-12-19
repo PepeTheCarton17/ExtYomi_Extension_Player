@@ -911,6 +911,10 @@
 
     <!-- In-app changelog -->
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_3_1">Extensions: installing extensions from repositories works again.</string>
+    <string name="changelog_0_4_3_2">External links: the resolver module appears in the extensions list again so it can be installed.</string>
+    <string name="changelog_0_4_3_3">Library: restored novels stay in the Novels section from the first load.</string>
+    <string name="changelog_0_4_3_4">Unified library: removed the back arrow from the section switcher.</string>
     <string name="changelog_0_4_2_1">Independent apps: fixed duplicate folders being created in storage.</string>
     <string name="changelog_0_4_2_2">Storage: old empty duplicate folders left behind by previous versions are cleaned up.</string>
     <string name="changelog_0_4_1_1">New app identity: if you come from the previous version, uninstall it, install this build and restore your backup.</string>

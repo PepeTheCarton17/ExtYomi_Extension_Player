@@ -46,6 +46,9 @@ sealed class MangaExtension {
         // Full APK download URL when the repo provides one directly (new "tachiyomix 1.6" index
         // format). Null for the classic format, where the URL is built from [repoUrl] + [apkName].
         val apkUrl: String? = null,
+        // Stable key for the list row. One package is expanded into one row per source/language,
+        // so this can differ from the real APK [pkgName] (which must stay untouched for installs).
+        val uiKey: String = pkgName,
     ) : MangaExtension() {
 
         data class MangaSource(

@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.extension.anime.model.AnimeLoadResult
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionLoader
 import eu.kanade.tachiyomi.extension.api.ExtensionIndexPbDto
 import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
+import eu.kanade.tachiyomi.extension.api.extensionLanguage
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
@@ -137,7 +138,7 @@ internal class AnimeExtensionApi {
                     versionName = ext.versionName,
                     versionCode = ext.versionCode,
                     libVersion = libVersion,
-                    lang = ext.packageName.substringAfterLast("extension.").substringBefore('.'),
+                    lang = extensionLanguage(ext.packageName),
                     isNsfw = ext.contentWarning == ExtensionIndexPbDto.ContentWarning.NSFW ||
                         ext.contentWarning == ExtensionIndexPbDto.ContentWarning.MIXED,
                     isTorrent = false,
@@ -268,7 +269,7 @@ internal class AnimeExtensionApi {
                 versionName = ext.versionName,
                 versionCode = ext.versionCode.content.toLongOrNull() ?: 0L,
                 libVersion = libVersion,
-                lang = ext.packageName.substringAfterLast("extension.").substringBefore('.'),
+                lang = extensionLanguage(ext.packageName),
                 isNsfw = ext.contentWarning?.equals("CONTENT_WARNING_SAFE", ignoreCase = true) == false,
                 isTorrent = false,
                 sources = ext.sources?.map { source ->

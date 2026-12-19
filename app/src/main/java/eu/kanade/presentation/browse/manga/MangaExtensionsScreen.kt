@@ -240,7 +240,7 @@ private fun ExtensionContent(
                     when (item.extension) {
                         is MangaExtension.Untrusted -> "extension-untrusted-${item.extension.pkgName}"
                         is MangaExtension.Installed -> "extension-installed-${item.extension.pkgName}"
-                        is MangaExtension.Available -> "extension-available-${item.extension.pkgName}"
+                        is MangaExtension.Available -> "extension-available-${item.extension.uiKey}"
                     }
                 },
             ) { item ->

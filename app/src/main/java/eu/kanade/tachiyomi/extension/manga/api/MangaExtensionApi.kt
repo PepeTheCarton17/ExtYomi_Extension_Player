@@ -5,6 +5,7 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionUpdateNotifier
 import eu.kanade.tachiyomi.extension.api.ExtensionIndexPbDto
 import eu.kanade.tachiyomi.extension.api.decompressIfGzipped
+import eu.kanade.tachiyomi.extension.api.extensionLanguage
 import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
 import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
 import eu.kanade.tachiyomi.extension.manga.model.MangaLoadResult
@@ -175,7 +176,7 @@ internal class MangaExtensionApi {
                 versionName = ext.versionName,
                 versionCode = ext.versionCode,
                 libVersion = libVersion,
-                lang = ext.packageName.substringAfterLast("extension.").substringBefore('.'),
+                lang = extensionLanguage(ext.packageName),
                 isNsfw = ext.contentWarning == ExtensionIndexPbDto.ContentWarning.NSFW ||
                     ext.contentWarning == ExtensionIndexPbDto.ContentWarning.MIXED,
                 sources = ext.sources.map { source ->
@@ -284,7 +285,7 @@ internal class MangaExtensionApi {
                     versionName = it.versionName,
                     versionCode = it.versionCode.content.toLongOrNull() ?: 0,
                     libVersion = parseLibVersion(it.extensionLib.content) ?: 0.0,
-                    lang = it.packageName.substringAfterLast("extension.").substringBefore('.'),
+                    lang = extensionLanguage(it.packageName),
                     // Some repos (e.g. NovelSourcery) set contentWarning to a "CONTENT_WARNING_SAFE"
                     // marker for safe extensions; only treat an actual warning as NSFW.
                     isNsfw = it.contentWarning != null &&

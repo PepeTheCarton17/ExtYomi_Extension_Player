@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionLoader
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +133,9 @@ object ExternalResolverClient {
         // replaced by the fingerprint of the newly signed module.
         runCatching { deleteRepo.await(REPO_URL) }
         createRepo.await(REPO_URL)
+        // Refresh the available list so opening Extensions right away shows URL Module even if
+        // that screen model already existed before this repo was added/refreshed.
+        runCatching { Injekt.get<AnimeExtensionManager>().findAvailableExtensions() }
     }
 
     /** Resolves [url] in the extension. The caller shows loading UI; this can take several seconds. */

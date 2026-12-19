@@ -252,6 +252,33 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.3 - Instalacion de extensiones, URL Module visible, novelas restauradas y flecha unificada
+
+- Instalar extensiones desde repos fallaba con `Downloaded APK package 'X' does not match X-...`:
+  `GetMangaExtensionsByType`/`GetAnimeExtensionsByType` reemplazaban `pkgName` por una clave
+  sintetica de UI (`pkg-sourceId-lang@repo`) al expandir una extension por fuente. Esa clave
+  llegaba al instalador y a la validacion de paquete, y ademas impedia ocultar las instaladas de
+  la lista disponible. Ahora `pkgName` queda siempre el paquete real; la clave de fila vive en
+  `uiKey` (`Available` de manga y anime) y se usa solo para las keys de Compose y `distinctBy`.
+- URL Module no aparecia en la lista de extensiones: `extensionLanguage()` sacaba `com` de
+  `com.pepethecarton17.extyomi.resolver` (sin `.extension.`), asi que el filtro de idiomas lo
+  ocultaba. Ahora las extensiones sin convencion de idioma se clasifican como `all` y los
+  repos `index.pb`/`index.json` usan el helper; `GetAnime/MangaExtensionsByType` dejan ver `all`.
+  `Module_Extension/index.pb` actualizado al fingerprint nuevo `27b1c1...` (antes tenia el viejo
+  `b79a51...` en el protobuf).
+- Biblioteca unificada: al estar dentro de `UnifiedLibraryTab` con los tabs Anime/Manga/Novelas
+  ocultos de la barra inferior, `fromMore` era true para Novelas y mostraba flecha de retroceso
+  en `LibraryToolbar`; ahora `fromMore` ignora esos tabs cuando `LocalUnifiedLibraryCategoryTabsVisible`
+  esta activo (mismo arreglo en Anime y Manga).
+- Restaurar backup en un dispositivo sin biblioteca unificada metia novelas en Manga hasta
+  reiniciar: `BackupManga` no guardaba `is_novel`; al restaurar se insertaba con false y
+  `reconcileNovelFlags` solo lo corregia al reabrir la app. Ahora `BackupManga` guarda
+  `isNovel` (campo 111), `MangaBackupCreator` lo escribe, `BackupManga.getMangaImpl` lo deriva
+  tambien de `novelCategories`/`NovelSourceCompat.isNovelSource(source)` para backups viejos, y
+  `MangaRestorer` fusiona con OR y persiste via `mangas.setIsNovelById`.
+- Tests: `SyncCodecTest` incluye `isNovel`, `ExtensionLanguageTest` cubre el helper.
+- App 0.4.3 / 188.
+
 ## 0.4.2 - Carpetas duplicadas: apps independientes con SAF y limpieza
 
 - Causa en WSA: las apps independientes viejas del paquete anterior

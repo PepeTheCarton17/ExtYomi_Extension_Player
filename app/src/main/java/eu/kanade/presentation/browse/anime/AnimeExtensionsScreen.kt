@@ -208,7 +208,7 @@ private fun AnimeExtensionContent(
                     when (item.extension) {
                         is AnimeExtension.Untrusted -> "extension-untrusted-${item.extension.pkgName}"
                         is AnimeExtension.Installed -> "extension-installed-${item.extension.pkgName}"
-                        is AnimeExtension.Available -> "extension-available-${item.extension.pkgName}"
+                        is AnimeExtension.Available -> "extension-available-${item.extension.uiKey}"
                     }
                 },
             ) { item ->

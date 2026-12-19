@@ -40,21 +40,27 @@ class GetAnimeExtensionsByType(
                 }
                 .flatMap { ext ->
                     if (ext.sources.isEmpty()) {
-                        return@flatMap if (ext.lang in enabledLanguages) listOf(ext) else emptyList()
+                        return@flatMap if (ext.lang == "all" || ext.lang in enabledLanguages) {
+                            listOf(ext.copy(uiKey = "${ext.pkgName}@${ext.repoUrl}"))
+                        } else {
+                            emptyList()
+                        }
                     }
                     ext.sources.filter { it.lang in enabledLanguages }
                         .map {
                             ext.copy(
                                 name = it.name,
                                 lang = it.lang,
-                                pkgName = "${ext.pkgName}-${it.id}",
+                                // Keep the real package name for installs; the row key only needs
+                                // to distinguish sources/repos in the list.
+                                uiKey = "${ext.pkgName}-${it.id}-${it.lang}@${ext.repoUrl}",
                                 sources = listOf(it),
                             )
                         }
                 }
                 // Guard against repos that expose duplicate source ids: two entries sharing the
-                // synthetic "pkg-id" would produce a duplicate list key and crash the extensions list.
-                .distinctBy { it.pkgName }
+                // same row key would produce a duplicate list key and crash the extensions list.
+                .distinctBy { it.uiKey }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
             AnimeExtensions(updates, installed, available, untrusted)

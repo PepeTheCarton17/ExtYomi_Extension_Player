@@ -187,7 +187,8 @@ data object AnimeLibraryTab : Tab {
             MainActivity.startPlayerActivity(context, episode.animeId, episode.id, extPlayer)
         }
 
-        val fromMore = NavTab.Anime.prefKey !in currentBottomNavTabs()
+        val fromMore = NavTab.Anime.prefKey !in currentBottomNavTabs() &&
+            !LocalUnifiedLibraryCategoryTabsVisible.current
         val navigateUp: (() -> Unit)? = if (fromMore) LocalNavigateUp.current else null
 
         val defaultTitle = stringResource(AYMR.strings.label_anime_library)

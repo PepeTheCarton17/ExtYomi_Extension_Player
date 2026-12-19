@@ -196,3 +196,8 @@ UPDATE mangas
 SET is_novel = 1
 WHERE is_novel = 0
 AND source IN :sourceIds;
+
+setIsNovelById:
+UPDATE mangas
+SET is_novel = :isNovel
+WHERE _id = :mangaId;

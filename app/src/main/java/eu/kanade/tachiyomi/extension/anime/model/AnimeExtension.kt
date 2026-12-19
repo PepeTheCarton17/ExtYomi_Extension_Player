@@ -47,6 +47,9 @@ sealed class AnimeExtension {
         val iconUrl: String,
         val repoUrl: String,
         val apkUrl: String? = null,
+        // Stable key for the list row. One package is expanded into one row per source, so this
+        // can differ from the real APK [pkgName] (which must stay untouched for installs).
+        val uiKey: String = pkgName,
     ) : AnimeExtension() {
 
         data class AnimeSource(

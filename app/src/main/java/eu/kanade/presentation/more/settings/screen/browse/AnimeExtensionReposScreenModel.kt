@@ -3,6 +3,7 @@ package eu.kanade.presentation.more.settings.screen.browse
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -25,6 +26,7 @@ class AnimeExtensionReposScreenModel(
     private val replaceExtensionRepo: ReplaceAnimeExtensionRepo = Injekt.get(),
     private val updateExtensionRepo: UpdateAnimeExtensionRepo = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
+    private val extensionManager: AnimeExtensionManager = Injekt.get(),
 ) : StateScreenModel<RepoScreenState>(RepoScreenState.Loading) {
 
     private val _events: Channel<RepoEvent> = Channel(Int.MAX_VALUE)
@@ -62,6 +64,7 @@ class AnimeExtensionReposScreenModel(
                 CreateAnimeExtensionRepo.Result.Success -> {
                     pendingSourceUrl = null
                     sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(baseUrl), baseUrl.trim())
+                    runCatching { extensionManager.findAvailableExtensions() }
                 }
                 else -> {}
             }
@@ -83,6 +86,7 @@ class AnimeExtensionReposScreenModel(
             if (sourceUrl != null) {
                 sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(newRepo.baseUrl), sourceUrl)
             }
+            runCatching { extensionManager.findAvailableExtensions() }
         }
     }
 

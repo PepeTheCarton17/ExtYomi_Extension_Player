@@ -108,6 +108,7 @@ class MangaRestorer(
             viewerFlags = newer.viewerFlags,
             chapterFlags = newer.chapterFlags,
             version = newer.version,
+            isNovel = this.isNovel || newer.isNovel,
         )
     }
 
@@ -136,6 +137,10 @@ class MangaRestorer(
                 updateStrategy = manga.updateStrategy.let(MangaUpdateStrategyColumnAdapter::encode),
                 version = manga.version,
                 isSyncing = 1,
+            )
+            mangasQueries.setIsNovelById(
+                isNovel = manga.isNovel,
+                mangaId = manga.id,
             )
         }
         return manga

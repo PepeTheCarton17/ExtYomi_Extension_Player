@@ -520,6 +520,10 @@
     <string name="updated_version">Actualizado a v%1$s</string>
     <string name="whats_new">Novedades</string>
     <string name="changelog_version_header">v%1$s</string>
+    <string name="changelog_0_4_3_1">Extensiones: vuelve a funcionar la instalación de extensiones desde los repositorios.</string>
+    <string name="changelog_0_4_3_2">Enlaces externos: el módulo de resolución vuelve a aparecer en la lista de extensiones para poder instalarlo.</string>
+    <string name="changelog_0_4_3_3">Biblioteca: las novelas restauradas se quedan en Novelas desde la primera carga.</string>
+    <string name="changelog_0_4_3_4">Biblioteca unificada: se quitó la flecha de retroceso del selector de sección.</string>
     <string name="changelog_0_4_2_1">Apps independientes: se corrigieron las carpetas duplicadas que podían crearse en el almacenamiento.</string>
     <string name="changelog_0_4_2_2">Almacenamiento: se limpian las carpetas duplicadas vacías que dejaban versiones anteriores.</string>
     <string name="changelog_0_4_1_1">Nueva identidad de la app: si vienes de la versión anterior, desinstálala, instala esta y restaura tu copia de seguridad.</string>

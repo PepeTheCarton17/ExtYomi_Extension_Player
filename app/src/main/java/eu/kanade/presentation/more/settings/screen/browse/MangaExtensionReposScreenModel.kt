@@ -5,6 +5,7 @@ import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
@@ -30,6 +31,7 @@ class MangaExtensionReposScreenModel(
     private val replaceExtensionRepo: ReplaceMangaExtensionRepo = Injekt.get(),
     private val updateExtensionRepo: UpdateMangaExtensionRepo = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
+    private val extensionManager: MangaExtensionManager = Injekt.get(),
 ) : StateScreenModel<RepoScreenState>(RepoScreenState.Loading) {
 
     private val _events: Channel<RepoEvent> = Channel(Int.MAX_VALUE)
@@ -67,6 +69,7 @@ class MangaExtensionReposScreenModel(
                 CreateMangaExtensionRepo.Result.Success -> {
                     pendingSourceUrl = null
                     sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(baseUrl), baseUrl.trim())
+                    runCatching { extensionManager.findAvailableExtensions() }
                 }
                 else -> {}
             }
@@ -88,6 +91,7 @@ class MangaExtensionReposScreenModel(
             if (sourceUrl != null) {
                 sourcePreferences.rememberRepoSourceUrl(repoBaseUrl(newRepo.baseUrl), sourceUrl)
             }
+            runCatching { extensionManager.findAvailableExtensions() }
         }
     }
 

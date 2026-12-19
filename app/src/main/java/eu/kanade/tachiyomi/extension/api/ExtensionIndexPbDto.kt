@@ -19,6 +19,17 @@ fun BufferedSource.decompressIfGzipped(): BufferedSource {
 }
 
 /**
+ * Language code embedded in an extension package name (`...extension.<lang>.<name>`).
+ * Packages that do not follow that convention (for example the resolver module) are language
+ * neutral, so they belong to "all" instead of a bogus language like "com".
+ */
+internal fun extensionLanguage(pkgName: String): String {
+    val marker = "extension."
+    if (!pkgName.contains(marker)) return "all"
+    return pkgName.substringAfterLast(marker).substringBefore('.')
+}
+
+/**
  * Protobuf schema used by Mihon-style `index.pb` extension repositories
  * (Keiyoushi, ProjectNox, ...). Field numbers must match the repository's `Index` message.
  */

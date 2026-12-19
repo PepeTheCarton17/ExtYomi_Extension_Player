@@ -178,7 +178,8 @@ data object NovelLibraryTab : Tab {
             }
         }
 
-        val fromMore = NavTab.Novel.prefKey !in currentBottomNavTabs()
+        val fromMore = NavTab.Novel.prefKey !in currentBottomNavTabs() &&
+            !LocalUnifiedLibraryCategoryTabsVisible.current
 
         val navigateUp: (() -> Unit)? = if (fromMore) LocalNavigateUp.current else null
 

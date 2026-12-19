@@ -20,6 +20,7 @@ class SyncCodecTest {
                     url = "/novel",
                     title = "Novel",
                     novelCategories = listOf(0),
+                    isNovel = true,
                     chapters = listOf(
                         BackupChapter(url = "/chapter", name = "1", read = true, lastPageRead = 42),
                     ),
