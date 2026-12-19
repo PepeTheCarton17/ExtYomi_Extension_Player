@@ -74,8 +74,10 @@ class StorageManager(
         return resolver.persistedUriPermissions.any { permission ->
             permission.isReadPermission &&
                 permission.isWritePermission &&
-                (permission.uri == uri ||
-                    key.startsWith(permission.uri.toString().trimEnd('/') + "/"))
+                (
+                    permission.uri == uri ||
+                        key.startsWith(permission.uri.toString().trimEnd('/') + "/")
+                    )
         }
     }
 
