@@ -45,7 +45,6 @@ import tachiyomi.source.local.entries.manga.LocalMangaSource
 import tachiyomi.source.local.entries.novel.LocalNovelSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.io.File
 
 @OptIn(FlowPreview::class)
 class DownloadLibraryScreenModel(
@@ -211,17 +210,14 @@ class DownloadLibraryScreenModel(
     private fun loadVolume(): DownloadVolume? {
         val dir = runCatching { storageManager.getDownloadsDirectory() }.getOrNull() ?: return null
         val path = runCatching { dir.displayablePath }.getOrNull() ?: dir.uri.toString()
+        // UniFile may wrap a SAF content:// tree; resolve it to the real mount/volume before
+        // calling StatFs (the raw content URI path always failed and showed "size unavailable").
         val available = runCatching { DiskUtil.getAvailableStorageSpace(dir) }
             .getOrDefault(-1L)
             .takeIf { it >= 0L }
-        val total = runCatching {
-            val filePath = dir.uri.path
-            if (filePath.isNullOrBlank()) {
-                -1L
-            } else {
-                DiskUtil.getTotalStorageSpace(File(filePath))
-            }
-        }.getOrDefault(-1L).takeIf { it > 0L }
+        val total = runCatching { DiskUtil.getTotalStorageSpace(dir) }
+            .getOrDefault(-1L)
+            .takeIf { it > 0L }
         return DownloadVolume(path = path, availableBytes = available, totalBytes = total)
     }
 }

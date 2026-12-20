@@ -252,6 +252,13 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.9 - Espacio total y libre reales en la tarjeta de Descargas
+
+- Almacenamiento: `DiskUtil` resuelve `UniFile`/URIs `file://` y SAF (`primary:` / UUID de SD /
+  `raw:` / `home:`) a una ruta real existente o su ancestro antes de `StatFs`; la tarjeta de
+  Descargas usa esas cifras para total y espacio libre en vez de `uri.path` (que fallaba en SAF).
+- App 0.4.9 / 194.
+
 ## 0.4.8 - Fix crash al cambiar pestanas de Descargas con carrusel
 
 - Descargas: `DownloadFeatureCarousel` conservaba el `PagerState` al cambiar de pestana

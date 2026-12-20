@@ -1416,6 +1416,7 @@
     <string name="repo_hidden">Repository hidden</string>
     <string name="repo_visible">Repository visible</string>
     <string name="changelog_0_4_8_1">Downloads: fixed a crash when switching between the Anime, Manga and Novel tabs while a downloaded title was featured in the top carousel.</string>
+    <string name="changelog_0_4_9_1">Downloads: the storage card now shows the real total and free space for both regular and SAF folders instead of “size unavailable”.</string>
     <string name="changelog_0_4_7_1">Device sync: large libraries now apply and send much faster, and pending event counts no longer climb back up from echoed changes.</string>
     <string name="changelog_0_4_7_2">Device sync: the same connection fallbacks for emulators and WSA remain, while busy links can carry more batches per session.</string>
     <string name="changelog_0_4_7_3">Backups: a new option saves the device sync baseline and pending changes, so restoring a backup does not resend the whole library.</string>
