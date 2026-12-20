@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -91,6 +90,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 import kotlin.math.abs
 
 private const val LONG_PRESS_TIMEOUT_MS = 450L
@@ -942,7 +942,7 @@ private fun CarouselDownloadButton(
                 }
             }
             CarouselDownloadUiState.NotDownloaded, CarouselDownloadUiState.Failed -> Icon(
-                imageVector = Icons.Default.Download,
+                imageVector = MaterialSymbols.Rounded.Download,
                 contentDescription = description,
                 tint = LocalContentColor.current,
                 modifier = Modifier.size(24.dp),

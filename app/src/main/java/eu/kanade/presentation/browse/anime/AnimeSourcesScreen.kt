@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.browse.DownloadsSourceItem
 import eu.kanade.presentation.browse.anime.components.BaseAnimeSourceItem
 import eu.kanade.tachiyomi.source.manga.DownloadedSourceIds
 import eu.kanade.tachiyomi.ui.browse.anime.source.AnimeSourcesScreenModel
@@ -50,17 +51,37 @@ fun AnimeSourcesScreen(
     onLongClickItem: (AnimeSource) -> Unit,
     isCarouselSource: (Long) -> Boolean = { false },
     onOpenCarousel: (AnimeSource) -> Unit = {},
+    showDownloads: Boolean = false,
+    onClickDownloads: () -> Unit = {},
 ) {
     when {
         state.isLoading -> LoadingScreen(Modifier.padding(contentPadding))
-        state.isEmpty -> EmptyScreen(
-            stringRes = MR.strings.source_empty_screen,
-            modifier = Modifier.padding(contentPadding),
-        )
+        state.isEmpty -> if (showDownloads) {
+            Column(Modifier.padding(contentPadding + topSmallPaddingValues)) {
+                DownloadsSourceItem(onClick = onClickDownloads)
+                EmptyScreen(
+                    stringRes = MR.strings.source_empty_screen,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            EmptyScreen(
+                stringRes = MR.strings.source_empty_screen,
+                modifier = Modifier.padding(contentPadding),
+            )
+        }
         else -> {
             ScrollbarLazyColumn(
                 contentPadding = contentPadding + topSmallPaddingValues,
             ) {
+                if (showDownloads) {
+                    item(key = "downloads") {
+                        DownloadsSourceItem(
+                            onClick = onClickDownloads,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
                 items(
                     items = state.items,
                     contentType = {

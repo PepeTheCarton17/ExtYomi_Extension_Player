@@ -80,6 +80,11 @@ object SettingsDownloadScreen : SearchableSettings {
         }
         return listOf(
             Preference.PreferenceItem.SwitchPreference(
+                preference = downloadPreferences.addDownloadsAsLocalSource(),
+                title = stringResource(MR.strings.pref_add_downloads_as_local_source),
+                subtitle = stringResource(MR.strings.pref_add_downloads_as_local_source_summary),
+            ),
+            Preference.PreferenceItem.SwitchPreference(
                 preference = downloadPreferences.downloadOnlyOverWifi(),
                 title = stringResource(MR.strings.connected_to_wifi),
             ),

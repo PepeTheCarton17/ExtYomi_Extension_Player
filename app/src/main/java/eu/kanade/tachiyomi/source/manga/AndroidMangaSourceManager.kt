@@ -84,8 +84,6 @@ class AndroidMangaSourceManager(
                                 novelFileSystem,
                                 LocalMangaCoverManager(context, novelFileSystem),
                             ),
-                            DownloadedSourceIds.MANGA to DownloadedMangaSource(),
-                            DownloadedSourceIds.NOVEL to DownloadedNovelSource(),
                             // Backs image URLs opened from More > Play URL as one-page manga
                             // chapters. It is filtered out of every catalogue/source list.
                             ExternalImageSource.ID to ExternalImageSource(),

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -18,13 +19,18 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.manga.source.browse.BrowseMangaSourceScreen
 import eu.kanade.tachiyomi.ui.browse.manga.source.globalsearch.GlobalMangaSearchScreen
+import eu.kanade.tachiyomi.ui.download.library.DownloadLibraryScreen
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadMediaKind
 import eu.kanade.tachiyomi.ui.reader.loader.NovelSourceCompat
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @Composable
 fun Screen.mangaSourcesTab(
@@ -38,6 +44,9 @@ fun Screen.mangaSourcesTab(
 ): TabContent {
     val navigator = LocalNavigator.currentOrThrow
     val state by screenModel.state.collectAsState()
+    val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
+    val showDownloads by downloadPreferences.addDownloadsAsLocalSource().changes()
+        .collectAsState(initial = downloadPreferences.addDownloadsAsLocalSource().get())
 
     return TabContent(
         titleRes = titleRes,
@@ -62,6 +71,14 @@ fun Screen.mangaSourcesTab(
                 },
                 onClickPin = screenModel::togglePin,
                 onLongClickItem = screenModel::showSourceDialog,
+                showDownloads = showDownloads,
+                onClickDownloads = {
+                    navigator.push(
+                        DownloadLibraryScreen(
+                            if (novelOnly) DownloadMediaKind.NOVEL else DownloadMediaKind.MANGA,
+                        ),
+                    )
+                },
             )
 
             state.dialog?.let { dialog ->

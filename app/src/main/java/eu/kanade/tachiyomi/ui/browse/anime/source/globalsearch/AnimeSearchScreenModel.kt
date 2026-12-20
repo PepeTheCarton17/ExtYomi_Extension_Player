@@ -10,6 +10,7 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.util.ioCoroutineScope
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+import eu.kanade.tachiyomi.source.manga.DownloadedSourceIds
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
@@ -101,6 +102,7 @@ abstract class AnimeSearchScreenModel(
 
     open fun getEnabledSources(): List<AnimeCatalogueSource> {
         return sourceManager.getCatalogueSources()
+            .filterNot { source -> DownloadedSourceIds.isDownloadedAnimeSource(source.id) }
             .filter { it.lang in enabledLanguages && "${it.id}" !in disabledSources }
             .sortedWith(
                 compareBy(

@@ -6,10 +6,8 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QueryStats
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VideoSettings
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +27,7 @@ import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 
 @Composable
 fun MoreScreen(
@@ -39,6 +38,8 @@ fun MoreScreen(
     onIncognitoModeChange: (Boolean) -> Unit,
     hiddenNavTabs: List<NavTab>,
     onClickNavTab: (NavTab) -> Unit,
+    showDownloads: Boolean,
+    onClickDownloads: () -> Unit,
     onClickDownloadQueue: () -> Unit,
     onClickCategories: () -> Unit,
     onClickStats: () -> Unit,
@@ -88,6 +89,16 @@ fun MoreScreen(
                 )
             }
 
+            if (showDownloads) {
+                item {
+                    TextPreferenceWidget(
+                        title = stringResource(MR.strings.downloads_library_title),
+                        subtitle = stringResource(MR.strings.downloads_more_summary),
+                        icon = MaterialSymbols.Rounded.Folder,
+                        onPreferenceClick = onClickDownloads,
+                    )
+                }
+            }
             item {
                 val downloadQueueState = downloadQueueStateProvider()
                 TextPreferenceWidget(
@@ -118,7 +129,7 @@ fun MoreScreen(
                             )
                         }
                     },
-                    icon = Icons.Outlined.GetApp,
+                    icon = MaterialSymbols.Rounded.Download,
                     onPreferenceClick = onClickDownloadQueue,
                 )
             }
@@ -149,7 +160,7 @@ fun MoreScreen(
             item {
                 TextPreferenceWidget(
                     title = stringResource(MR.strings.label_settings),
-                    icon = Icons.Outlined.Settings,
+                    icon = MaterialSymbols.Rounded.Settings,
                     onPreferenceClick = onClickSettings,
                 )
             }

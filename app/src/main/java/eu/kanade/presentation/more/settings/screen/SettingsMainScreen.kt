@@ -12,7 +12,6 @@ import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.GetApp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
@@ -52,6 +51,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 import cafe.adriel.voyager.core.screen.Screen as VoyagerScreen
 
 object SettingsMainScreen : Screen() {
@@ -217,7 +217,7 @@ object SettingsMainScreen : Screen() {
             Item(
                 titleRes = MR.strings.pref_category_downloads,
                 subtitleRes = MR.strings.pref_downloads_summary,
-                icon = Icons.Outlined.GetApp,
+                icon = MaterialSymbols.Rounded.Download,
                 screen = SettingsDownloadScreen,
             ),
             Item(

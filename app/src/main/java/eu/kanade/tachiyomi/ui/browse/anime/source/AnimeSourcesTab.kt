@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
@@ -18,13 +19,18 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.anime.source.browse.BrowseAnimeSourceScreen
 import eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch.GlobalAnimeSearchScreen
+import eu.kanade.tachiyomi.ui.download.library.DownloadLibraryScreen
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadMediaKind
 import eu.kanade.tachiyomi.ui.player.carousel.CarouselLauncher
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @Composable
 fun Screen.animeSourcesTab(): TabContent {
@@ -32,6 +38,9 @@ fun Screen.animeSourcesTab(): TabContent {
     val context = LocalContext.current
     val screenModel = rememberScreenModel { AnimeSourcesScreenModel() }
     val state by screenModel.state.collectAsState()
+    val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
+    val showDownloads by downloadPreferences.addDownloadsAsLocalSource().changes()
+        .collectAsState(initial = downloadPreferences.addDownloadsAsLocalSource().get())
 
     return TabContent(
         titleRes = AYMR.strings.label_anime_sources,
@@ -58,6 +67,8 @@ fun Screen.animeSourcesTab(): TabContent {
                 onLongClickItem = screenModel::showSourceDialog,
                 isCarouselSource = screenModel::isCarouselSource,
                 onOpenCarousel = { source -> CarouselLauncher.openSource(context, source.id) },
+                showDownloads = showDownloads,
+                onClickDownloads = { navigator.push(DownloadLibraryScreen(DownloadMediaKind.ANIME)) },
             )
 
             state.dialog?.let { dialog ->

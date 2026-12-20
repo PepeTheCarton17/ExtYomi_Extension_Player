@@ -39,9 +39,19 @@ class AnimeExtensionRepoRepositoryImpl(
         shortName: String?,
         website: String,
         signingKeyFingerprint: String,
+        contactDiscord: String?,
     ) {
         try {
-            handler.await { extension_reposQueries.insert(baseUrl, name, shortName, website, signingKeyFingerprint) }
+            handler.await {
+                extension_reposQueries.insert(
+                    baseUrl,
+                    name,
+                    shortName,
+                    website,
+                    signingKeyFingerprint,
+                    contactDiscord,
+                )
+            }
         } catch (ex: SQLiteException) {
             throw SaveExtensionRepoException(ex)
         }
@@ -53,9 +63,19 @@ class AnimeExtensionRepoRepositoryImpl(
         shortName: String?,
         website: String,
         signingKeyFingerprint: String,
+        contactDiscord: String?,
     ) {
         try {
-            handler.await { extension_reposQueries.upsert(baseUrl, name, shortName, website, signingKeyFingerprint) }
+            handler.await {
+                extension_reposQueries.upsert(
+                    baseUrl,
+                    name,
+                    shortName,
+                    website,
+                    signingKeyFingerprint,
+                    contactDiscord,
+                )
+            }
         } catch (ex: SQLiteException) {
             throw SaveExtensionRepoException(ex)
         }
@@ -69,6 +89,7 @@ class AnimeExtensionRepoRepositoryImpl(
                 newRepo.shortName,
                 newRepo.website,
                 newRepo.signingKeyFingerprint,
+                newRepo.contactDiscord,
             )
         }
     }
@@ -83,11 +104,13 @@ class AnimeExtensionRepoRepositoryImpl(
         shortName: String?,
         website: String,
         signingKeyFingerprint: String,
+        contactDiscord: String?,
     ): ExtensionRepo = ExtensionRepo(
         baseUrl = baseUrl,
         name = name,
         shortName = shortName,
         website = website,
         signingKeyFingerprint = signingKeyFingerprint,
+        contactDiscord = contactDiscord,
     )
 }

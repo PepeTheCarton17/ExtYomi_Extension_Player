@@ -11,6 +11,11 @@ class DownloadPreferences(
         true,
     )
 
+    fun addDownloadsAsLocalSource() = preferenceStore.getBoolean(
+        "pref_add_downloads_as_local_source",
+        false,
+    )
+
     fun videoDownloadQuality() = preferenceStore.getInt("video_download_quality", 0)
 
     fun useExternalDownloader() = preferenceStore.getBoolean("use_external_downloader", false)

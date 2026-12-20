@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +21,7 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.util.plus
 
@@ -36,6 +35,10 @@ fun ExtensionReposScreen(
     onClickRefresh: () -> Unit,
     navigateUp: () -> Unit,
     header: (@Composable () -> Unit)? = null,
+    onOpenDiscord: (ExtensionRepo) -> Unit = {},
+    hiddenRepos: Set<String> = emptySet(),
+    onClickEnable: (String) -> Unit = {},
+    onClickDisable: (String) -> Unit = {},
 ) {
     val lazyListState = rememberLazyListState()
     Scaffold(
@@ -47,7 +50,7 @@ fun ExtensionReposScreen(
                 actions = {
                     IconButton(onClick = onClickRefresh) {
                         Icon(
-                            imageVector = Icons.Outlined.Refresh,
+                            imageVector = MaterialSymbols.Rounded.Refresh,
                             contentDescription = stringResource(resource = MR.strings.action_webview_refresh),
                         )
                     }
@@ -85,6 +88,10 @@ fun ExtensionReposScreen(
             onCopyUrl = onCopyUrl,
             onClickDelete = onClickDelete,
             header = header,
+            onOpenDiscord = onOpenDiscord,
+            hiddenRepos = hiddenRepos,
+            onClickEnable = onClickEnable,
+            onClickDisable = onClickDisable,
         )
     }
 }

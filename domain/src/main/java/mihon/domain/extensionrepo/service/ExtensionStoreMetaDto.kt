@@ -21,6 +21,7 @@ internal data class ExtensionStoreMetaDto(
     @Serializable
     data class Contact(
         val website: String = "",
+        val discord: String? = null,
     )
 
     fun toExtensionRepo(baseUrl: String): ExtensionRepo? {
@@ -32,6 +33,7 @@ internal data class ExtensionStoreMetaDto(
             shortName = badgeLabel?.takeIf { it.isNotBlank() },
             website = contact?.website.orEmpty(),
             signingKeyFingerprint = fingerprint,
+            contactDiscord = contact?.discord?.takeIf { it.isNotBlank() },
         )
     }
 }
@@ -59,6 +61,7 @@ internal data class ExtensionStoreMetaProtoDto(
             shortName = badgeLabel.takeIf { it.isNotBlank() },
             website = contact?.website.orEmpty(),
             signingKeyFingerprint = fingerprint,
+            contactDiscord = contact?.discord?.takeIf { it.isNotBlank() },
         )
     }
 }

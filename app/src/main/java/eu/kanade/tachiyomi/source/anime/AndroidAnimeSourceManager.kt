@@ -6,8 +6,6 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadManager
 import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
-import eu.kanade.tachiyomi.source.anime.DownloadedAnimeSource
-import eu.kanade.tachiyomi.source.manga.DownloadedSourceIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,7 +62,6 @@ class AndroidAnimeSourceManager(
                                 Injekt.get(),
                                 Injekt.get(),
                             ),
-                            DownloadedSourceIds.ANIME to DownloadedAnimeSource(),
                             // Not an extension: backs videos shared to ExtYomi with a real source
                             // so History and Downloads work. It is filtered out of every list.
                             ExternalVideoSource.ID to ExternalVideoSource(),

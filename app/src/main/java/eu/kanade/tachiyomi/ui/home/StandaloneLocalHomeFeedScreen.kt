@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -83,6 +82,7 @@ import tachiyomi.domain.source.manga.service.MangaSourceManager
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.PullRefresh
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -239,7 +239,7 @@ fun StandaloneLocalHomeFeedScreen(
                             ),
                             AppBar.Action(
                                 title = stringResource(MR.strings.action_settings),
-                                icon = Icons.Outlined.Settings,
+                                icon = MaterialSymbols.Rounded.Settings,
                                 onClick = { openSourceSettings() },
                             ),
                         ),

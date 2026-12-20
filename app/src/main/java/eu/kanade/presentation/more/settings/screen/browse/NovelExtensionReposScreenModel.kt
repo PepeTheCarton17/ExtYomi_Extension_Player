@@ -48,15 +48,18 @@ class NovelExtensionReposScreenModel(
     init {
         screenModelScope.launchIO {
             combine(
-                preferences.novelExtensionRepos().changes(),
-                preferences.novelJsPluginRepos().changes(),
-                preferences.novelMangayomiRepos().changes(),
-                preferences.novelIReaderRepos().changes(),
-                preferences.novelShosetsuRepos().changes(),
-            ) { apkRepos, jsRepos, mangayomiRepos, ireaderRepos, shosetsuRepos ->
-                listOf(apkRepos, jsRepos, mangayomiRepos, ireaderRepos, shosetsuRepos)
-            }
-                .collectLatest { reposByKind ->
+                combine(
+                    preferences.novelExtensionRepos().changes(),
+                    preferences.novelJsPluginRepos().changes(),
+                    preferences.novelMangayomiRepos().changes(),
+                    preferences.novelIReaderRepos().changes(),
+                    preferences.novelShosetsuRepos().changes(),
+                ) { apkRepos, jsRepos, mangayomiRepos, ireaderRepos, shosetsuRepos ->
+                    listOf(apkRepos, jsRepos, mangayomiRepos, ireaderRepos, shosetsuRepos)
+                },
+                preferences.hiddenExtensionRepos().changes(),
+            ) { reposByKind, hidden -> reposByKind to hidden }
+                .collectLatest { (reposByKind, hidden) ->
                     val apkRepos = reposByKind[0]
                     val jsRepos = reposByKind[1]
                     val mangayomiRepos = reposByKind[2]
@@ -77,8 +80,13 @@ class NovelExtensionReposScreenModel(
                             add(it.toRepoShim(kind = NovelPluginRepositoryKind.SHOSETSU))
                         }
                     }
-                    mutableState.update {
-                        RepoScreenState.Success(repos = repos.toImmutableSet())
+                    mutableState.update { state ->
+                        val dialog = (state as? RepoScreenState.Success)?.dialog
+                        RepoScreenState.Success(
+                            repos = repos.toImmutableSet(),
+                            dialog = dialog,
+                            hiddenRepos = hidden.toImmutableSet(),
+                        )
                     }
                 }
         }
@@ -229,12 +237,23 @@ class NovelExtensionReposScreenModel(
             preferences.novelShosetsuRepos().getAndSet { it - baseUrl }
             preferences.forgetRepoSourceUrl(baseUrl)
             preferences.forgetNovelRepoFingerprint(baseUrl)
+            preferences.hiddenExtensionRepos().getAndSet { it - ExtensionRepoUrl.normalize(baseUrl) - baseUrl }
             runCatching { extensionManager.findAvailableExtensions() }
             refreshJsPlugins()
         }
     }
 
     fun sourceUrlFor(baseUrl: String): String? = preferences.repoSourceUrl(baseUrl)
+
+    fun enableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        preferences.hiddenExtensionRepos().getAndSet { hidden -> hidden - key - baseUrl }
+    }
+
+    fun disableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        preferences.hiddenExtensionRepos().getAndSet { hidden -> hidden + key + baseUrl }
+    }
 
     fun showDialog(dialog: RepoDialog) {
         mutableState.update {

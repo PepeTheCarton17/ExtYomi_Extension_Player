@@ -34,6 +34,7 @@ class CreateMangaExtensionRepo(
                 repo.shortName,
                 repo.website,
                 repo.signingKeyFingerprint,
+                repo.contactDiscord,
             )
             Result.Success
         } catch (e: SaveExtensionRepoException) {

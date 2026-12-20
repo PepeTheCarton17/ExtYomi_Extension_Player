@@ -7,9 +7,11 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
 import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import mihon.domain.extensionrepo.manga.interactor.CreateMangaExtensionRepo
@@ -18,6 +20,8 @@ import mihon.domain.extensionrepo.manga.interactor.GetMangaExtensionRepo
 import mihon.domain.extensionrepo.manga.interactor.ReplaceMangaExtensionRepo
 import mihon.domain.extensionrepo.manga.interactor.UpdateMangaExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
@@ -40,11 +44,19 @@ class MangaExtensionReposScreenModel(
 
     init {
         screenModelScope.launchIO {
-            getExtensionRepo.subscribeAll()
-                .collectLatest { repos ->
-                    mutableState.update {
+            combine(
+                getExtensionRepo.subscribeAll(),
+                sourcePreferences.hiddenExtensionRepos().changes(),
+            ) { repos, hidden ->
+                repos to hidden
+            }
+                .collectLatest { (repos, hidden) ->
+                    mutableState.update { state ->
+                        val dialog = (state as? RepoScreenState.Success)?.dialog
                         RepoScreenState.Success(
                             repos = repos.toImmutableSet(),
+                            dialog = dialog,
+                            hiddenRepos = hidden.toImmutableSet(),
                         )
                     }
                 }
@@ -115,7 +127,18 @@ class MangaExtensionReposScreenModel(
         screenModelScope.launchIO {
             deleteExtensionRepo.await(baseUrl)
             sourcePreferences.forgetRepoSourceUrl(baseUrl)
+            sourcePreferences.hiddenExtensionRepos().getAndSet { it - ExtensionRepoUrl.normalize(baseUrl) - baseUrl }
         }
+    }
+
+    fun enableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        sourcePreferences.hiddenExtensionRepos().getAndSet { hidden -> hidden - key - baseUrl }
+    }
+
+    fun disableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        sourcePreferences.hiddenExtensionRepos().getAndSet { hidden -> hidden + key + baseUrl }
     }
 
     fun showDialog(dialog: RepoDialog) {
@@ -168,6 +191,7 @@ sealed class RepoScreenState {
         val repos: ImmutableSet<ExtensionRepo>,
         val oldRepos: ImmutableSet<String>? = null,
         val dialog: RepoDialog? = null,
+        val hiddenRepos: ImmutableSet<String> = persistentSetOf(),
     ) : RepoScreenState() {
 
         val isEmpty: Boolean

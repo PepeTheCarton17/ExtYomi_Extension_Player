@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -58,6 +57,7 @@ import tachiyomi.presentation.core.components.IconItem
 import tachiyomi.presentation.core.components.SettingsItemsPaddings
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 
 /**
  * The font manager: built-in families, fonts the reader imported or downloaded (with a delete
@@ -192,7 +192,7 @@ internal fun NovelFontManagerDialog(
                             item {
                                 IconItem(
                                     label = stringResource(AYMR.strings.novel_font_google),
-                                    icon = Icons.Outlined.Download,
+                                    icon = MaterialSymbols.Rounded.Download,
                                     onClick = { showGoogleFonts = true },
                                 )
                             }
@@ -448,7 +448,7 @@ private fun GoogleFontRow(
         when {
             downloading -> CircularProgressIndicator(modifier = Modifier.size(MaterialTheme.padding.large))
             installed != null -> Icon(imageVector = Icons.Outlined.Check, contentDescription = null)
-            else -> Icon(imageVector = Icons.Outlined.Download, contentDescription = null)
+            else -> Icon(imageVector = MaterialSymbols.Rounded.Download, contentDescription = null)
         }
     }
 }

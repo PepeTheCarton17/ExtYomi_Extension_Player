@@ -252,6 +252,25 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.5 - Biblioteca de descargas (anime, manga y novelas), repos con Discord/ocultar e iconos
+
+- Descargas: nueva biblioteca con pestanas Anime/Manga/Novelas, buscador, carrusel de destacados,
+  tarjeta de almacenamiento y detalles, filtros por biblioteca/fuente y por estado, orden,
+  seleccion multiple, borrado y reproductor/lector directo de lo descargado. Usa el diseno de la
+  biblioteca de descargas de Animetail adaptado a las APIs de descargas de ExTYomi y ampliado a
+  novelas.
+- Descargas como fuente local: la entrada "Descargas" sale de Mas (encima de Cola de descargas) y
+  pasa a Fuentes (anime, manga y novelas) solo si se activa "Agregar Lista de descargas como fuente
+  local" en Ajustes > Descargas. Se quitaron las fuentes falsas de descargas del source manager y de
+  la busqueda global para que "Descargas" no aparezca como extension/fuente al buscar.
+- Repositorios: ExtensionRepo guarda `contact_discord` (index.json/index.pb, migraciones 40 y 140),
+  la pantalla de repositorios muestra boton de Discord cuando existe y un boton para ocultar/mostrar
+  el repo. Los repos ocultos se excluyen de las listas de extensiones disponibles (manga/anime) y la
+  preferencia `hidden_extension_repos` los recuerda.
+- Iconos: se anadieron los Material Symbols Rounded usados por Animetail (descarga, ajustes, carpeta,
+  visibilidad, etc.) y se aplicaron a descargas, extensiones, reproductor, lector y Mas.
+- App 0.4.5 / 190.
+
 ## 0.4.4 - Autoscroll fluido, aviso de actualizaciones y AniSkip por calidad
 
 - Lector e Inicio: `WebtoonViewer` y `TextViewer` usan `Dispatchers.Main.immediate` en el scope del

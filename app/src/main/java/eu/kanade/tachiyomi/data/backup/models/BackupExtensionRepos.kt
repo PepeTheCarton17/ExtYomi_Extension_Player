@@ -12,6 +12,7 @@ class BackupExtensionRepos(
     @ProtoNumber(4) var website: String,
     @ProtoNumber(5) var signingKeyFingerprint: String,
     @ProtoNumber(6) var sourceUrl: String? = null,
+    @ProtoNumber(7) var contactDiscord: String? = null,
 )
 
 fun backupExtensionReposMapper(
@@ -24,4 +25,5 @@ fun backupExtensionReposMapper(
     website = repo.website,
     signingKeyFingerprint = repo.signingKeyFingerprint,
     sourceUrl = sourceUrl,
+    contactDiscord = repo.contactDiscord,
 )

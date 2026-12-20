@@ -25,7 +25,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -59,6 +58,7 @@ import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
 
 /**
  * Source profile opened from the bottom navigation bar: real library/downloads/bookmarks,
@@ -821,7 +821,7 @@ private fun CarouselProfileEntryCard(
                         },
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Download,
+                        imageVector = MaterialSymbols.Rounded.Download,
                         contentDescription = null,
                         modifier = Modifier.padding(MaterialTheme.padding.extraSmall),
                     )

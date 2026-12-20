@@ -1,0 +1,1116 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package eu.kanade.presentation.download.library
+
+import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.presentation.components.AdaptiveSheet
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.tachiyomi.data.coil.useBackground
+import eu.kanade.tachiyomi.ui.download.library.domain.DownloadEntryFilter
+import eu.kanade.tachiyomi.ui.download.library.domain.DownloadEntryOrder
+import eu.kanade.tachiyomi.ui.download.library.domain.filterAndSortEntries
+import eu.kanade.tachiyomi.ui.download.library.domain.nextEntry
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadDetailsState
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadEntry
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadMediaKind
+import eu.kanade.tachiyomi.ui.download.library.model.DownloadTitleDetails
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.icons.MaterialSymbols
+import tachiyomi.presentation.core.screens.EmptyScreen
+import tachiyomi.presentation.core.screens.LoadingScreen
+
+@Composable
+fun DownloadTitleScreenContent(
+    kind: DownloadMediaKind,
+    state: DownloadDetailsState,
+    onNavigateUp: () -> Unit,
+    onOpenTitle: () -> Unit,
+    onOpenEntry: (DownloadEntry) -> Unit,
+    onDeleteEntries: (Set<Long>) -> Unit,
+    onDeleteAll: () -> Unit,
+    onSetFinished: (Set<Long>, Boolean) -> Unit,
+    onSetBookmarked: (Set<Long>, Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val details = (state as? DownloadDetailsState.Ready)?.details
+    val entries = details?.entries.orEmpty()
+    var selected by remember { mutableStateOf(emptySet<Long>()) }
+    var filter by rememberSaveable { mutableStateOf(DownloadEntryFilter.ALL) }
+    var order by rememberSaveable { mutableStateOf(DownloadEntryOrder.SOURCE) }
+    var deleteTargets by remember { mutableStateOf<List<DownloadEntry>>(emptyList()) }
+    var deletingAll by remember { mutableStateOf(false) }
+    var detailEntryId by remember { mutableStateOf<Long?>(null) }
+
+    val lazyListState = rememberLazyListState()
+    val filtered = remember(entries, filter, order) { filterAndSortEntries(entries, filter, order) }
+    val next = remember(entries) { nextEntry(entries) }
+    val finishedCount = remember(entries) { entries.count { it.finished } }
+
+    LaunchedEffect(entries) {
+        val ids = entries.mapTo(mutableSetOf()) { it.id }
+        if (selected.any { it !in ids }) {
+            selected = selected.filterTo(mutableSetOf()) { it in ids }
+        }
+        detailEntryId = detailEntryId?.takeIf { it in ids }
+    }
+
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+
+    Scaffold(
+        topBar = {
+            if (selected.isNotEmpty()) {
+                AppBar(
+                    title = selected.size.toString(),
+                    actionModeCounter = selected.size,
+                    onCancelActionMode = { selected = emptySet() },
+                    actionModeActions = {
+                        IconButton(onClick = { selected = entries.mapTo(mutableSetOf()) { it.id } }) {
+                            Icon(
+                                Icons.Outlined.SelectAll,
+                                contentDescription = stringResource(MR.strings.action_select_all),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                deleteTargets = entries.filter { it.id in selected }
+                                deletingAll = false
+                            },
+                        ) {
+                            Icon(
+                                MaterialSymbols.Rounded.Delete,
+                                contentDescription = stringResource(MR.strings.action_delete),
+                            )
+                        }
+                        Box {
+                            var expanded by remember { mutableStateOf(false) }
+                            IconButton(onClick = { expanded = true }) {
+                                Icon(
+                                    Icons.Outlined.MoreVert,
+                                    contentDescription = stringResource(MR.strings.downloads_more_actions),
+                                )
+                            }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(finishedActionLabel(kind, true))) },
+                                    onClick = {
+                                        expanded = false
+                                        onSetFinished(selected, true)
+                                        selected = emptySet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(finishedActionLabel(kind, false))) },
+                                    onClick = {
+                                        expanded = false
+                                        onSetFinished(selected, false)
+                                        selected = emptySet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(bookmarkActionLabel(kind, true))) },
+                                    onClick = {
+                                        expanded = false
+                                        onSetBookmarked(selected, true)
+                                        selected = emptySet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(bookmarkActionLabel(kind, false))) },
+                                    onClick = {
+                                        expanded = false
+                                        onSetBookmarked(selected, false)
+                                        selected = emptySet()
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
+            } else {
+                val currentDetails = details
+                val surface = MaterialTheme.colorScheme.surface
+                AppBar(
+                    title = stringResource(MR.strings.downloads_library_title),
+                    navigateUp = onNavigateUp,
+                    modifier = if (currentDetails != null) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to surface.copy(alpha = 0.88f),
+                                    0.72f to surface.copy(alpha = 0.58f),
+                                    1f to surface.copy(alpha = 0.14f),
+                                ),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                    backgroundColor = if (currentDetails != null) Color.Transparent else null,
+                    actions = {
+                        if (entries.isNotEmpty()) {
+                            IconButton(onClick = { selected = entries.mapTo(mutableSetOf()) { it.id } }) {
+                                Icon(
+                                    Icons.Outlined.SelectAll,
+                                    contentDescription = stringResource(MR.strings.action_select_all),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        },
+    ) { padding ->
+        when (state) {
+            DownloadDetailsState.Loading -> LoadingScreen(Modifier.padding(padding))
+
+            DownloadDetailsState.Failed -> TitleLoadError(
+                onRetry = onRetry,
+                modifier = Modifier.padding(padding),
+            )
+
+            is DownloadDetailsState.Ready -> if (details == null) {
+                EmptyScreen(
+                    stringRes = MR.strings.downloads_library_empty,
+                    modifier = Modifier.padding(padding),
+                )
+            } else {
+                LazyColumn(
+                    state = lazyListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+                ) {
+                    item(key = "hero") {
+                        DownloadedTitleHero(
+                            details = details,
+                            kind = kind,
+                            toolbarInset = padding.calculateTopPadding(),
+                            next = next,
+                            finishedCount = finishedCount,
+                            onOpenEntry = onOpenEntry,
+                            onOpenTitle = onOpenTitle,
+                            onDeleteAll = {
+                                deleteTargets = entries
+                                deletingAll = true
+                            },
+                        )
+                    }
+                    if (details.description?.isNotBlank() == true || details.genres.isNotEmpty()) {
+                        item(key = "synopsis") {
+                            DownloadedTitleSynopsis(details)
+                        }
+                    }
+                    if (entries.isNotEmpty()) {
+                        item(key = "filter") {
+                            DownloadedItemsHeader(
+                                kind = kind,
+                                count = filtered.size,
+                                total = entries.size,
+                                filter = filter,
+                                order = order,
+                                onFilter = { filter = it },
+                                onOrder = { order = it },
+                                onReset = {
+                                    filter = DownloadEntryFilter.ALL
+                                    order = DownloadEntryOrder.SOURCE
+                                },
+                            )
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        item(key = "empty") {
+                            DownloadedItemsEmpty(
+                                kind = kind,
+                                noItems = entries.isEmpty(),
+                                filtered = filter != DownloadEntryFilter.ALL,
+                                onShowAll = { filter = DownloadEntryFilter.ALL },
+                            )
+                        }
+                    }
+                    items(filtered, key = { it.id }, contentType = { "entry" }) { entry ->
+                        DownloadedEntryRow(
+                            entry = entry,
+                            kind = kind,
+                            cover = details.title.cover,
+                            resuming = entry.id == next?.id && entry.started && !entry.finished,
+                            selected = entry.id in selected,
+                            selecting = selected.isNotEmpty(),
+                            onClick = {
+                                if (selected.isNotEmpty()) {
+                                    selected = if (entry.id in selected) selected - entry.id else selected + entry.id
+                                } else {
+                                    onOpenEntry(entry)
+                                }
+                            },
+                            onLongClick = {
+                                selected = if (entry.id in selected) selected - entry.id else selected + entry.id
+                            },
+                            onToggleSelection = {
+                                selected = if (entry.id in selected) selected - entry.id else selected + entry.id
+                            },
+                            onOpen = { onOpenEntry(entry) },
+                            onToggleFinished = { onSetFinished(setOf(entry.id), !entry.finished) },
+                            onToggleBookmark = { onSetBookmarked(setOf(entry.id), !entry.bookmarked) },
+                            onDelete = {
+                                deleteTargets = listOf(entry)
+                                deletingAll = false
+                            },
+                            onShowDetails = { detailEntryId = entry.id },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (deleteTargets.isNotEmpty()) {
+        DeleteEntriesDialog(
+            targets = deleteTargets,
+            deletingAll = deletingAll,
+            kind = kind,
+            onDismiss = {
+                deleteTargets = emptyList()
+                deletingAll = false
+            },
+            onDelete = {
+                if (deletingAll) {
+                    onDeleteAll()
+                } else {
+                    onDeleteEntries(deleteTargets.mapTo(mutableSetOf()) { it.id })
+                }
+                selected = emptySet()
+                deleteTargets = emptyList()
+                deletingAll = false
+            },
+        )
+    }
+
+    details?.entries?.firstOrNull { it.id == detailEntryId }?.let { entry ->
+        DownloadedEntryDetailsSheet(
+            entry = entry,
+            kind = kind,
+            title = details.title.title,
+            onDismiss = { detailEntryId = null },
+        )
+    }
+}
+
+@Composable
+private fun TitleLoadError(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(stringResource(MR.strings.downloads_load_error))
+        TextButton(onClick = onRetry) { Text(stringResource(MR.strings.action_retry)) }
+    }
+}
+
+@Composable
+private fun DownloadedTitleHero(
+    details: DownloadTitleDetails,
+    kind: DownloadMediaKind,
+    toolbarInset: Dp,
+    next: DownloadEntry?,
+    finishedCount: Int,
+    onOpenEntry: (DownloadEntry) -> Unit,
+    onOpenTitle: () -> Unit,
+    onDeleteAll: (() -> Unit)?,
+) {
+    val ink = DownloadLibraryColors.ink(kind)
+    val accent = DownloadLibraryColors.accent(kind)
+    val surface = MaterialTheme.colorScheme.surface
+    val context = LocalContext.current
+    val backdrop = details.title.backdrop
+    val request = remember(context, backdrop) {
+        backdrop?.let { ImageRequest.Builder(context).data(it).useBackground(true).build() }
+    }
+    Box(Modifier.fillMaxWidth().background(ink), contentAlignment = Alignment.TopCenter) {
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            AsyncImage(
+                model = details.title.cover,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    0f to ink.copy(alpha = 0.10f),
+                    0.26f to ink.copy(alpha = 0.28f),
+                    0.54f to ink.copy(alpha = 0.93f),
+                    0.94f to ink,
+                    1f to surface,
+                ),
+            ),
+        )
+        BoxWithConstraints(
+            Modifier.fillMaxWidth()
+                .padding(top = toolbarInset, bottom = 14.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            val artworkSpace = (maxWidth * 0.32f).coerceIn(76.dp, 152.dp)
+            val coverWidth = (maxWidth * 0.24f).coerceIn(64.dp, 116.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Spacer(Modifier.height(artworkSpace))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DownloadCover(
+                        details.title.cover,
+                        Modifier.width(coverWidth).height(coverWidth / 0.70f),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            details.title.title,
+                            color = DownloadLibraryColors.foreground,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val muted = DownloadLibraryColors.foreground.copy(alpha = 0.80f)
+                        Text(details.title.sourceName, color = muted, style = MaterialTheme.typography.bodyMedium)
+                        val count = downloadCountText(kind, details.title.count)
+                        val size = downloadSizeText(details.title.bytes)
+                        Text(
+                            "$count · $size",
+                            color = muted,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        if (details.entries.isEmpty()) {
+                            OutlinedButton(
+                                onClick = onOpenTitle,
+                                modifier = Modifier.align(Alignment.Start).heightIn(min = 40.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(MR.strings.downloads_open_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (details.entries.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(
+                                if (kind == DownloadMediaKind.ANIME) {
+                                    MR.strings.downloads_watched_count
+                                } else {
+                                    MR.strings.downloads_read_count
+                                },
+                                finishedCount,
+                                details.entries.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                        )
+                        LinearProgressIndicator(
+                            progress = { finishedCount.toFloat() / details.entries.size },
+                            modifier = Modifier.weight(1f).height(3.dp).clip(CircleShape),
+                            gapSize = 0.dp,
+                            color = accent,
+                            trackColor = accent.copy(alpha = 0.18f),
+                        )
+                    }
+                }
+                if (details.entries.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        if (next != null) {
+                            Button(
+                                onClick = { onOpenEntry(next) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = MaterialTheme.shapes.medium,
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ink),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                val action = if (next.started && !next.finished) {
+                                    AYMR.strings.action_continue
+                                } else if (kind == DownloadMediaKind.ANIME) {
+                                    AYMR.strings.action_play
+                                } else {
+                                    MR.strings.downloads_read_now
+                                }
+                                Icon(
+                                    if (kind == DownloadMediaKind.ANIME) {
+                                        Icons.Outlined.PlayArrow
+                                    } else {
+                                        Icons.Outlined.Book
+                                    },
+                                    null,
+                                )
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                    Text(stringResource(action), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        next.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenTitle,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = accent.copy(alpha = 0.12f),
+                                contentColor = accent,
+                            ),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = stringResource(MR.strings.downloads_open_title),
+                            )
+                        }
+                        if (onDeleteAll != null) {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { expanded = true },
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = accent.copy(alpha = 0.12f),
+                                        contentColor = accent,
+                                    ),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.MoreVert,
+                                        contentDescription = stringResource(MR.strings.downloads_more_actions),
+                                    )
+                                }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    DownloadsFilterOption(
+                                        stringResource(MR.strings.downloads_delete_all),
+                                        { expanded = false },
+                                        onClick = onDeleteAll,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadedTitleSynopsis(details: DownloadTitleDetails) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var truncated by remember(details.description) { mutableStateOf(false) }
+    val description = details.description?.takeIf(String::isNotBlank)
+    val tagLimit = 6
+    val canToggle = truncated || details.genres.size > tagLimit || expanded
+    val toggleLabel = stringResource(if (expanded) MR.strings.manga_info_collapse else MR.strings.manga_info_expand)
+    val toggleModifier = if (canToggle) {
+        Modifier.clickable { expanded = !expanded }
+    } else {
+        Modifier
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .then(toggleModifier)
+                .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.heightIn(min = 28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val heading = if (description != null) {
+                    MR.strings.downloads_synopsis
+                } else {
+                    MR.strings.downloads_genres
+                }
+                Text(
+                    stringResource(heading),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (canToggle) {
+                    val accent = MaterialTheme.colorScheme.primary
+                    Text(toggleLabel, color = accent, style = MaterialTheme.typography.labelLarge)
+                    Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = accent)
+                }
+            }
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (expanded) Int.MAX_VALUE else 5,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
+                )
+            }
+            if (details.genres.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val genres = if (expanded) details.genres else details.genres.take(tagLimit)
+                    genres.forEach { genre -> DownloadDetailTag(genre) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadDetailTag(text: String) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+        Text(text, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun DownloadedItemsHeader(
+    kind: DownloadMediaKind,
+    count: Int,
+    total: Int,
+    filter: DownloadEntryFilter,
+    order: DownloadEntryOrder,
+    onFilter: (DownloadEntryFilter) -> Unit,
+    onOrder: (DownloadEntryOrder) -> Unit,
+    onReset: () -> Unit,
+) {
+    val filterActive = filter != DownloadEntryFilter.ALL
+    val orderActive = order != DownloadEntryOrder.SOURCE
+    val countLabel = if (filterActive) {
+        stringResource(MR.strings.downloads_showing_items, count, total)
+    } else {
+        downloadCountText(kind, count)
+    }
+    DownloadsSectionHeader(
+        title = stringResource(
+            if (kind == DownloadMediaKind.ANIME) {
+                AYMR.strings.downloaded_episodes
+            } else {
+                MR.strings.downloaded_chapters
+            },
+        ),
+        count = countLabel,
+        onReset = onReset.takeIf { orderActive || (filterActive && count > 0) },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        controlsPerRow = 2,
+    ) {
+        DownloadsFilterControl(
+            label = if (filterActive) {
+                stringResource(filter.label())
+            } else {
+                stringResource(MR.strings.downloads_item_status)
+            },
+            icon = Icons.Outlined.FilterList,
+            active = filterActive,
+        ) { close ->
+            DownloadEntryFilter.entries.forEach { option ->
+                DownloadsFilterOption(stringResource(option.label()), close, option == filter) {
+                    onFilter(option)
+                }
+            }
+        }
+        DownloadsFilterControl(
+            label = if (orderActive) {
+                stringResource(order.label())
+            } else {
+                stringResource(MR.strings.action_sort)
+            },
+            icon = Icons.AutoMirrored.Outlined.Sort,
+            active = orderActive,
+        ) { close ->
+            DownloadEntryOrder.entries.forEach { option ->
+                DownloadsFilterOption(stringResource(option.label()), close, option == order) {
+                    onOrder(option)
+                }
+            }
+        }
+    }
+}
+
+private fun DownloadEntryFilter.label(): StringResource = when (this) {
+    DownloadEntryFilter.ALL -> MR.strings.downloads_filter_all
+    DownloadEntryFilter.UNFINISHED -> MR.strings.downloads_filter_unfinished
+    DownloadEntryFilter.STARTED -> MR.strings.downloads_filter_started
+    DownloadEntryFilter.FINISHED -> MR.strings.downloads_filter_finished
+    DownloadEntryFilter.BOOKMARKED -> MR.strings.downloads_filter_bookmarked
+}
+
+private fun DownloadEntryOrder.label(): StringResource = when (this) {
+    DownloadEntryOrder.SOURCE -> MR.strings.downloads_order_source
+    DownloadEntryOrder.NUMBER_ASCENDING -> MR.strings.downloads_order_number_asc
+    DownloadEntryOrder.NUMBER_DESCENDING -> MR.strings.downloads_order_number_desc
+    DownloadEntryOrder.MODIFIED -> MR.strings.downloads_order_modified
+    DownloadEntryOrder.SIZE -> MR.strings.downloads_order_size
+}
+
+private fun finishedActionLabel(kind: DownloadMediaKind, finished: Boolean): StringResource {
+    return if (kind == DownloadMediaKind.ANIME) {
+        if (finished) AYMR.strings.action_mark_as_seen else AYMR.strings.action_mark_as_unseen
+    } else {
+        if (finished) MR.strings.action_mark_as_read else MR.strings.action_mark_as_unread
+    }
+}
+
+private fun bookmarkActionLabel(kind: DownloadMediaKind, bookmarked: Boolean): StringResource {
+    return if (kind == DownloadMediaKind.ANIME) {
+        if (bookmarked) AYMR.strings.action_bookmark_episode else AYMR.strings.action_remove_bookmark_episode
+    } else {
+        if (bookmarked) MR.strings.action_bookmark else MR.strings.action_remove_bookmark
+    }
+}
+
+@Composable
+private fun DownloadedEntryRow(
+    entry: DownloadEntry,
+    kind: DownloadMediaKind,
+    cover: Any,
+    resuming: Boolean,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelection: () -> Unit,
+    onOpen: () -> Unit,
+    onToggleFinished: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onDelete: () -> Unit,
+    onShowDetails: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val rowColor = when {
+        selected -> colors.secondaryContainer
+        resuming -> colors.surfaceContainerHigh
+        else -> colors.surfaceContainerLow
+    }
+    val status = when {
+        entry.started && !entry.finished && kind == DownloadMediaKind.ANIME -> stringResource(
+            MR.strings.downloads_resume_watch,
+            DateUtils.formatElapsedTime(entry.position / 1000),
+        )
+        entry.started && !entry.finished -> stringResource(
+            MR.strings.downloads_resume_read,
+            entry.position + 1,
+        )
+        entry.finished -> stringResource(
+            if (kind == DownloadMediaKind.ANIME) MR.strings.downloads_watched else MR.strings.downloads_read,
+        )
+        else -> stringResource(MR.strings.downloads_filter_unfinished)
+    }
+    val fileInfo = listOfNotNull(
+        downloadSizeText(entry.bytes),
+        entry.scanlator?.takeIf(String::isNotBlank),
+    ).joinToString(" · ")
+
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Surface(
+            color = rowColor,
+            shape = MaterialTheme.shapes.large,
+            border = if (selected || resuming) {
+                BorderStroke(1.dp, colors.primary.copy(alpha = if (selected) 1f else 0.45f))
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .semantics { this.selected = selected },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f)
+                        .combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                            onLongClickLabel = stringResource(MR.strings.downloads_select),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DownloadCover(
+                        cover,
+                        Modifier.width(52.dp).aspectRatio(0.70f).clip(MaterialTheme.shapes.small),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            entry.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (entry.finished) {
+                                    Icon(
+                                        Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Text(
+                                    status,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (entry.started && !entry.finished) colors.primary else colors.onSurface,
+                                )
+                                if (entry.bookmarked) {
+                                    Icon(
+                                        Icons.Outlined.Bookmark,
+                                        contentDescription = stringResource(MR.strings.action_filter_bookmarked),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = colors.primary,
+                                    )
+                                }
+                            }
+                            if (fileInfo.isNotBlank()) {
+                                Text(
+                                    fileInfo,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (selecting) {
+                    IconButton(onClick = onToggleSelection) {
+                        Icon(
+                            if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = stringResource(MR.strings.downloads_select),
+                        )
+                    }
+                } else {
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { expanded = true }) {
+                            Icon(
+                                Icons.Outlined.MoreVert,
+                                contentDescription = stringResource(MR.strings.downloads_more_actions),
+                            )
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            val close = { expanded = false }
+                            EntryAction(
+                                stringResource(MR.strings.downloads_item_details),
+                                Icons.Outlined.Info,
+                                close,
+                                onShowDetails,
+                            )
+                            EntryAction(
+                                stringResource(
+                                    if (kind == DownloadMediaKind.ANIME) {
+                                        AYMR.strings.action_play
+                                    } else {
+                                        MR.strings.downloads_read_now
+                                    },
+                                ),
+                                if (kind == DownloadMediaKind.ANIME) {
+                                    Icons.Outlined.PlayArrow
+                                } else if (kind == DownloadMediaKind.NOVEL) {
+                                    Icons.Outlined.AutoStories
+                                } else {
+                                    Icons.Outlined.Book
+                                },
+                                close,
+                                onOpen,
+                            )
+                            EntryAction(
+                                stringResource(finishedActionLabel(kind, !entry.finished)),
+                                Icons.Outlined.Check,
+                                close,
+                                onToggleFinished,
+                            )
+                            EntryAction(
+                                stringResource(bookmarkActionLabel(kind, !entry.bookmarked)),
+                                Icons.Outlined.Bookmark,
+                                close,
+                                onToggleBookmark,
+                            )
+                            EntryAction(
+                                stringResource(MR.strings.action_delete),
+                                MaterialSymbols.Rounded.Delete,
+                                close,
+                                onDelete,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryAction(
+    label: String,
+    icon: ImageVector,
+    close: () -> Unit,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        onClick = {
+            close()
+            onClick()
+        },
+    )
+}
+
+@Composable
+private fun DownloadedItemsEmpty(
+    kind: DownloadMediaKind,
+    noItems: Boolean,
+    filtered: Boolean,
+    onShowAll: () -> Unit,
+) {
+    val message = if (noItems) {
+        if (kind == DownloadMediaKind.ANIME) MR.strings.downloads_no_episodes else MR.strings.downloads_no_chapters
+    } else {
+        MR.strings.no_results_found
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Column(
+                Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(stringResource(message), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (filtered) {
+                    TextButton(onClick = onShowAll) {
+                        Text(stringResource(MR.strings.downloads_show_all_items))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteEntriesDialog(
+    targets: List<DownloadEntry>,
+    deletingAll: Boolean,
+    kind: DownloadMediaKind,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val summary = targets.singleOrNull()?.name ?: downloadCountText(kind, targets.size)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    if (deletingAll) MR.strings.downloads_delete_all else MR.strings.downloads_delete_selected,
+                ),
+            )
+        },
+        text = { Text("$summary\n\n${stringResource(MR.strings.downloads_delete_message)}") },
+        confirmButton = {
+            TextButton(onClick = onDelete) { Text(stringResource(MR.strings.action_delete)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(MR.strings.action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun DownloadedEntryDetailsSheet(
+    entry: DownloadEntry,
+    kind: DownloadMediaKind,
+    title: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val modified = entry.modifiedAt.takeIf { it > 0 }?.let {
+        DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+    }
+    AdaptiveSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(MR.strings.downloads_item_details),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(MaterialSymbols.Rounded.Close, contentDescription = stringResource(MR.strings.action_close))
+                }
+            }
+            Text(entry.name, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val statusRes = when {
+                entry.finished && kind == DownloadMediaKind.ANIME -> MR.strings.downloads_watched
+                entry.finished -> MR.strings.downloads_read
+                entry.started -> MR.strings.downloads_in_progress
+                else -> MR.strings.downloads_filter_unfinished
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DownloadDetailTag(stringResource(statusRes))
+                if (entry.bookmarked) DownloadDetailTag(stringResource(MR.strings.action_filter_bookmarked))
+                DownloadDetailTag(downloadSizeText(entry.bytes))
+            }
+            DownloadDetailsSection(
+                title = stringResource(MR.strings.downloads_file_section),
+                rows = buildList {
+                    add(stringResource(MR.strings.downloads_file_name) to entry.fileName)
+                    add(stringResource(MR.strings.downloads_file_size) to downloadSizeText(entry.bytes))
+                    add(stringResource(MR.strings.downloads_file_path) to entry.filePath)
+                    modified?.let { add(stringResource(MR.strings.downloads_file_modified) to it) }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadDetailsSection(title: String, rows: List<Pair<String, String>>) {
+    if (rows.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.primary,
+        )
+        rows.forEachIndexed { index, (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    label,
+                    modifier = Modifier.weight(0.9f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Text(
+                    value,
+                    modifier = Modifier.weight(1.25f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (index < rows.lastIndex) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+        }
+    }
+}

@@ -101,6 +101,9 @@ class SourcePreferences(
         return urls[key] ?: urls[baseUrl] ?: urls[baseUrl.trim()]
     }
 
+    /** Base URLs of repositories hidden from the available extensions list. */
+    fun hiddenExtensionRepos() = preferenceStore.getStringSet("hidden_extension_repos", emptySet())
+
     /** Records the index a repo actually served, without overwriting the URL the user pasted. */
     fun rememberRepoSourceUrlIfAbsent(baseUrl: String, sourceUrl: String) {
         if (repoSourceUrl(baseUrl) == null) rememberRepoSourceUrl(baseUrl, sourceUrl)

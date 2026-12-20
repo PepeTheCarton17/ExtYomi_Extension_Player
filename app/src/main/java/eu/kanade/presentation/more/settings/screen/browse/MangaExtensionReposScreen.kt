@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.flow.collectLatest
+import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
 
 class MangaExtensionReposScreen(
@@ -48,6 +49,7 @@ class MangaExtensionReposScreen(
             state = successState,
             onClickCreate = { screenModel.showDialog(RepoDialog.Create) },
             onOpenWebsite = { context.openInBrowser(it.website) },
+            onOpenDiscord = { repo -> repo.contactDiscord?.let { context.openInBrowser(discordUrl(it)) } },
             onCopyUrl = { repo ->
                 val url = copiedRepoUrl(repo.baseUrl, screenModel.sourceUrlFor(repo.baseUrl))
                 context.copyToClipboard(url, url)
@@ -55,6 +57,15 @@ class MangaExtensionReposScreen(
             onClickDelete = { screenModel.showDialog(RepoDialog.Delete(it)) },
             onClickRefresh = { screenModel.refreshRepos() },
             navigateUp = navigator::pop,
+            hiddenRepos = successState.hiddenRepos,
+            onClickEnable = { baseUrl ->
+                screenModel.enableRepo(baseUrl)
+                context.toast(MR.strings.repo_visible)
+            },
+            onClickDisable = { baseUrl ->
+                screenModel.disableRepo(baseUrl)
+                context.toast(MR.strings.repo_hidden)
+            },
         )
 
         when (val dialog = successState.dialog) {

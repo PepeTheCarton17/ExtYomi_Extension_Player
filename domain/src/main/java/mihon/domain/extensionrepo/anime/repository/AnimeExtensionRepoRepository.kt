@@ -21,6 +21,7 @@ interface AnimeExtensionRepoRepository {
         shortName: String?,
         website: String,
         signingKeyFingerprint: String,
+        contactDiscord: String? = null,
     )
 
     suspend fun upsertRepo(
@@ -29,6 +30,7 @@ interface AnimeExtensionRepoRepository {
         shortName: String?,
         website: String,
         signingKeyFingerprint: String,
+        contactDiscord: String? = null,
     )
 
     suspend fun upsertRepo(repo: ExtensionRepo) {
@@ -38,6 +40,7 @@ interface AnimeExtensionRepoRepository {
             shortName = repo.shortName,
             website = repo.website,
             signingKeyFingerprint = repo.signingKeyFingerprint,
+            contactDiscord = repo.contactDiscord,
         )
     }
 

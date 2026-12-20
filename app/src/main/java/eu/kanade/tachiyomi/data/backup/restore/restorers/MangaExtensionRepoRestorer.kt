@@ -56,6 +56,7 @@ class MangaExtensionRepoRestorer(
                 backupRepo.shortName,
                 backupRepo.website,
                 backupRepo.signingKeyFingerprint,
+                backupRepo.contactDiscord,
             )
             sourcePreferences.rememberRepoSourceUrl(canonicalBase, sourceUrl)
             return
@@ -69,6 +70,7 @@ class MangaExtensionRepoRestorer(
             shortName = backupRepo.shortName,
             website = backupRepo.website,
             signingKeyFingerprint = backupRepo.signingKeyFingerprint,
+            contactDiscord = backupRepo.contactDiscord,
         )
         val rowsToDelete = dbRepos.filter { repo ->
             repo.baseUrl != canonicalBase &&

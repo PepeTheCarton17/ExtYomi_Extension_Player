@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import mihon.domain.extensionrepo.anime.interactor.CreateAnimeExtensionRepo
@@ -15,6 +16,8 @@ import mihon.domain.extensionrepo.anime.interactor.GetAnimeExtensionRepo
 import mihon.domain.extensionrepo.anime.interactor.ReplaceAnimeExtensionRepo
 import mihon.domain.extensionrepo.anime.interactor.UpdateAnimeExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.lang.launchIO
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -35,11 +38,19 @@ class AnimeExtensionReposScreenModel(
 
     init {
         screenModelScope.launchIO {
-            getExtensionRepo.subscribeAll()
-                .collectLatest { repos ->
-                    mutableState.update {
+            combine(
+                getExtensionRepo.subscribeAll(),
+                sourcePreferences.hiddenExtensionRepos().changes(),
+            ) { repos, hidden ->
+                repos to hidden
+            }
+                .collectLatest { (repos, hidden) ->
+                    mutableState.update { state ->
+                        val dialog = (state as? RepoScreenState.Success)?.dialog
                         RepoScreenState.Success(
                             repos = repos.toImmutableSet(),
+                            dialog = dialog,
+                            hiddenRepos = hidden.toImmutableSet(),
                         )
                     }
                 }
@@ -110,7 +121,18 @@ class AnimeExtensionReposScreenModel(
         screenModelScope.launchIO {
             deleteExtensionRepo.await(baseUrl)
             sourcePreferences.forgetRepoSourceUrl(baseUrl)
+            sourcePreferences.hiddenExtensionRepos().getAndSet { it - ExtensionRepoUrl.normalize(baseUrl) - baseUrl }
         }
+    }
+
+    fun enableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        sourcePreferences.hiddenExtensionRepos().getAndSet { hidden -> hidden - key - baseUrl }
+    }
+
+    fun disableRepo(baseUrl: String) {
+        val key = ExtensionRepoUrl.normalize(baseUrl)
+        sourcePreferences.hiddenExtensionRepos().getAndSet { hidden -> hidden + key + baseUrl }
     }
 
     fun showDialog(dialog: RepoDialog) {
