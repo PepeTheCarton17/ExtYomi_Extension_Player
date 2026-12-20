@@ -252,6 +252,15 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.8 - Fix crash al cambiar pestanas de Descargas con carrusel
+
+- Descargas: `DownloadFeatureCarousel` conservaba el `PagerState` al cambiar de pestana
+  (`rememberPagerState` en el mismo slot de composicion). Si Manga estaba en la pagina 2 y
+  Novelas tenia un solo titulo destacado, el pager pedia `titles[1]` sobre una lista de tamano 1
+  (`Collections$SingletonList.get(1)`). Ahora el carrusel se recrea con `key(kind, ids)` y se
+  protege el indice con `getOrNull`, `coerceIn` y `LaunchedEffect(titles.size)`.
+- App 0.4.8 / 193.
+
 ## 0.4.7 - Sincronizacion mas rapida, sin ecos, backup de estado y escaner QR
 
 - Sincronizacion: cache compartida del outbox (eventos y tamanos ya parseados) e `enqueueAll`

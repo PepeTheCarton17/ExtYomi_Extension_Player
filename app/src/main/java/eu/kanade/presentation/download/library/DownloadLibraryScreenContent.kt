@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -256,21 +257,26 @@ fun DownloadLibraryScreenContent(
                             onShowStorage = { showStorage = true },
                             carousel = if (showArtwork) {
                                 {
-                                    DownloadFeatureCarousel(
-                                        titles = featured,
-                                        kind = kind,
-                                        selected = selected,
-                                        onTitle = { id ->
-                                            if (selected.isNotEmpty()) {
+                                    // A shared pager state would keep its page index when switching
+                                    // tabs; Manga page 2 -> one-item Novel list indexed titles[1]
+                                    // and crashed. Reset the carousel per media kind and title set.
+                                    key(kind, featured.map { it.id }) {
+                                        DownloadFeatureCarousel(
+                                            titles = featured,
+                                            kind = kind,
+                                            selected = selected,
+                                            onTitle = { id ->
+                                                if (selected.isNotEmpty()) {
+                                                    selected = if (id in selected) selected - id else selected + id
+                                                } else {
+                                                    onOpenTitle(kind, id)
+                                                }
+                                            },
+                                            onSelect = { id ->
                                                 selected = if (id in selected) selected - id else selected + id
-                                            } else {
-                                                onOpenTitle(kind, id)
-                                            }
-                                        },
-                                        onSelect = { id ->
-                                            selected = if (id in selected) selected - id else selected + id
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             } else {
                                 null

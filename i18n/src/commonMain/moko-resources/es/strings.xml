@@ -1277,6 +1277,7 @@
     <string name="repo_show">Mostrar repositorio</string>
     <string name="repo_hidden">Repositorio oculto</string>
     <string name="repo_visible">Repositorio visible</string>
+    <string name="changelog_0_4_8_1">Descargas: corregido un cierre inesperado al cambiar entre las pestañas Anime, Manga y Novelas cuando había un título destacado en el carrusel superior.</string>
     <string name="changelog_0_4_7_1">Sincronización entre dispositivos: las bibliotecas grandes se aplican y envían mucho más rápido, y los eventos pendientes ya no vuelven a subir por cambios duplicados.</string>
     <string name="changelog_0_4_7_2">Sincronización entre dispositivos: se mantienen las alternativas de conexión para emuladores y WSA, y un enlace activo puede enviar más lotes por sesión.</string>
     <string name="changelog_0_4_7_3">Copias de seguridad: una nueva opción guarda la base de la sincronización y los cambios pendientes, para que restaurar una copia no reenvíe toda la biblioteca.</string>

@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -503,6 +504,11 @@ internal fun DownloadFeatureCarousel(
 ) {
     if (titles.isEmpty()) return
     val pager = rememberPagerState { titles.size }
+    LaunchedEffect(titles.size) {
+        if (titles.isNotEmpty() && pager.currentPage > titles.lastIndex) {
+            pager.scrollToPage(titles.lastIndex)
+        }
+    }
     val scope = rememberCoroutineScope()
     val ink = DownloadLibraryColors.ink(kind)
     val accent = DownloadLibraryColors.accent(kind)
@@ -513,19 +519,20 @@ internal fun DownloadFeatureCarousel(
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxWidth(),
-            key = { titles[it].id },
+            key = { index -> titles.getOrNull(index)?.id ?: index },
         ) { index ->
-            val title = titles[index]
-            DownloadFeatureCard(
-                title = title,
-                kind = kind,
-                artworkHeight = artworkHeight,
-                inlineCount = inlineCount,
-                hasIndicators = titles.size > 1,
-                selected = title.id in selected,
-                onClick = { onTitle(title.id) },
-                onLongClick = { onSelect(title.id) },
-            )
+            titles.getOrNull(index)?.let { title ->
+                DownloadFeatureCard(
+                    title = title,
+                    kind = kind,
+                    artworkHeight = artworkHeight,
+                    inlineCount = inlineCount,
+                    hasIndicators = titles.size > 1,
+                    selected = title.id in selected,
+                    onClick = { onTitle(title.id) },
+                    onLongClick = { onSelect(title.id) },
+                )
+            }
         }
         if (titles.size > 1) {
             Row(
@@ -534,8 +541,9 @@ internal fun DownloadFeatureCarousel(
                     .selectableGroup(),
                 horizontalArrangement = Arrangement.Center,
             ) {
+                val currentPage = pager.currentPage.coerceIn(0, titles.lastIndex)
                 titles.indices.forEach { index ->
-                    val active = index == pager.currentPage
+                    val active = index == currentPage
                     val label = stringResource(MR.strings.downloads_carousel_position, index + 1, titles.size)
                     Box(
                         modifier = Modifier.size(width = 46.dp, height = 40.dp)
