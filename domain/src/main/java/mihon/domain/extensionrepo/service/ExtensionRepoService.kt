@@ -45,7 +45,14 @@ class ExtensionRepoService(
             // Legacy Mihon/Tachiyomi repositories publish metadata in repo.json. Newer stores
             // (Keiyoushi and friends) only publish a store index as index.pb or index.json, while
             // migrated legacy repos point to their v2 index from repo.json through index_v2.
-            val legacy = attempt("repo.json") { fetchLegacyRepoMeta(baseUrl) }
+            val legacy = try {
+                fetchLegacyRepoMeta(baseUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += "repo.json" to e
+                null
+            }
             if (legacy != null) {
                 val indexV2 = legacy.indexV2?.takeIf { it.isNotBlank() }
                 if (indexV2 != null) {
