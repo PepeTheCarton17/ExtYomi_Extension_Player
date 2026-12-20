@@ -34,7 +34,7 @@ import uy.kohesive.injekt.api.get
 import java.util.Date
 
 /** Outcome of applying one remote filter: LWW result plus the hash of the stored value. */
-internal data class DeviceSyncFilterApplyResult(
+data class DeviceSyncFilterApplyResult(
     val applied: Boolean,
     val settingHash: String?,
 )
