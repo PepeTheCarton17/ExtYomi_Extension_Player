@@ -760,7 +760,9 @@ internal fun BannerValue(label: String, value: String, color: Color, modifier: M
     }
 }
 
-internal data class DownloadStorageUsage(val downloads: Long?, val otherUsed: Long, val free: Long)
+internal data class DownloadStorageUsage(val downloads: Long?, val otherUsed: Long, val free: Long) {
+    val used: Long get() = otherUsed + (downloads ?: 0L)
+}
 
 internal fun storageUsage(volume: DownloadVolume?, occupied: Long?): DownloadStorageUsage? {
     val total = volume?.totalBytes?.takeIf { it > 0L } ?: return null
