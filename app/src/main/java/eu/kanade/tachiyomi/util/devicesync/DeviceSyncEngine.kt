@@ -119,11 +119,16 @@ object DeviceSyncEngine {
     private const val MAX_EVENTS_PER_BATCH = 24
     private const val MAX_CHARS_PER_BATCH = 256_000
 
-    // Sending faster than the receiver applies only grows the inbox counter. Five batches of 24
-    // events per 2 s tick matches a 128-event drain and stays under the 16-replies/3 s mailbox poll.
-    private const val MAX_BATCHES_PER_TICK = 5
+    // Sending faster than the receiver applies only grows the inbox counter. Eight batches of 24
+    // events per tick keep the outbox moving; MAILBOX bursts are additionally bounded by batch
+    // count and queued ciphertext so WSA's 32-reply poll is not flooded.
+    private const val MAX_BATCHES_PER_TICK = 8
+    private const val MAX_MAILBOX_BATCHES_PER_CYCLE = 8
+    private const val MAX_MAILBOX_QUEUED_CHARS = 200_000
+    private const val MAX_MAILBOX_TOTAL_CHARS = 600_000
     private const val MAX_INBOX_PER_DRAIN = 128
     private const val MAX_ACKS_PER_MESSAGE = 500
+    private const val MAX_POLL_ACK_IDS = 512
 
     /** Entry events are split before enqueueing, so a single chapter list can never block the outbox. */
     private const val MAX_EVENT_CHARS = 200_000
@@ -161,7 +166,7 @@ object DeviceSyncEngine {
     private var joinTarget: DevicePairingMessage? = null
     private var joinEndpoints: List<String> = emptyList()
     private var pendingVerify: DeviceSyncMessage? = null
-    private var pollAckIds: Set<String> = emptySet()
+    private var pollAckIds: List<String> = emptyList()
     private var confirmedCandidates: Set<String> = emptySet()
     private var backgroundJobs: List<Job> = emptyList()
 
@@ -176,6 +181,14 @@ object DeviceSyncEngine {
     private var joinRetryJob: Job? = null
     private var scheduledOutboundJob: Job? = null
     private var localChangeJob: Job? = null
+    private var deferredLocalScanJob: Job? = null
+
+    /** Set while drainInbox applies a remote batch; local observers must not echo half-applied state. */
+    @Volatile private var applyingRemote = false
+
+    @Volatile private var deferredLocalChange = false
+
+    @Volatile private var deferredLocalContext: Context? = null
 
     /** Bounds the background link so a quiet paired device does not poll forever. */
     private var backgroundGuardJob: Job? = null
@@ -828,9 +841,20 @@ object DeviceSyncEngine {
                             return@forEach
                         }
                         var batches = 0
+                        var mailboxBatches = 0
                         var remaining = true
                         var queuedThisCycle = false
-                        while (batches < MAX_BATCHES_PER_TICK && remaining && !queuedThisCycle) {
+                        while (
+                            batches < MAX_BATCHES_PER_TICK &&
+                            remaining &&
+                            (
+                                !queuedThisCycle ||
+                                    (
+                                        mailboxBatches < MAX_MAILBOX_BATCHES_PER_CYCLE &&
+                                            transport.queuedReplyChars(peer.deviceId) < MAX_MAILBOX_QUEUED_CHARS
+                                        )
+                                )
+                        ) {
                             val events = requireStore().outboxBatchForPeer(
                                 peer.deviceId,
                                 MAX_EVENTS_PER_BATCH,
@@ -862,9 +886,11 @@ object DeviceSyncEngine {
                                 markProgress()
                                 batches++
                             } else if (result == DeviceSyncDelivery.MAILBOX) {
-                                // The envelope keeps its mailbox order and arrives in due course,
-                                // but one queued batch per cycle avoids WSA's 32-reply cap. Close
-                                // this session; the next batch opens a fresh one.
+                                // Keep queueing in this session while the mailbox budget allows;
+                                // the envelopes keep their order and the peer collects them on its
+                                // next poll. Close the session when the budget or batch cap is hit.
+                                batches++
+                                mailboxBatches++
                                 queuedThisCycle = true
                             } else {
                                 break
@@ -1027,6 +1053,13 @@ object DeviceSyncEngine {
 
     /** Coalesced entry point used by library/category observers in [android.app.Application]. */
     fun requestLocalChange(context: Context) {
+        // Remote applies trigger local observers; defer that scan until drainInbox finishes so
+        // we never diff half-applied state against stale hashes and echo it back.
+        if (applyingRemote) {
+            deferredLocalChange = true
+            deferredLocalContext = context
+            return
+        }
         if (!scheduled.compareAndSet(false, true)) return
         localChangeJob = scope.launch {
             try {
@@ -1048,39 +1081,49 @@ object DeviceSyncEngine {
     /** Diffs the local library against the last snapshot and queues only changed entries. */
     suspend fun recordLocalChanges() = withContext(Dispatchers.IO) {
         localMutex.withLock {
-            if (activePeers(requireStore().loadConfig().peers).isEmpty()) return@withLock
-            val snapshot = DeviceSyncSnapshotBuilder(requireStore(), config.deviceId).build()
-            val hashes = requireStore().loadHashes().toMutableMap()
-            val liveKeys = snapshot.entries.map { it.key }.toSet()
-            val now = System.currentTimeMillis()
-            var changed = false
+            // Never diff the database while drainInbox is applying remote rows. Lock order is
+            // always localMutex -> inboxMutex; drainInbox never takes localMutex.
+            inboxMutex.withLock inbox@{
+                if (activePeers(requireStore().loadConfig().peers).isEmpty()) return@inbox
+                // Keep the new revision/category baseline in memory until the queued events are
+                // safely on disk; persisting hashes first and crashing would lose those changes.
+                val builder = DeviceSyncSnapshotBuilder(
+                    requireStore(),
+                    config.deviceId,
+                    persistLocalState = false,
+                )
+                val snapshot = builder.build()
+                val hashes = requireStore().loadHashes().toMutableMap()
+                val liveKeys = snapshot.entries.map { it.key }.toSet()
+                val now = System.currentTimeMillis()
+                var changed = false
+                val queued = mutableListOf<DeviceSyncEvent>()
 
-            snapshot.entries.forEach { entry ->
-                val fingerprint = requireStore().fingerprint(entry)
-                if (hashes[entry.key] != fingerprint) {
-                    val baseSeq = ++seq
-                    val event = DeviceSyncEvent(
-                        opId = UUID.randomUUID().toString(),
-                        author = config.deviceId,
-                        seq = baseSeq,
-                        createdAt = now,
-                        revision = snapshot.revision,
-                        entry = entry,
-                    )
-                    val chunks = event.splitForSize(MAX_EVENT_CHARS)
-                    chunks.forEachIndexed { index, chunk ->
-                        requireStore().enqueue(chunk.copy(seq = baseSeq + index))
+                snapshot.entries.forEach { entry ->
+                    val fingerprint = requireStore().fingerprint(entry)
+                    if (hashes[entry.key] != fingerprint) {
+                        val baseSeq = ++seq
+                        val event = DeviceSyncEvent(
+                            opId = UUID.randomUUID().toString(),
+                            author = config.deviceId,
+                            seq = baseSeq,
+                            createdAt = now,
+                            revision = snapshot.revision,
+                            entry = entry,
+                        )
+                        val chunks = event.splitForSize(MAX_EVENT_CHARS)
+                        chunks.forEachIndexed { index, chunk ->
+                            queued += chunk.copy(seq = baseSeq + index)
+                        }
+                        seq = baseSeq + chunks.lastIndex
+                        hashes[entry.key] = fingerprint
+                        changed = true
                     }
-                    seq = baseSeq + chunks.lastIndex
-                    hashes[entry.key] = fingerprint
-                    changed = true
                 }
-            }
-            hashes.keys.minus(liveKeys).forEach { key ->
-                val parts = key.split(":", limit = 3)
-                if (parts.size != 3) return@forEach
-                requireStore().enqueue(
-                    DeviceSyncEvent(
+                hashes.keys.minus(liveKeys).forEach { key ->
+                    val parts = key.split(":", limit = 3)
+                    if (parts.size != 3) return@forEach
+                    queued += DeviceSyncEvent(
                         opId = UUID.randomUUID().toString(),
                         author = config.deviceId,
                         seq = ++seq,
@@ -1096,88 +1139,89 @@ object DeviceSyncEngine {
                             revision = snapshot.revision,
                             author = config.deviceId,
                         ),
-                    ),
-                )
-                hashes.remove(key)
-                changed = true
-            }
-            if (changed) requireStore().saveHashes(hashes)
+                    )
+                    hashes.remove(key)
+                    changed = true
+                }
+                val hashesChanged = changed
 
-            val (filters, settingHashes) = DeviceSyncSettings.collect(
-                requireStore().loadSettingHashes(),
-                now,
-                config.syncDeviceSettings,
-            )
-            filters.forEach { filter ->
-                requireStore().enqueue(
-                    DeviceSyncEvent(
+                val (filters, settingHashes) = DeviceSyncSettings.collect(
+                    requireStore().loadSettingHashes(),
+                    now,
+                    config.syncDeviceSettings,
+                )
+                filters.forEach { filter ->
+                    queued += DeviceSyncEvent(
                         opId = UUID.randomUUID().toString(),
                         author = config.deviceId,
                         seq = ++seq,
                         createdAt = now,
                         revision = snapshot.revision,
                         filter = filter,
-                    ),
-                )
-            }
-            if (filters.isNotEmpty()) requireStore().saveSettingHashes(settingHashes)
-
-            // Repos are diffed only when their own "last edited" marker moved. One edit becomes
-            // two tiny events (ADD and REMOVE), never a comparison of the whole Explorar section.
-            val repoChanges = DeviceSyncRepoCollector(requireStore()).changes(now, config.deviceId)
-            if (repoChanges.isNotEmpty()) {
-                DeviceSyncRepoLock.mutex.withLock {
-                    val repoMarkers = requireStore().loadRepoMarkers().toMutableMap()
-                    repoChanges.forEach { change ->
-                        val addOpId = UUID.randomUUID().toString()
-                        val removeOpId = UUID.randomUUID().toString()
-                        listOf(change.add to addOpId, change.remove to removeOpId).forEach { (delta, opId) ->
-                            requireStore().enqueue(
-                                DeviceSyncEvent(
-                                    opId = opId,
-                                    author = config.deviceId,
-                                    seq = ++seq,
-                                    createdAt = now,
-                                    revision = snapshot.revision,
-                                    repoDelta = delta,
-                                ),
-                            )
-                        }
-                        val marker = repoMarkers[change.kind] ?: DeviceSyncRepoMarker()
-                        repoMarkers[change.kind] = marker.copy(
-                            // An edit made while an older generation is unconfirmed must not make
-                            // us forget its two opIds; ACKs prune each file independently.
-                            pendingOpIds = marker.pendingOpIds + listOf(addOpId, removeOpId),
-                            pendingEditedAt = maxOf(marker.pendingEditedAt, change.add.lastEditedAt),
-                        )
-                        changed = true
-                    }
-                    requireStore().saveRepoMarkers(repoMarkers)
+                    )
                 }
-            }
+                // Repos are diffed only when their own "last edited" marker moved. One edit becomes
+                // two tiny events (ADD and REMOVE), never a comparison of the whole Explorar section.
+                val repoChanges = DeviceSyncRepoCollector(requireStore()).changes(now, config.deviceId)
+                if (repoChanges.isNotEmpty()) {
+                    DeviceSyncRepoLock.mutex.withLock {
+                        val repoMarkers = requireStore().loadRepoMarkers().toMutableMap()
+                        repoChanges.forEach { change ->
+                            val addOpId = UUID.randomUUID().toString()
+                            val removeOpId = UUID.randomUUID().toString()
+                            listOf(change.add to addOpId, change.remove to removeOpId).forEach { (delta, opId) ->
+                                requireStore().enqueue(
+                                    DeviceSyncEvent(
+                                        opId = opId,
+                                        author = config.deviceId,
+                                        seq = ++seq,
+                                        createdAt = now,
+                                        revision = snapshot.revision,
+                                        repoDelta = delta,
+                                    ),
+                                )
+                            }
+                            val marker = repoMarkers[change.kind] ?: DeviceSyncRepoMarker()
+                            repoMarkers[change.kind] = marker.copy(
+                                // An edit made while an older generation is unconfirmed must not make
+                                // us forget its two opIds; ACKs prune each file independently.
+                                pendingOpIds = marker.pendingOpIds + listOf(addOpId, removeOpId),
+                                pendingEditedAt = maxOf(marker.pendingEditedAt, change.add.lastEditedAt),
+                            )
+                            changed = true
+                        }
+                        requireStore().saveRepoMarkers(repoMarkers)
+                    }
+                }
 
-            snapshot.categoryOps.forEach { op ->
-                requireStore().enqueue(
-                    DeviceSyncEvent(
+                snapshot.categoryOps.forEach { op ->
+                    queued += DeviceSyncEvent(
                         opId = UUID.randomUUID().toString(),
                         author = op.author.ifBlank { config.deviceId },
                         seq = ++seq,
                         createdAt = now,
                         revision = op.revision,
                         categoryOp = op,
-                    ),
-                )
-                changed = true
+                    )
+                    changed = true
+                }
+                // One batched write for entries, filters and category ops. Repo deltas stay
+                // individual because they are tiny and lock their own marker generation.
+                if (queued.isNotEmpty()) requireStore().enqueueAll(queued)
+                // Persist the baseline only after every derived event is safely in the outbox.
+                builder.persistLocalState()
+                if (hashesChanged) requireStore().saveHashes(hashes)
+                if (filters.isNotEmpty()) requireStore().saveSettingHashes(settingHashes)
+                // Superseded generations are redundant state, not lost data. Compact once per scan so
+                // a backlog of thousands of deltas cannot grow faster than the receiver applies them.
+                if (changed) requireStore().compactOutbox()
+                // A new real change is worth one fresh attempt even after a failed link check; the
+                // old failure must not freeze pending events forever.
+                if (changed && _state.value.linkCheck == DeviceSyncLinkCheck.FAILED) {
+                    _state.value = _state.value.copy(linkCheck = DeviceSyncLinkCheck.IDLE)
+                }
+                refreshCounts(requireStore().loadConfig().peers)
             }
-            // Superseded generations are redundant state, not lost data. Compact once per scan so
-            // a backlog of thousands of deltas cannot grow faster than the receiver applies them.
-            if (changed) requireStore().compactOutbox()
-            // A new real change is worth one fresh attempt even after a failed link check; the
-            // old failure must not freeze pending events forever.
-            if (changed && _state.value.linkCheck == DeviceSyncLinkCheck.FAILED) {
-                _state.value = _state.value.copy(linkCheck = DeviceSyncLinkCheck.IDLE)
-            }
-            refreshCounts(requireStore().loadConfig().peers)
         }
         scheduleOutbound()
     }
@@ -1347,11 +1391,18 @@ object DeviceSyncEngine {
         scheduledOutboundJob = null
         localChangeJob?.cancel()
         localChangeJob = null
+        // Clear the deferred signals after cancelling the active pumps and before cancelling the
+        // deferred-scan job, so its finally block cannot re-arm a new job after stop().
+        applyingRemote = false
+        deferredLocalChange = false
+        deferredLocalContext = null
+        deferredLocalScanJob?.cancel()
+        deferredLocalScanJob = null
         collector?.cancel()
         collector = null
         joinEndpoints = emptyList()
         pendingVerify = null
-        pollAckIds = emptySet()
+        pollAckIds = emptyList()
         // A stopped engine must not resume a half-open session with stale port addresses.
         sessions.clear()
         sessionCooldown.clear()
@@ -1369,6 +1420,33 @@ object DeviceSyncEngine {
         )
     }
 
+    /** Serializes backup export with the sync pumps so the captured baseline is consistent. */
+    internal suspend fun exportSyncState(context: Context): String? = withContext(Dispatchers.IO) {
+        outboundMutex.withLock {
+            localMutex.withLock {
+                inboxMutex.withLock {
+                    DeviceSyncBackup.export(context)
+                }
+            }
+        }
+    }
+
+    /** Restores the backup baseline without racing an active drain/scan/send cycle. */
+    internal suspend fun importSyncState(context: Context, encoded: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val restored = outboundMutex.withLock {
+                localMutex.withLock {
+                    inboxMutex.withLock {
+                        DeviceSyncBackup.restore(context, encoded)
+                    }
+                }
+            }
+            if (restored && store != null) {
+                runCatching { refreshCounts(requireStore().loadConfig().peers) }
+            }
+            restored
+        }
+
     /**
      * Cancellation is asynchronous: a loop already inside `requireStore()` can finish after
      * `stop()` returned. Tests reset the singleton between cases, so they must wait for every job
@@ -1385,6 +1463,7 @@ object DeviceSyncEngine {
             joinRetryJob,
             scheduledOutboundJob,
             localChangeJob,
+            deferredLocalScanJob,
             backgroundGuardJob,
         ) + backgroundJobs
         stop()
@@ -1752,8 +1831,10 @@ object DeviceSyncEngine {
                     }
                     "SYNC_END" -> {
                         // Apply before confirming: END_ACK is the "comprobado" the sender waits
-                        // for, so it must never be sent ahead of the data it certifies.
-                        runCatching { drainInbox() }
+                        // for, so it must never be sent ahead of the data it certifies. A mailbox
+                        // session can carry several EVENTS batches, so drain until the inbox is
+                        // empty instead of certifying a partial 128-event state.
+                        runCatching { drainInboxFully() }
                         val digest = stateDigest()
                         // Confirmation and the ACKs for what we just applied ride together, so a
                         // one-way exchange does not need a second session just to deliver them.
@@ -1977,13 +2058,24 @@ object DeviceSyncEngine {
     /**
      * Show remote events in "Changes to receive" for a moment before applying them. The previous
      * code drained immediately, so the counter was effectively always zero even when data arrived.
+     * A large inbox is drained in consecutive batches without waiting a full sync tick.
      */
     private fun scheduleInboxDrain() {
         if (drainJob?.isActive == true) return
         drainJob = scope.launch {
-            delay(2_000L)
-            runCatching { drainInbox() }
-            drainJob = null
+            val self = coroutineContext[Job]
+            try {
+                delay(250L)
+                while (isActive) {
+                    val applied = runCatching { drainInbox() }.getOrDefault(0)
+                    if (applied <= 0) break
+                    val remaining = runCatching { requireStore().inboxCount() }.getOrDefault(0)
+                    if (remaining <= 0) break
+                    delay(150L)
+                }
+            } finally {
+                if (drainJob === self) drainJob = null
+            }
         }
     }
 
@@ -2018,70 +2110,166 @@ object DeviceSyncEngine {
      * never dropped before its data made it into the local database. ACKs are queued here and
      * piggyback on the next outbound EVENTS message instead of competing for the mailbox cap.
      */
-    private suspend fun drainInbox() = withContext(Dispatchers.IO) {
+    private suspend fun drainInbox(): Int = withContext(Dispatchers.IO) {
         refreshRepoDetailsIfDue()
-        inboxMutex.withLock {
-            val batch = requireStore().inboxBatch(MAX_INBOX_PER_DRAIN)
-            if (batch.isEmpty()) return@withLock
-            val applier = DeviceSyncSnapshotApplier(requireStore())
-            val appliedOps = mutableListOf<String>()
-            val affectedKeys = mutableSetOf<String>()
-            var highestRevision = 0L
-            batch.forEach { incoming ->
-                val event = incoming.event
-                val applied = runCatching {
-                    // A category migration is atomic and outranks a stale entry timestamp.
-                    event.categoryOp?.let { op ->
-                        applier.applyCategoryOp(op)
-                        op.entryKey.takeIf { it.isNotBlank() }?.let { affectedKeys += it }
-                        highestRevision = maxOf(highestRevision, op.revision)
-                    }
-                    event.entry?.let { entry ->
-                        applier.apply(entry)
-                        affectedKeys += entry.key
-                        highestRevision = maxOf(highestRevision, entry.revision)
-                    }
-                    event.repoDelta?.let { delta ->
-                        // A repo that cannot be fetched yet stays in the inbox and is not ACKed.
-                        check(applier.applyRepoDelta(delta, event.author.ifBlank { incoming.from })) {
-                            "Repo delta ${event.opId} is waiting for repo.json"
+        var appliedCount = 0
+        try {
+            inboxMutex.withLock {
+                applyingRemote = true
+                try {
+                    val batch = requireStore().inboxBatch(MAX_INBOX_PER_DRAIN)
+                    if (batch.isEmpty()) return@withLock
+                    val applier = DeviceSyncSnapshotApplier(requireStore(), deferWrites = true)
+                    val appliedOps = mutableListOf<String>()
+                    val affectedKeys = mutableSetOf<String>()
+                    val pendingAckOps = linkedMapOf<String, MutableList<String>>()
+                    var settingHashes: MutableMap<String, String>? = null
+                    var settingHashesDirty = false
+                    var highestRevision = 0L
+                    batch.forEach { incoming ->
+                        val event = incoming.event
+                        val applied = runCatching {
+                            // A category migration is atomic and outranks a stale entry timestamp.
+                            event.categoryOp?.let { op ->
+                                // DELETE removes membership from every entry in that folder; refresh
+                                // their hashes too or the next local scan echoes them back.
+                                affectedKeys += applier.categoryAffectedEntryKeys(op)
+                                applier.applyCategoryOp(op)
+                                op.entryKey.takeIf { it.isNotBlank() }?.let { affectedKeys += it }
+                                highestRevision = maxOf(highestRevision, op.revision)
+                            }
+                            event.entry?.let { entry ->
+                                applier.apply(entry)
+                                affectedKeys += entry.key
+                                highestRevision = maxOf(highestRevision, entry.revision)
+                            }
+                            event.repoDelta?.let { delta ->
+                                // A repo that cannot be fetched yet stays in the inbox and is not ACKed.
+                                check(applier.applyRepoDelta(delta, event.author.ifBlank { incoming.from })) {
+                                    "Repo delta ${event.opId} is waiting for repo.json"
+                                }
+                                highestRevision = maxOf(highestRevision, event.revision)
+                            }
+                            event.filter?.let { filter ->
+                                // Filters are LWW by key and use the same applied cursor as entries.
+                                val result = applier.applyFilter(filter, config.syncDeviceSettings)
+                                val settingHash = result.settingHash
+                                if (result.applied && settingHash != null) {
+                                    val hashes = settingHashes ?: requireStore().loadSettingHashes()
+                                        .toMutableMap()
+                                        .also { settingHashes = it }
+                                    if (hashes[filter.key] != settingHash) {
+                                        hashes[filter.key] = settingHash
+                                        settingHashesDirty = true
+                                    }
+                                }
+                            }
+                            event.snapshot?.categoryOps?.forEach { op ->
+                                affectedKeys += applier.categoryAffectedEntryKeys(op)
+                                applier.applyCategoryOp(op)
+                                op.entryKey.takeIf { it.isNotBlank() }?.let { affectedKeys += it }
+                                highestRevision = maxOf(highestRevision, op.revision)
+                            }
+                            event.snapshot?.entries?.forEach { entry ->
+                                applier.apply(entry)
+                                affectedKeys += entry.key
+                                highestRevision = maxOf(highestRevision, entry.revision)
+                            }
+                        }.isSuccess
+                        // A failed event stays in the inbox for the next tick and is not acknowledged.
+                        if (applied) {
+                            appliedOps += event.opId
+                            pendingAckOps.getOrPut(incoming.from) { mutableListOf() }.add(event.opId)
                         }
-                        highestRevision = maxOf(highestRevision, event.revision)
                     }
-                    event.filter?.let { filter ->
-                        // Filters are LWW by key and use the same applied cursor as entries.
-                        val appliedFilters = requireStore().loadApplied().toMutableMap()
-                        if (filter.updatedAt > (appliedFilters[filter.key] ?: 0L)) {
-                            DeviceSyncSettings.apply(filter, config.syncDeviceSettings)
-                            appliedFilters[filter.key] = filter.updatedAt
-                            requireStore().saveApplied(appliedFilters)
-                        }
+                    // Persist applied/appliedRevisions/categoryStates once for the whole batch.
+                    applier.flush()
+                    if (settingHashesDirty) {
+                        settingHashes?.let { requireStore().saveSettingHashes(it) }
                     }
-                    event.snapshot?.categoryOps?.forEach { op ->
-                        applier.applyCategoryOp(op)
-                        op.entryKey.takeIf { it.isNotBlank() }?.let { affectedKeys += it }
-                        highestRevision = maxOf(highestRevision, op.revision)
+                    pendingAckOps.forEach { (peerId, opIds) ->
+                        requireStore().addPendingAcks(peerId, opIds)
                     }
-                    event.snapshot?.entries?.forEach { entry ->
-                        applier.apply(entry)
-                        affectedKeys += entry.key
-                        highestRevision = maxOf(highestRevision, entry.revision)
+                    if (highestRevision > 0L) requireStore().observeRevision(highestRevision)
+                    if (affectedKeys.isNotEmpty()) refreshAppliedHashes(affectedKeys)
+                    requireStore().dropIncoming(appliedOps)
+                    appliedCount = appliedOps.size
+                    if (appliedOps.isNotEmpty()) {
+                        markProgress()
+                        scheduleOutbound()
                     }
-                }.isSuccess
-                // A failed event stays in the inbox for the next tick and is not acknowledged.
-                if (applied) {
-                    appliedOps += event.opId
-                    requireStore().addPendingAcks(incoming.from, listOf(event.opId))
+                    refreshCounts(requireStore().loadConfig().peers)
+                } finally {
+                    applyingRemote = false
                 }
             }
-            if (highestRevision > 0L) requireStore().observeRevision(highestRevision)
-            if (affectedKeys.isNotEmpty()) refreshAppliedHashes(affectedKeys)
-            requireStore().dropIncoming(appliedOps)
-            if (appliedOps.isNotEmpty()) {
-                markProgress()
-                scheduleOutbound()
+        } finally {
+            if (deferredLocalChange) scheduleDeferredLocalScan()
+        }
+        appliedCount
+    }
+
+    /**
+     * Local observers fired while a remote batch was applied. Wait until no drain is active and
+     * the inbox drains (or stops making progress), then run a single local scan so hashes see the
+     * fully applied state.
+     */
+    private fun scheduleDeferredLocalScan() {
+        if (deferredLocalScanJob?.isActive == true) return
+        deferredLocalScanJob = scope.launch {
+            val self = coroutineContext[Job]
+            try {
+                var lastCount = -1
+                var lastProgressAt = System.currentTimeMillis()
+                val startedAt = lastProgressAt
+                while (isActive) {
+                    delay(500L)
+                    if (!isActive) break
+                    if (applyingRemote) {
+                        lastProgressAt = System.currentTimeMillis()
+                        continue
+                    }
+                    val count = pendingInboxCount()
+                    val now = System.currentTimeMillis()
+                    if (count <= 0) break
+                    if (count != lastCount) {
+                        lastCount = count
+                        lastProgressAt = now
+                        continue
+                    }
+                    // A corrupted or repeatedly failing inbox entry must not stall the local scan
+                    // forever; if the count stops moving, proceed after a short grace period.
+                    if (now - lastProgressAt >= 2_000L || now - startedAt >= 30_000L) break
+                }
+                if (!isActive) return@launch
+                val context = deferredLocalContext ?: appContext
+                deferredLocalChange = false
+                deferredLocalContext = null
+                context?.let { requestLocalChange(it) }
+            } finally {
+                if (deferredLocalScanJob === self) deferredLocalScanJob = null
+                if (deferredLocalChange && scope.isActive) {
+                    scheduleDeferredLocalScan()
+                }
             }
-            refreshCounts(requireStore().loadConfig().peers)
+        }
+    }
+
+    private suspend fun pendingInboxCount(): Int =
+        runCatching { store?.inboxCount() ?: 0 }.getOrDefault(0)
+
+    /**
+     * Applies inbox batches until empty or no progress. SYNC_END certifies the state digest and
+     * ACKs its events, so a session that sent more than one inbox batch must not stop at 128.
+     */
+    private suspend fun drainInboxFully(maxBatches: Int = 64) {
+        var batches = 0
+        while (batches < maxBatches) {
+            val applied = runCatching { drainInbox() }.getOrDefault(0)
+            batches++
+            if (applied <= 0) break
+            val remaining = runCatching { requireStore().inboxCount() }.getOrDefault(0)
+            if (remaining <= 0) break
         }
     }
 
@@ -2102,12 +2290,11 @@ object DeviceSyncEngine {
      * the real local state, not from the incoming payload.
      */
     private suspend fun refreshAppliedHashes(keys: Set<String>) {
-        val snapshot = DeviceSyncSnapshotBuilder(
+        val fresh = DeviceSyncSnapshotBuilder(
             store = requireStore(),
             deviceId = config.deviceId,
             emitLocalOps = false,
-        ).build()
-        val fresh = snapshot.entries.associateBy { it.key }
+        ).buildForKeys(keys)
         val hashes = requireStore().loadHashes().toMutableMap()
         keys.forEach { key ->
             val entry = fresh[key]
@@ -2116,7 +2303,16 @@ object DeviceSyncEngine {
         requireStore().saveHashes(hashes)
         // The category diff for the next local scan reads this file. Without refreshing it, a
         // remote move would be detected again as a local move and echoed back to the sender.
-        requireStore().saveCategoryVersions(fresh.values.associate { it.key to it.categoryVersions })
+        val categoryVersions = requireStore().loadCategoryVersions().toMutableMap()
+        keys.forEach { key ->
+            val entry = fresh[key]
+            if (entry == null) {
+                categoryVersions.remove(key)
+            } else {
+                categoryVersions[key] = entry.categoryVersions
+            }
+        }
+        requireStore().saveCategoryVersions(categoryVersions)
     }
 
     /** Collects replies the host could not push to us, over the connection we opened. */
@@ -2126,11 +2322,14 @@ object DeviceSyncEngine {
             joinTarget?.let { add(it) }
             addAll(requireStore().loadConfig().peers.map { it.toPairingTarget() })
         }
-        val acked = pollAckIds.toMutableSet()
+        val acked = LinkedHashSet(pollAckIds)
         targets.forEach { target ->
             endpointsOf(target).forEach { endpoint ->
-                val messages = transport.poll(endpoint, config.deviceId, acked.toList())
-                    .getOrNull() ?: return@forEach
+                val messages = transport.poll(
+                    endpoint,
+                    config.deviceId,
+                    acked.toList().takeLast(MAX_POLL_ACK_IDS),
+                ).getOrNull() ?: return@forEach
                 messages.forEach { queued ->
                     // A message that needs the shared key cannot be processed before the password
                     // is entered. Leave it in the mailbox instead of acknowledging and losing it.
@@ -2140,11 +2339,14 @@ object DeviceSyncEngine {
                         .getOrDefault(false)
                     // Only acknowledge what was actually processed. A silently ignored envelope
                     // (wrong recipient/key) must not be dropped from the mailbox as "delivered".
-                    if (processed) acked += queued.id
+                    if (processed) {
+                        acked.remove(queued.id)
+                        acked += queued.id
+                    }
                 }
             }
         }
-        pollAckIds = acked
+        pollAckIds = acked.toList().takeLast(MAX_POLL_ACK_IDS)
     }
 
     private suspend fun pollRelay() {
@@ -2231,6 +2433,10 @@ object DeviceSyncEngine {
             ciphertext = ciphertext,
             sentAt = System.currentTimeMillis(),
         ).toJson()
+        if (envelope.length > MAX_ENVELOPE_CHARS) {
+            _state.value = _state.value.copy(error = MESSAGE_TOO_LARGE)
+            return DeviceSyncDelivery.TOO_LARGE.also { setDelivery(it) }
+        }
         val relay = target.relayUrl.ifBlank { transport.relayUrl }
         val attempts = mutableListOf<Result<Unit>>()
         var directSent = false
@@ -2255,7 +2461,15 @@ object DeviceSyncEngine {
             (message.acks + message.events.map { it.opId }).joinToString(","),
         ).joinToString(":")
         // Only the envelope (iv + ciphertext) is stored; the key and plaintext never leave.
-        transport.enqueueReply(target.from, "/sync", envelope, dedupe)
+        // A full queue rejects the envelope instead of evicting older ACKs/EVENTS.
+        val queued = transport.enqueueReply(
+            target.from,
+            "/sync",
+            envelope,
+            dedupe,
+            maxTotalChars = MAX_MAILBOX_TOTAL_CHARS,
+        )
+        if (!queued) return DeviceSyncDelivery.FAILED.also { setDelivery(it) }
         // Queued locally is not delivered: no cursor may advance and no error may be cleared.
         return DeviceSyncDelivery.MAILBOX.also { setDelivery(it) }
     }

@@ -407,6 +407,23 @@ class DeviceSyncFoundationTest {
     }
 
     @Test
+    fun `mailbox rejects overflow without evicting earlier replies`() = runTest {
+        val host = DeviceSyncTransport()
+        val client = DeviceSyncTransport()
+        host.start()
+        try {
+            assertTrue(host.enqueueReply("joiner", "/sync", "first", "k1"))
+            assertFalse(host.enqueueReply("joiner", "/sync", "second", "k2", maxTotalChars = 8))
+
+            val messages = client.poll(host.endpoint, "joiner").getOrThrow()
+            assertEquals(listOf("first"), messages.map { it.body })
+        } finally {
+            host.stop()
+            client.stop()
+        }
+    }
+
+    @Test
     fun `batching keeps every event and respects both limits`() {
         val events = (0 until 40).map { index ->
             DeviceSyncEvent(

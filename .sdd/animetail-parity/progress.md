@@ -252,6 +252,33 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.7 - Sincronizacion mas rapida, sin ecos, backup de estado y escaner QR
+
+- Sincronizacion: cache compartida del outbox (eventos y tamanos ya parseados) e `enqueueAll`
+  para registrar cambios locales en bloque sin releer/escribir miles de JSON por lote. El
+  applier agrupa applied/appliedRevisions/categoryStates y persiste una vez por lote; los filtros
+  actualizan `setting-hashes` para no reenviarse como eco.
+- Sin carreras de eco: `recordLocalChanges` se serializa con el drenaje de la bandeja remota y
+  se difieren los cambios locales detectados durante la aplicacion remota hasta que la bandeja
+  queda vacia. `refreshAppliedHashes` reconstruye solo las claves afectadas en vez de toda la
+  biblioteca. El drenaje acelera el backlog (250 ms / 150 ms) y agrupa ACKs por peer.
+- Conexion: WSA/mailbox encola varios lotes EVENTS por sesion con tope de caracteres y lotes;
+  el envio directo admite mas lotes por tick. El transporte atiende conexiones en paralelo con
+  timeout y limite de concurrencia, codifica los segmentos del relay y acota `pollAckIds`.
+- Backup: nueva opcion (activada por defecto en copias manuales, desactivada en sync en la nube)
+  `device_sync_state` guarda baseline/hashes/revisions/estado y outbox pendiente sin secretos de
+  emparejamiento. Al restaurar, un nuevo emparejamiento reanuda desde esa base en vez de emitir
+  toda la biblioteca.
+- Escaner QR: el analisis ZXing corre en un executor de fondo, se selecciona camara trasera o
+  frontal, se muestra estado de arranque/error y aviso claro cuando el dispositivo (WSA) no tiene
+  camara, manteniendo el pegado manual del enlace.
+- Seguridad/consistencia: opIds validados con allowlist antes de usarse como nombre de archivo
+  (outbox, inbox, backup), cola del buzon rechaza excesos en vez de expulsar mensajes ya
+  confirmados, sockets con watchdog/timeout/limite de conexiones, `SYNC_END` drena todos los lotes
+  antes de certificar, y el backup P2P solo se guarda/restaura con biblioteca y categorias
+  completas, serializado con los locks del motor. La cache de outbox guarda solo metadatos.
+- App 0.4.7 / 192.
+
 ## 0.4.6 - Deteccion de Discord en repositorios con indice v2
 
 - Repositorios: `ExtensionRepoService` leia primero `repo.json` y se quedaba con los metadatos

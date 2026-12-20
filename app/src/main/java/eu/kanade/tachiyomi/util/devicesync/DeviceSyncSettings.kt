@@ -125,27 +125,63 @@ object DeviceSyncSettings {
         return filters to hashes
     }
 
-    fun apply(filter: DeviceSyncFilter, includeDeviceSettings: Boolean) {
+    /**
+     * Applies one remote preference and returns the hash [collect] would compute for the value
+     * actually stored in [preferenceStore], so the next scan does not echo it back. Returns null
+     * when the filter is ignored or invalid, matching the old no-op branches.
+     */
+    fun apply(filter: DeviceSyncFilter, includeDeviceSettings: Boolean): String? {
         val key = filter.key.removePrefix(PREFIX)
-        if (filter.deleted || key in NAME_BASED_PRIVACY_KEYS) return
-        if (!canSync(key, includeDeviceSettings)) return
+        if (filter.deleted || key in NAME_BASED_PRIVACY_KEYS) return null
+        if (!canSync(key, includeDeviceSettings)) return null
         val value = runCatching {
             deviceSyncJson.decodeFromString<DeviceSyncSettingValue>(filter.value)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return null
 
-        when (value.type) {
-            "b" -> preferenceStore.getBoolean(key).set(value.value.toBoolean())
-            "i" -> preferenceStore.getInt(key).set(value.value.toIntOrNull() ?: return)
-            "l" -> preferenceStore.getLong(key).set(value.value.toLongOrNull() ?: return)
-            "f" -> preferenceStore.getFloat(key).set(value.value.toFloatOrNull() ?: return)
-            "s" -> preferenceStore.getString(key).set(value.value)
+        val store = preferenceStore
+        val stored: Any = when (value.type) {
+            "b" -> store.getBoolean(key).let { preference ->
+                preference.set(value.value.toBoolean())
+                preference.get()
+            }
+            "i" -> {
+                val parsed = value.value.toIntOrNull() ?: return null
+                store.getInt(key).let { preference ->
+                    preference.set(parsed)
+                    preference.get()
+                }
+            }
+            "l" -> {
+                val parsed = value.value.toLongOrNull() ?: return null
+                store.getLong(key).let { preference ->
+                    preference.set(parsed)
+                    preference.get()
+                }
+            }
+            "f" -> {
+                val parsed = value.value.toFloatOrNull() ?: return null
+                store.getFloat(key).let { preference ->
+                    preference.set(parsed)
+                    preference.get()
+                }
+            }
+            "s" -> store.getString(key).let { preference ->
+                preference.set(value.value)
+                preference.get()
+            }
             "set" -> {
                 val items = runCatching {
                     deviceSyncJson.decodeFromString<List<String>>(value.value)
-                }.getOrNull() ?: return
-                preferenceStore.getStringSet(key).set(items.toSet())
+                }.getOrNull() ?: return null
+                store.getStringSet(key).let { preference ->
+                    preference.set(items.toSet())
+                    preference.get()
+                }
             }
+            else -> return null
         }
+        val encoded = encode(stored) ?: return null
+        return fingerprint(encoded)
     }
 
     private fun encode(value: Any?): DeviceSyncSettingValue? = when (value) {

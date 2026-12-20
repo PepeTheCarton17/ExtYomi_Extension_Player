@@ -33,6 +33,12 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Date
 
+/** Outcome of applying one remote filter: LWW result plus the hash of the stored value. */
+internal data class DeviceSyncFilterApplyResult(
+    val applied: Boolean,
+    val settingHash: String?,
+)
+
 /** Applies one merged entry. Progress is monotonic; membership/categories use the LWW timestamp. */
 class DeviceSyncSnapshotApplier(
     private val store: DeviceSyncStore,
@@ -50,11 +56,32 @@ class DeviceSyncSnapshotApplier(
     private val mangaRepoRepository: MangaExtensionRepoRepository = Injekt.get(),
     private val sourcePreferences: SourcePreferences = Injekt.get(),
     private val repoService: ExtensionRepoService = Injekt.get(),
+    private val deferWrites: Boolean = false,
 ) {
 
+    private var appliedCache: MutableMap<String, Long>? = null
+    private var appliedRevisionsCache: MutableMap<String, Long>? = null
+    private var categoryStatesCache: MutableMap<String, DeviceSyncCategoryState>? = null
+    private var appliedDirty: Boolean = false
+    private var appliedRevisionsDirty: Boolean = false
+    private var categoryStatesDirty: Boolean = false
+
+    private suspend fun applied(): MutableMap<String, Long> =
+        appliedCache ?: store.loadApplied().toMutableMap().also { appliedCache = it }
+
+    private suspend fun appliedRevisions(): MutableMap<String, Long> =
+        appliedRevisionsCache ?: store.loadAppliedRevisions().toMutableMap().also {
+            appliedRevisionsCache = it
+        }
+
+    private suspend fun categoryStates(): MutableMap<String, DeviceSyncCategoryState> =
+        categoryStatesCache ?: store.loadCategoryStates().toMutableMap().also {
+            categoryStatesCache = it
+        }
+
     suspend fun apply(entry: DeviceSyncEntry) {
-        val applied = store.loadApplied().toMutableMap()
-        val revisions = store.loadAppliedRevisions().toMutableMap()
+        val applied = applied()
+        val revisions = appliedRevisions()
         val appliedRevision = revisions[entry.key] ?: 0L
         val newer = entry.revision > appliedRevision ||
             (entry.revision == appliedRevision && entry.updatedAt > (applied[entry.key] ?: 0L))
@@ -67,8 +94,53 @@ class DeviceSyncSnapshotApplier(
         if (newer) {
             applied[entry.key] = entry.updatedAt
             revisions[entry.key] = entry.revision
+            if (deferWrites) {
+                appliedDirty = true
+                appliedRevisionsDirty = true
+            } else {
+                store.saveApplied(applied)
+                store.saveAppliedRevisions(revisions)
+            }
+        }
+    }
+
+    /**
+     * Applies one remote setting filter using the same LWW cursor as library entries. The setting
+     * hash is returned even when the preference itself was ignored, so the caller can persist the
+     * applied marker and avoid echoing it.
+     */
+    suspend fun applyFilter(
+        filter: DeviceSyncFilter,
+        includeDeviceSettings: Boolean,
+    ): DeviceSyncFilterApplyResult {
+        val applied = applied()
+        if (filter.updatedAt <= (applied[filter.key] ?: 0L)) {
+            return DeviceSyncFilterApplyResult(applied = false, settingHash = null)
+        }
+        val settingHash = DeviceSyncSettings.apply(filter, includeDeviceSettings)
+        applied[filter.key] = filter.updatedAt
+        if (deferWrites) {
+            appliedDirty = true
+        } else {
             store.saveApplied(applied)
-            store.saveAppliedRevisions(revisions)
+        }
+        return DeviceSyncFilterApplyResult(applied = true, settingHash = settingHash)
+    }
+
+    /** Persists any state kept in memory by [deferWrites]; immediate mode is already persisted. */
+    suspend fun flush() {
+        if (!deferWrites) return
+        if (appliedDirty) {
+            appliedCache?.let { store.saveApplied(it) }
+            appliedDirty = false
+        }
+        if (appliedRevisionsDirty) {
+            appliedRevisionsCache?.let { store.saveAppliedRevisions(it) }
+            appliedRevisionsDirty = false
+        }
+        if (categoryStatesDirty) {
+            categoryStatesCache?.let { store.saveCategoryStates(it) }
+            categoryStatesDirty = false
         }
     }
 
@@ -77,7 +149,7 @@ class DeviceSyncSnapshotApplier(
         val kind = resolveCategoryKind(op) ?: return
         val typedOp = if (op.kind == kind) op else op.copy(kind = kind)
         val key = categoryKey(kind, op.name)
-        val states = store.loadCategoryStates().toMutableMap()
+        val states = categoryStates()
         val current = states[key]
         if (!typedOp.winsOver(current)) return
         when (typedOp.type) {
@@ -88,7 +160,60 @@ class DeviceSyncSnapshotApplier(
             else -> return
         }
         states[key] = DeviceSyncCategoryState(kind = kind, name = op.name).withOp(typedOp)
-        store.saveCategoryStates(states)
+        if (deferWrites) {
+            categoryStatesDirty = true
+        } else {
+            store.saveCategoryStates(states)
+        }
+    }
+
+    /**
+     * Entries whose category membership a folder DELETE removes. After applying the op these
+     * entries have a changed category list, so the hash refresh must include them or the next
+     * local scan would emit them back as new local changes.
+     */
+    suspend fun categoryAffectedEntryKeys(op: DeviceSyncCategoryOp): Set<String> {
+        if (op.type != "DELETE" || op.name.isBlank()) return emptySet()
+        val kind = resolveCategoryKind(op) ?: return emptySet()
+        return when (kind) {
+            "anime" -> {
+                val items = (
+                    animeRepository.getLibraryAnime().map { it.anime } +
+                        animeRepository.getWatchedAnimeNotInLibrary()
+                    )
+                    .distinctBy { it.id }
+                items.mapNotNull { item ->
+                    val hasCategory = animeCategoryRepository.getCategoriesByAnimeId(item.id)
+                        .any { it.name.equals(op.name, ignoreCase = true) }
+                    if (hasCategory) deviceEntryKey("anime", item.source, item.url) else null
+                }.toSet()
+            }
+            "manga" -> {
+                val items = (
+                    mangaRepository.getLibraryManga().map { it.manga } +
+                        mangaRepository.getReadMangaNotInLibrary().filter { !it.isNovel }
+                    )
+                    .distinctBy { it.id }
+                items.mapNotNull { item ->
+                    val hasCategory = mangaCategoryRepository.getCategoriesByMangaId(item.id)
+                        .any { it.name.equals(op.name, ignoreCase = true) }
+                    if (hasCategory) deviceEntryKey("manga", item.source, item.url) else null
+                }.toSet()
+            }
+            "novel" -> {
+                val items = (
+                    mangaRepository.getNovelLibraryManga().map { it.manga } +
+                        mangaRepository.getReadMangaNotInLibrary().filter { it.isNovel }
+                    )
+                    .distinctBy { it.id }
+                items.mapNotNull { item ->
+                    val hasCategory = novelCategoryRepository.getCategoriesByNovelId(item.id)
+                        .any { it.name.equals(op.name, ignoreCase = true) }
+                    if (hasCategory) deviceEntryKey("novel", item.source, item.url) else null
+                }.toSet()
+            }
+            else -> emptySet()
+        }
     }
 
     private fun resolveCategoryKind(op: DeviceSyncCategoryOp): String? {
@@ -353,6 +478,7 @@ class DeviceSyncSnapshotApplier(
 
         val episodes = episodeRepository.getEpisodeByAnimeId(anime.id)
         val byKey = episodes.associateBy { it.url.ifBlank { it.name } }
+        val incomingByKey = incomingChaptersByKey(entry.chapters)
         val missing = entry.chapters.filter { it.itemKey !in byKey }
         if (missing.isNotEmpty()) {
             episodeRepository.addAllEpisodes(
@@ -381,7 +507,7 @@ class DeviceSyncSnapshotApplier(
         val current = episodeRepository.getEpisodeByAnimeId(anime.id)
         episodeRepository.updateAllEpisodes(
             current.mapNotNull { episode ->
-                val incoming = entry.chapters.firstOrNull { it.itemKey == episode.url.ifBlank { episode.name } }
+                val incoming = incomingByKey[episode.url.ifBlank { episode.name }]
                     ?: return@mapNotNull null
                 EpisodeUpdate(
                     id = episode.id,
@@ -407,7 +533,7 @@ class DeviceSyncSnapshotApplier(
             },
         )
         current.forEach { episode ->
-            val incoming = entry.chapters.firstOrNull { it.itemKey == episode.url.ifBlank { episode.name } }
+            val incoming = incomingByKey[episode.url.ifBlank { episode.name }]
             val missingCount = (incoming?.count ?: 0L) - episode.watchCount
             if (missingCount > 0L) {
                 repeat(missingCount.coerceAtMost(1000L).toInt()) {
@@ -489,6 +615,7 @@ class DeviceSyncSnapshotApplier(
 
         val chapters = chapterRepository.getChapterByMangaId(manga.id)
         val byKey = chapters.associateBy { it.url.ifBlank { it.name } }
+        val incomingByKey = incomingChaptersByKey(entry.chapters)
         val missing = entry.chapters.filter { it.itemKey !in byKey }
         if (missing.isNotEmpty()) {
             chapterRepository.addAllChapters(
@@ -513,7 +640,7 @@ class DeviceSyncSnapshotApplier(
         val current = chapterRepository.getChapterByMangaId(manga.id)
         chapterRepository.updateAllChapters(
             current.mapNotNull { chapter ->
-                val incoming = entry.chapters.firstOrNull { it.itemKey == chapter.url.ifBlank { chapter.name } }
+                val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }]
                     ?: return@mapNotNull null
                 ChapterUpdate(
                     id = chapter.id,
@@ -532,7 +659,7 @@ class DeviceSyncSnapshotApplier(
             },
         )
         current.forEach { chapter ->
-            val incoming = entry.chapters.firstOrNull { it.itemKey == chapter.url.ifBlank { chapter.name } }
+            val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }]
             val missingCount = (incoming?.count ?: 0L) - chapter.readCount
             if (missingCount > 0L) {
                 repeat(missingCount.coerceAtMost(1000L).toInt()) {
@@ -546,6 +673,16 @@ class DeviceSyncSnapshotApplier(
                 )
             }
         }
+    }
+
+    /** Keeps the first incoming chapter for duplicate keys, matching the old firstOrNull scan. */
+    private fun incomingChaptersByKey(chapters: List<DeviceSyncChapter>): Map<String, DeviceSyncChapter> {
+        val byKey = HashMap<String, DeviceSyncChapter>(chapters.size)
+        chapters.forEach { chapter ->
+            val key = chapter.itemKey
+            if (key !in byKey) byKey[key] = chapter
+        }
+        return byKey
     }
 
     /**

@@ -805,6 +805,10 @@
     <string name="device_sync_scan">Scan QR</string>
     <string name="device_sync_scan_hint">Point at the QR code inside the frame; it is detected automatically.</string>
     <string name="device_sync_no_qr">No QR code detected yet.</string>
+    <string name="device_sync_camera_permission_hint">Allow camera access to scan the pairing QR. You can also go back and paste the link.</string>
+    <string name="device_sync_camera_unavailable">No camera is available on this device. Go back and paste the pairing link instead.</string>
+    <string name="device_sync_camera_error">Could not start the camera. Go back and paste the pairing link instead.</string>
+    <string name="device_sync_backup_state">Device sync state (baseline and pending changes)</string>
     <string name="device_sync_invite">Pairing link</string>
     <string name="device_sync_copy_invite">Copy link</string>
     <string name="device_sync_paste_invite">Paste link or 8-digit code</string>
@@ -1411,6 +1415,10 @@
     <string name="repo_show">Show repository</string>
     <string name="repo_hidden">Repository hidden</string>
     <string name="repo_visible">Repository visible</string>
+    <string name="changelog_0_4_7_1">Device sync: large libraries now apply and send much faster, and pending event counts no longer climb back up from echoed changes.</string>
+    <string name="changelog_0_4_7_2">Device sync: the same connection fallbacks for emulators and WSA remain, while busy links can carry more batches per session.</string>
+    <string name="changelog_0_4_7_3">Backups: a new option saves the device sync baseline and pending changes, so restoring a backup does not resend the whole library.</string>
+    <string name="changelog_0_4_7_4">QR scanner: decoding runs off the UI thread, uses the front camera when needed, and explains when no camera is available.</string>
     <string name="changelog_0_4_6_1">Repositories: the Discord button now appears for repositories that provide their contact through the new index.</string>
     <string name="changelog_0_4_5_1">Downloads: new library section for downloaded anime, manga and novels, with search, filters, covers, storage details and per-title actions.</string>
     <string name="changelog_0_4_5_2">Downloads: it now lives in More instead of Sources; you can show it as a local source from Settings > Downloads.</string>

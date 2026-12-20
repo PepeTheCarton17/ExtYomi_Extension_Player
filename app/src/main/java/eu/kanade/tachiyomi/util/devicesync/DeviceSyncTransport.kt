@@ -6,10 +6,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -18,6 +21,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -103,26 +109,45 @@ class DeviceSyncTransport {
     )
 
     private val replyQueue = ConcurrentHashMap<String, MutableList<ReplyEntry>>()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     /**
      * WSA (and some routers) block inbound connections, so CONFIRM/VERIFY_ACK/ACK are stored
      * here and collected by the other device over the connection it opens itself.
+     *
+     * Returns false when the recipient queue is full/too large instead of silently evicting the
+     * oldest envelopes (which used to drop ACKs/EVENTS the caller had already considered queued).
      */
     fun enqueueReply(
         deviceId: String,
         path: String,
         body: String,
         dedupeKey: String = "$path:$body",
-    ) {
-        if (deviceId.isBlank() || body.isBlank()) return
+        maxTotalChars: Int = Int.MAX_VALUE,
+    ): Boolean {
+        if (deviceId.isBlank() || body.isBlank() || body.length > MAX_BODY_CHARS) return false
         val now = System.currentTimeMillis()
         val bucket = replyQueue.computeIfAbsent(deviceId) { mutableListOf() }
         synchronized(bucket) {
             bucket.removeAll { now - it.createdAt > REPLY_TTL_MS }
-            if (bucket.none { it.dedupeKey == dedupeKey }) {
-                bucket += ReplyEntry(UUID.randomUUID().toString(), dedupeKey, path, body, now)
-            }
-            while (bucket.size > MAX_REPLIES_PER_DEVICE) bucket.removeAt(0)
+            if (bucket.any { it.dedupeKey == dedupeKey }) return true
+            if (bucket.size >= MAX_REPLIES_PER_DEVICE) return false
+            if (bucket.sumOf { it.body.length } + body.length > maxTotalChars) return false
+            bucket += ReplyEntry(UUID.randomUUID().toString(), dedupeKey, path, body, now)
+        }
+        return true
+    }
+
+    /**
+     * Chars already queued for one recipient. The engine uses this to keep a mailbox burst under
+     * the poll response limit instead of filling the queue and failing the peer's poll.
+     */
+    internal fun queuedReplyChars(deviceId: String): Int {
+        val bucket = replyQueue[deviceId] ?: return 0
+        return synchronized(bucket) {
+            val now = System.currentTimeMillis()
+            bucket.removeAll { now - it.createdAt > REPLY_TTL_MS }
+            bucket.sumOf { it.body.length }
         }
     }
 
@@ -196,6 +221,8 @@ class DeviceSyncTransport {
         jobs = emptyList()
         runCatching { server?.close() }
         runCatching { discovery?.close() }
+        activeSockets.forEach { runCatching { it.close() } }
+        activeSockets.clear()
         server = null
         discovery = null
         replyQueue.clear()
@@ -231,8 +258,18 @@ class DeviceSyncTransport {
      * Relay mailboxes are addressed to one recipient. Without the recipient both devices poll the
      * same bucket and the sender can drain (and discard) its own ciphertext before the peer does.
      */
-    internal fun relayPath(code: String, path: String, recipient: String): String =
-        "${path.trim().trimEnd('/')}/${code.trim()}/${recipient.trim()}"
+    internal fun relayPath(code: String, path: String, recipient: String): String {
+        val safeCode = encodePathSegment(code.trim())
+        val safeRecipient = encodePathSegment(recipient.trim())
+        return "${path.trim().trimEnd('/')}/$safeCode/$safeRecipient"
+    }
+
+    private fun encodePathSegment(value: String): String {
+        val encoded = java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+        // URL parsers normalize bare "."/".." path segments; a relay recipient must never escape
+        // its mailbox path.
+        return if (encoded == "." || encoded == "..") "_" else encoded
+    }
 
     /** Relay endpoints are simple mailboxes; only ciphertext is stored there. */
     suspend fun relaySend(
@@ -273,55 +310,112 @@ class DeviceSyncTransport {
         }
     }
 
-    private suspend fun CoroutineScope.acceptLoop(socket: ServerSocket) {
+    private suspend fun CoroutineScope.acceptLoop(socket: ServerSocket) = coroutineScope {
+        val permits = Semaphore(MAX_CONNECTIONS)
         while (isActive) {
-            val connection = runCatching { socket.accept() }.getOrNull() ?: return
-            runCatching {
-                connection.use { clientSocket ->
-                    val input = clientSocket.getInputStream().bufferedReader()
-                    val requestLine = input.readLine().orEmpty()
-                    var length = 0
-                    while (true) {
-                        val line = input.readLine() ?: break
-                        if (line.isBlank()) break
-                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                            length = line.substringAfter(':').trim().toIntOrNull() ?: 0
-                        }
-                    }
-                    // Reject implausible bodies before allocating a char array for them.
-                    if (length <= 0 || length > MAX_BODY_CHARS) {
-                        writeResponse(clientSocket, "error")
-                        return@use
-                    }
-                    val body = CharArray(length).let { chars ->
-                        var read = 0
-                        while (read < length) {
-                            val count = input.read(chars, read, length - read)
-                            if (count < 0) break
-                            read += count
-                        }
-                        String(chars, 0, read)
-                    }
-                    val path = requestLine.split(' ').getOrNull(1).orEmpty()
-                    if (path == POLL_PATH) {
-                        // A poll is a transport concern, never a pairing/sync message.
-                        val poll = runCatching { body.toDevicePollRequest() }.getOrNull()
-                        val response = if (poll == null || poll.deviceId.isBlank()) {
-                            DevicePollResponse()
-                        } else {
-                            DevicePollResponse(
-                                messages = takeReplies(poll).map {
-                                    DeviceQueuedMessage(it.id, it.path, it.body, it.createdAt)
-                                },
-                            )
-                        }
-                        writeResponse(clientSocket, response.toJson())
-                    } else {
-                        if (body.isNotBlank()) _messages.tryEmit(path to body)
-                        writeResponse(clientSocket, "ok")
-                    }
+            val connection = runCatching { socket.accept() }.getOrNull() ?: break
+            if (!permits.tryAcquire()) {
+                runCatching { connection.close() }
+                continue
+            }
+            launch {
+                try {
+                    handleConnection(connection)
+                } finally {
+                    permits.release()
                 }
             }
+        }
+    }
+
+    private suspend fun CoroutineScope.handleConnection(clientSocket: Socket) {
+        activeSockets += clientSocket
+        try {
+            coroutineScope {
+                val watchdog = launch {
+                    delay(REQUEST_TIMEOUT_MS)
+                    runCatching { clientSocket.close() }
+                }
+                try {
+                    runCatching { handleRequest(clientSocket) }
+                } finally {
+                    watchdog.cancel()
+                }
+            }
+        } finally {
+            activeSockets -= clientSocket
+        }
+    }
+
+    private suspend fun handleRequest(clientSocket: Socket) {
+        clientSocket.use { socket ->
+            // A stalled client must not pin a worker forever; the old serial loop had no
+            // timeout, so one half-open connection blocked every paired device.
+            socket.soTimeout = SOCKET_TIMEOUT_MS
+            socket.tcpNoDelay = true
+            val input = socket.getInputStream()
+            val requestLine = readHeaderLine(input) ?: return@use
+            var length = 0
+            var headerCount = 0
+            while (true) {
+                val line = readHeaderLine(input) ?: break
+                if (line.isEmpty()) break
+                if (++headerCount > MAX_HEADER_LINES) {
+                    writeResponse(socket, "error")
+                    return@use
+                }
+                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    length = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                }
+            }
+            // Reject implausible bodies before allocating a byte array for them.
+            if (length <= 0 || length > MAX_BODY_CHARS) {
+                writeResponse(socket, "error")
+                return@use
+            }
+            val bytes = ByteArray(length)
+            var read = 0
+            while (read < length) {
+                val count = input.read(bytes, read, length - read)
+                if (count < 0) break
+                read += count
+            }
+            val body = String(bytes, 0, read, Charsets.UTF_8)
+            val path = requestLine.split(' ').getOrNull(1).orEmpty()
+            if (path == POLL_PATH) {
+                // A poll is a transport concern, never a pairing/sync message.
+                val poll = runCatching { body.toDevicePollRequest() }.getOrNull()
+                val response = if (poll == null || poll.deviceId.isBlank()) {
+                    DevicePollResponse()
+                } else {
+                    DevicePollResponse(
+                        messages = takeReplies(poll).map {
+                            DeviceQueuedMessage(it.id, it.path, it.body, it.createdAt)
+                        },
+                    )
+                }
+                writeResponse(socket, response.toJson())
+            } else {
+                if (body.isNotBlank()) _messages.tryEmit(path to body)
+                writeResponse(socket, "ok")
+            }
+        }
+    }
+
+    private fun readHeaderLine(input: InputStream): String? {
+        val buffer = ByteArrayOutputStream()
+        while (true) {
+            val byte = input.read()
+            if (byte < 0) {
+                return if (buffer.size() == 0) {
+                    null
+                } else {
+                    buffer.toString(Charsets.UTF_8.name()).trimEnd('\r')
+                }
+            }
+            if (byte == '\n'.code) return buffer.toString(Charsets.UTF_8.name()).trimEnd('\r')
+            buffer.write(byte)
+            if (buffer.size() > MAX_HEADER_LINE_CHARS) throw IOException("Header line too long")
         }
     }
 
@@ -379,6 +473,11 @@ class DeviceSyncTransport {
         const val MAX_REPLIES_PER_DEVICE = 32
         const val MAX_REPLIES_PER_POLL = 16
         const val MAX_BODY_CHARS = 800_000
+        const val MAX_CONNECTIONS = 8
+        const val MAX_HEADER_LINE_CHARS = 2_048
+        const val MAX_HEADER_LINES = 32
+        const val SOCKET_TIMEOUT_MS = 5_000
+        const val REQUEST_TIMEOUT_MS = 10_000L
         val JSON = "application/json".toMediaType()
     }
 }

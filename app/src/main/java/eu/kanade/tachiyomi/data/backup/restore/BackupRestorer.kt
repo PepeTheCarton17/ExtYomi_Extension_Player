@@ -24,12 +24,15 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.NovelCategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
+import eu.kanade.tachiyomi.util.devicesync.DeviceSyncEngine
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import uy.kohesive.injekt.Injekt
@@ -161,6 +164,27 @@ class BackupRestorer(
             }
 
             // TODO: optionally trigger online library + tracker update
+        }
+
+        // Restore the P2P sync baseline only after the full library/category data exists, so
+        // hashes match the restored data and a later pair does not emit the whole library again.
+        if (
+            options.deviceSyncState &&
+            options.libraryEntries &&
+            options.categories &&
+            options.appSettings &&
+            options.sourceSettings &&
+            options.extensionRepoSettings
+        ) {
+            backup.backupDeviceSync?.takeIf { it.isNotBlank() }?.let { encoded ->
+                runCatching { DeviceSyncEngine.importSyncState(context, encoded) }
+                    .onSuccess { restored ->
+                        if (!restored) {
+                            logcat(LogPriority.ERROR) { "Device sync backup state was invalid or unsupported" }
+                        }
+                    }
+                    .onFailure { logcat(LogPriority.ERROR, it) { "Failed to restore device sync state" } }
+            }
         }
     }
 

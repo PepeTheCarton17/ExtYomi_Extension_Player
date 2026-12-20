@@ -10,6 +10,7 @@ import kotlinx.serialization.encodeToString
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** An event received from a peer, kept until it has been applied and acknowledged. */
 @Serializable
@@ -17,6 +18,52 @@ internal data class DeviceIncomingEvent(
     val from: String,
     val event: DeviceSyncEvent,
     val receivedAt: Long = 0L,
+)
+
+internal fun deviceSyncEventFile(opId: String): String? {
+    if (opId.isEmpty() || opId.length > 128) return null
+    for (char in opId) {
+        val allowed = char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char == '_' || char == '-'
+        if (!allowed) return null
+    }
+    return "$opId.json"
+}
+
+private fun isValidDeviceSyncEventFileName(name: String): Boolean =
+    name.endsWith(".json") && deviceSyncEventFile(name.removeSuffix(".json")) != null
+
+private fun DeviceSyncEvent.outboxGenerationKey(): String {
+    val entry = entry
+    val filter = filter
+    val categoryOp = categoryOp
+    val repoDelta = repoDelta
+    return when {
+        entry != null -> "entry:${entry.key}"
+        filter != null -> "filter:${filter.key}"
+        categoryOp != null -> "category:${categoryOp.kind}:${categoryOp.name}:${categoryOp.entryKey}"
+        repoDelta != null -> "repo:${repoDelta.kind}:${repoDelta.op}:${repoDelta.lastEditedAt}:$opId"
+        else -> "event:$opId"
+    }
+}
+
+private data class OutboxMeta(
+    val fileName: String,
+    val opId: String,
+    val createdAt: Long,
+    val revision: Long,
+    val chars: Int,
+    val generationKey: String,
+)
+
+private class DeviceSyncCache {
+    val lock = Any()
+    val outbox = HashMap<String, OutboxMeta>()
+    var acks: MutableMap<String, MutableMap<String, Long>>? = null
+}
+
+private data class SyncedOutbox(
+    val names: Set<String>,
+    val metas: List<OutboxMeta>,
 )
 
 /**
@@ -54,6 +101,8 @@ class DeviceSyncStore(context: Context) {
      */
     private val categoryStateV2Marker = File(root, "category-state-v2.json")
     private val mutex = Mutex()
+    private val cache: DeviceSyncCache
+        get() = cacheFor(root)
 
     init {
         outbox.mkdirs()
@@ -206,10 +255,7 @@ class DeviceSyncStore(context: Context) {
         withLock {
             val markers = readRepoMarkersLocked()
             if (markers.isEmpty()) return@withLock
-            val liveOps = outbox.listFiles { file -> file.extension == "json" }
-                .orEmpty()
-                .map { it.nameWithoutExtension }
-                .toSet()
+            val liveOps = syncOutbox().names.mapTo(HashSet()) { it.removeSuffix(".json") }
             val confirmed = markers.mapValues { (_, marker) ->
                 if (marker.pendingOpIds.isNotEmpty() && marker.pendingOpIds.none { it in liveOps }) {
                     marker.copy(
@@ -243,12 +289,11 @@ class DeviceSyncStore(context: Context) {
         maxEvents: Int,
         maxChars: Int,
     ): List<DeviceSyncEvent> = withLock {
-        outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .mapNotNull { file -> runCatching { read(file)?.toDeviceSyncEvent() }.getOrNull() }
-            .sortedWith(compareBy<DeviceSyncEvent> { it.createdAt }.thenBy { it.opId })
-            .after(cursor)
-            .nextBatch(maxEvents, maxChars)
+        val selected = syncOutbox().metas
+            .sortedWith(compareBy<OutboxMeta> { it.createdAt }.thenBy { it.opId })
+            .afterCursor(cursor)
+            .nextBatchMeta(maxEvents, maxChars)
+        readOutboxEvents(selected)
     }
 
     /**
@@ -262,12 +307,10 @@ class DeviceSyncStore(context: Context) {
         maxEvents: Int,
         maxChars: Int,
     ): List<DeviceSyncEvent> = withLock {
-        val acked = readAcks()[peerId]?.keys.orEmpty()
-        val pending = outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .mapNotNull { file -> runCatching { read(file)?.toDeviceSyncEvent() }.getOrNull() }
+        val acked = ackedBy(peerId)
+        val pending = syncOutbox().metas
             .filterNot { it.opId in acked }
-            .sortedWith(compareBy<DeviceSyncEvent> { it.createdAt }.thenBy { it.opId })
+            .sortedWith(compareBy<OutboxMeta> { it.createdAt }.thenBy { it.opId })
         if (pending.isEmpty()) {
             clearDeliveryCursor(peerId)
             return@withLock emptyList<DeviceSyncEvent>()
@@ -284,12 +327,12 @@ class DeviceSyncStore(context: Context) {
         } else {
             pending
         }
-        val batch = rotated.nextBatch(maxEvents, maxChars)
+        val batch = rotated.nextBatchMeta(maxEvents, maxChars)
         if (batch.isNotEmpty()) {
             cursors[peerId] = batch.last().opId
             write(deliveryCursorsFile, deviceSyncJson.encodeToString(cursors))
         }
-        batch
+        readOutboxEvents(batch)
     }
 
     private fun readDeliveryCursors(): MutableMap<String, String> = runCatching {
@@ -310,10 +353,8 @@ class DeviceSyncStore(context: Context) {
      * the real send happened later in the same cycle.
      */
     internal suspend fun hasOutboundForPeer(peerId: String): Boolean = withLock {
-        val acked = readAcks()[peerId]?.keys.orEmpty()
-        outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .any { it.nameWithoutExtension !in acked }
+        val acked = ackedBy(peerId)
+        syncOutbox().names.any { it.removeSuffix(".json") !in acked }
     }
 
     internal suspend fun outboxCursor(peerId: String): OutboxCursor? = withLock { readCursors()[peerId] }
@@ -330,8 +371,21 @@ class DeviceSyncStore(context: Context) {
     }.getOrDefault(mutableMapOf())
 
     suspend fun enqueue(event: DeviceSyncEvent) = withLock {
-        write(File(outbox, "${event.opId}.json"), event.toJson())
-        touchActivityLocked()
+        if (writeOutboxEventLocked(event)) touchActivityLocked()
+    }
+
+    internal suspend fun enqueueAll(events: List<DeviceSyncEvent>) = withLock {
+        var wrote = false
+        events.forEach { if (writeOutboxEventLocked(it)) wrote = true }
+        if (wrote) touchActivityLocked()
+    }
+
+    private fun writeOutboxEventLocked(event: DeviceSyncEvent): Boolean {
+        val name = deviceSyncEventFile(event.opId) ?: return false
+        val json = event.toJson()
+        write(File(outbox, name), json)
+        cacheOutboxPut(name, event, json.length)
+        return true
     }
 
     /**
@@ -342,40 +396,48 @@ class DeviceSyncStore(context: Context) {
     internal suspend fun splitOversizedOutbox(maxChars: Int): Int = withLock {
         if (splitMarker.exists()) return@withLock 0
         var splits = 0
-        outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .forEach { file ->
-                val event = runCatching { read(file)?.toDeviceSyncEvent() }.getOrNull() ?: return@forEach
-                if (event.toJson().length <= maxChars) return@forEach
-                val chunks = event.splitForSize(maxChars)
-                if (chunks.size < 2) return@forEach
-                chunks.forEach { write(File(outbox, "${it.opId}.json"), it.toJson()) }
-                // The first chunk keeps the original opId and overwrites that file in place.
-                if (chunks.none { it.opId == event.opId }) file.delete()
-
-                // The original event was a superset of every chunk, so an ACK for it proves all of them.
-                val acks = readAcks()
-                var ackChanged = false
-                acks.values.forEach { bucket ->
-                    val at = bucket.remove(event.opId)
-                    if (at != null) {
-                        chunks.forEach { bucket[it.opId] = at }
-                        ackChanged = true
-                    }
-                }
-                if (ackChanged) write(acksFile, deviceSyncJson.encodeToString(acks))
-
-                val cursors = readDeliveryCursors()
-                val repaired = cursors.mapValues {
-                    if (it.value == event.opId) chunks.last().opId else it.value
-                }
-                if (repaired != cursors) {
-                    write(deliveryCursorsFile, deviceSyncJson.encodeToString(repaired))
-                }
-                // Report the number of chunks created: that is the number of outbox files a
-                // caller must expect, and it makes the one-time repair observable in tests.
-                splits += chunks.size
+        syncOutbox().metas.forEach meta@{ meta ->
+            if (meta.chars <= maxChars) return@meta
+            val event = runCatching {
+                read(File(outbox, meta.fileName))?.toDeviceSyncEvent()
+            }.getOrNull() ?: return@meta
+            val chunks = event.splitForSize(maxChars)
+            if (chunks.size < 2) return@meta
+            chunks.forEach { chunk ->
+                val chunkName = deviceSyncEventFile(chunk.opId) ?: return@forEach
+                val json = chunk.toJson()
+                write(File(outbox, chunkName), json)
+                cacheOutboxPut(chunkName, chunk, json.length)
             }
+            // The first chunk keeps the original opId and overwrites that file in place.
+            if (chunks.none { it.opId == event.opId }) {
+                File(outbox, meta.fileName).delete()
+                cacheOutboxRemove(meta.fileName)
+            }
+
+            // The original event was a superset of every chunk, so an ACK for it proves all of them.
+            val acks = readAcks()
+            var ackChanged = false
+            acks.values.forEach { bucket ->
+                val at = bucket.remove(event.opId)
+                if (at != null) {
+                    chunks.forEach { bucket[it.opId] = at }
+                    ackChanged = true
+                }
+            }
+            if (ackChanged) writeAcks(acks)
+
+            val cursors = readDeliveryCursors()
+            val repaired = cursors.mapValues {
+                if (it.value == event.opId) chunks.last().opId else it.value
+            }
+            if (repaired != cursors) {
+                write(deliveryCursorsFile, deviceSyncJson.encodeToString(repaired))
+            }
+            // Report the number of chunks created: that is the number of outbox files a
+            // caller must expect, and it makes the one-time repair observable in tests.
+            splits += chunks.size
+        }
         write(splitMarker, "1")
         splits
     }
@@ -386,27 +448,10 @@ class DeviceSyncStore(context: Context) {
      * stay separate because they share revision and createdAt but hold different chapters.
      */
     internal suspend fun compactOutbox(): Int = withLock {
-        val events = outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .mapNotNull { file -> runCatching { read(file)?.toDeviceSyncEvent() }.getOrNull() }
-        val generations = LinkedHashMap<String, MutableList<DeviceSyncEvent>>()
-        events.forEach { event ->
-            val key = when {
-                event.entry != null -> "entry:${event.entry.key}"
-                event.filter != null -> "filter:${event.filter.key}"
-                event.categoryOp != null -> {
-                    val op = event.categoryOp
-                    "category:${op.kind}:${op.name}:${op.entryKey}"
-                }
-                event.repoDelta != null -> {
-                    val delta = event.repoDelta
-                    // Tiny repo events are kept until every active peer ACKs them. Compaction must
-                    // never remove one: confirmRepoDeltas would then think it was acknowledged.
-                    "repo:${delta.kind}:${delta.op}:${delta.lastEditedAt}:${event.opId}"
-                }
-                else -> "event:${event.opId}"
-            }
-            generations.getOrPut(key) { mutableListOf() } += event
+        val metas = syncOutbox().metas
+        val generations = LinkedHashMap<String, MutableList<OutboxMeta>>()
+        metas.forEach { meta ->
+            generations.getOrPut(meta.generationKey) { mutableListOf() } += meta
         }
         // A split entry is several events with the same key AND revision but different chapters
         // and opIds. They are one generation: keep every chunk. Only older revisions are redundant.
@@ -415,13 +460,17 @@ class DeviceSyncStore(context: Context) {
             generation.filter { it.revision == newest }
         }
         val keptIds = kept.map { it.opId }.toSet()
-        val discarded = events.map { it.opId }.minus(keptIds).toSet()
-        discarded.forEach { File(outbox, "$it.json").delete() }
+        val discardedMetas = metas.filter { it.opId !in keptIds }
+        val discarded = discardedMetas.map { it.opId }.toSet()
+        discardedMetas.forEach {
+            File(outbox, it.fileName).delete()
+            cacheOutboxRemove(it.fileName)
+        }
 
         if (discarded.isNotEmpty()) {
             val acks = readAcks()
             acks.values.forEach { it.keys.removeAll(discarded) }
-            write(acksFile, deviceSyncJson.encodeToString(acks))
+            writeAcks(acks)
 
             val pending = readPendingAcks()
             pending.values.forEach { it.removeAll(discarded) }
@@ -448,16 +497,18 @@ class DeviceSyncStore(context: Context) {
     /** Remote events are persisted before they are applied, so a crash cannot lose changes. */
     suspend fun enqueueIncoming(from: String, events: List<DeviceSyncEvent>) = withLock {
         if (from.isBlank()) return@withLock
+        var wrote = false
         events.forEach { event ->
+            val name = deviceSyncEventFile(event.opId) ?: return@forEach
             val wrapper = DeviceIncomingEvent(from, event, System.currentTimeMillis())
-            write(File(inbox, "${event.opId}.json"), deviceSyncJson.encodeToString(wrapper))
+            write(File(inbox, name), deviceSyncJson.encodeToString(wrapper))
+            wrote = true
         }
-        if (events.isNotEmpty()) touchActivityLocked()
+        if (wrote) touchActivityLocked()
     }
 
     internal suspend fun inboxBatch(maxEvents: Int): List<DeviceIncomingEvent> = withLock {
-        inbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
+        validEventFiles(inbox)
             .sortedBy { it.lastModified() }
             .take(maxEvents)
             .mapNotNull {
@@ -468,11 +519,14 @@ class DeviceSyncStore(context: Context) {
     }
 
     suspend fun dropIncoming(opIds: List<String>) = withLock {
-        opIds.forEach { File(inbox, "$it.json").delete() }
+        opIds.forEach { opId ->
+            val name = deviceSyncEventFile(opId) ?: return@forEach
+            File(inbox, name).delete()
+        }
     }
 
     suspend fun inboxCount(): Int = withLock {
-        inbox.listFiles { file -> file.extension == "json" }.orEmpty().size
+        validEventFiles(inbox).size
     }
 
     /** ACKs that could not be delivered are retried on the next sync tick. */
@@ -518,22 +572,28 @@ class DeviceSyncStore(context: Context) {
         val peerAcks = acks.getOrPut(peerId) { mutableMapOf() }
         opIds.forEach { peerAcks[it] = now }
 
-        val liveOps = outbox.listFiles { file -> file.extension == "json" }
-            .orEmpty()
-            .map { it.nameWithoutExtension }
-            .toSet()
+        val synced = syncOutbox()
+        val liveOps = synced.metas.mapTo(HashSet()) { it.opId }
         // Forget peers that were unpaired and ACKs for payloads that no longer exist.
         acks.keys.retainAll { it in peers || it == peerId }
         acks.values.forEach { it.keys.retainAll { op -> op in liveOps } }
 
         val ackedByAll = liveOps.filter { op -> peers.isNotEmpty() && peers.all { acks[it]?.containsKey(op) == true } }
-        ackedByAll.forEach { File(outbox, "$it.json").delete() }
-        acks.values.forEach { it.keys.removeAll(ackedByAll.toSet()) }
-        write(acksFile, deviceSyncJson.encodeToString(acks))
+        val pruned = ackedByAll.toSet()
+        if (pruned.isNotEmpty()) {
+            synced.metas.forEach { meta ->
+                if (meta.opId in pruned) {
+                    File(outbox, meta.fileName).delete()
+                    cacheOutboxRemove(meta.fileName)
+                }
+            }
+        }
+        acks.values.forEach { it.keys.removeAll(pruned) }
+        writeAcks(acks)
         // A rotated cursor can point at a file that was just pruned; drop those so the next
         // batch starts at the oldest still-unacknowledged event again.
         val cursors = readDeliveryCursors()
-        val survived = liveOps - ackedByAll.toSet()
+        val survived = liveOps - pruned
         val cleaned = cursors.filterValues { it in survived }
         if (cleaned != cursors) write(deliveryCursorsFile, deviceSyncJson.encodeToString(cleaned))
         touchActivityLocked()
@@ -541,14 +601,36 @@ class DeviceSyncStore(context: Context) {
 
     /** Local changes that are still waiting for an ACK from every paired device. */
     suspend fun outgoingPending(): Int = withLock {
-        outbox.listFiles { file -> file.extension == "json" }.orEmpty().size
+        syncOutbox().names.size
     }
 
-    private fun readAcks(): MutableMap<String, MutableMap<String, Long>> = runCatching {
-        deviceSyncJson.decodeFromString<MutableMap<String, MutableMap<String, Long>>>(
-            read(acksFile).orEmpty(),
-        )
-    }.getOrDefault(mutableMapOf())
+    private fun cachedAcks(): MutableMap<String, MutableMap<String, Long>> {
+        val cache = cache
+        synchronized(cache.lock) { cache.acks }?.let { return it }
+        val loaded = runCatching {
+            deviceSyncJson.decodeFromString<MutableMap<String, MutableMap<String, Long>>>(
+                read(acksFile).orEmpty(),
+            )
+        }.getOrDefault(mutableMapOf())
+        synchronized(cache.lock) {
+            cache.acks?.let { return it }
+            cache.acks = loaded
+        }
+        return loaded
+    }
+
+    private fun readAcks(): MutableMap<String, MutableMap<String, Long>> =
+        cachedAcks().mapValues { (_, bucket) -> bucket.toMutableMap() }.toMutableMap()
+
+    private fun ackedBy(peerId: String): Set<String> =
+        cachedAcks()[peerId]?.keys?.toSet().orEmpty()
+
+    private fun writeAcks(acks: Map<String, Map<String, Long>>) {
+        write(acksFile, deviceSyncJson.encodeToString(acks))
+        val snapshot = acks.mapValues { (_, bucket) -> bucket.toMutableMap() }.toMutableMap()
+        val cache = cache
+        synchronized(cache.lock) { cache.acks = snapshot }
+    }
 
     private fun readPendingAcks(): MutableMap<String, MutableList<String>> {
         val decoded = runCatching {
@@ -571,13 +653,9 @@ class DeviceSyncStore(context: Context) {
             config.copy(peers = peers)
         }
         write(configFile, next.toJson())
-        val acks = runCatching {
-            deviceSyncJson.decodeFromString<MutableMap<String, MutableMap<String, Long>>>(
-                read(acksFile).orEmpty(),
-            )
-        }.getOrDefault(mutableMapOf())
+        val acks = readAcks()
         acks.remove(peerId)
-        write(acksFile, deviceSyncJson.encodeToString(acks))
+        writeAcks(acks)
         val pending = readPendingAcks()
         pending.remove(peerId)
         writePendingAcks(pending)
@@ -604,6 +682,107 @@ class DeviceSyncStore(context: Context) {
         bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
+    private fun validEventFiles(dir: File): List<File> =
+        dir.list().orEmpty()
+            .filter { isValidDeviceSyncEventFileName(it) }
+            .map { File(dir, it) }
+
+    private fun syncOutbox(): SyncedOutbox {
+        val names = outbox.list().orEmpty().filter { isValidDeviceSyncEventFileName(it) }
+        val nameSet = names.toHashSet()
+        val missing = ArrayList<String>()
+        val cache = cache
+        synchronized(cache.lock) {
+            val iterator = cache.outbox.keys.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next() !in nameSet) iterator.remove()
+            }
+            for (name in names) {
+                if (name !in cache.outbox) missing += name
+            }
+        }
+        if (missing.isNotEmpty()) {
+            val loaded = ArrayList<Pair<String, OutboxMeta>>()
+            for (name in missing) {
+                val text = runCatching { read(File(outbox, name)) }.getOrNull() ?: continue
+                val event = runCatching { text.toDeviceSyncEvent() }.getOrNull() ?: continue
+                if (event.opId != name.removeSuffix(".json")) continue
+                loaded += name to OutboxMeta(
+                    fileName = name,
+                    opId = event.opId,
+                    createdAt = event.createdAt,
+                    revision = event.revision,
+                    chars = text.length,
+                    generationKey = event.outboxGenerationKey(),
+                )
+            }
+            if (loaded.isNotEmpty()) {
+                synchronized(cache.lock) {
+                    for ((name, meta) in loaded) {
+                        if (name in nameSet && name !in cache.outbox) {
+                            cache.outbox[name] = meta
+                        }
+                    }
+                }
+            }
+        }
+        val metas = synchronized(cache.lock) {
+            names.mapNotNull { name -> cache.outbox[name] }
+        }
+        return SyncedOutbox(nameSet, metas)
+    }
+
+    private fun cacheOutboxPut(name: String, event: DeviceSyncEvent, chars: Int) {
+        val meta = OutboxMeta(
+            fileName = name,
+            opId = event.opId,
+            createdAt = event.createdAt,
+            revision = event.revision,
+            chars = chars,
+            generationKey = event.outboxGenerationKey(),
+        )
+        val cache = cache
+        synchronized(cache.lock) {
+            cache.outbox[name] = meta
+        }
+    }
+
+    private fun cacheOutboxRemove(name: String) {
+        val cache = cache
+        synchronized(cache.lock) {
+            cache.outbox.remove(name)
+        }
+    }
+
+    private fun List<OutboxMeta>.afterCursor(cursor: OutboxCursor?): List<OutboxMeta> =
+        if (cursor == null) {
+            this
+        } else {
+            filter {
+                it.createdAt > cursor.createdAt ||
+                    (it.createdAt == cursor.createdAt && it.opId > cursor.opId)
+            }
+        }
+
+    private fun List<OutboxMeta>.nextBatchMeta(maxEvents: Int, maxChars: Int): List<OutboxMeta> {
+        val batch = mutableListOf<OutboxMeta>()
+        var chars = 0
+        for (meta in this) {
+            val size = meta.chars
+            if (batch.isNotEmpty() && (batch.size >= maxEvents || chars + size > maxChars)) break
+            batch += meta
+            chars += size
+        }
+        return batch
+    }
+
+    private fun readOutboxEvents(metas: List<OutboxMeta>): List<DeviceSyncEvent> =
+        metas.mapNotNull { meta ->
+            runCatching {
+                read(File(outbox, meta.fileName))?.toDeviceSyncEvent()
+            }.getOrNull()
+        }
+
     private suspend fun <T> withLock(block: () -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock { block() }
     }
@@ -617,5 +796,24 @@ class DeviceSyncStore(context: Context) {
             file.writeText(text)
             temp.delete()
         }
+    }
+
+    internal companion object {
+        private val rootCaches = ConcurrentHashMap<String, DeviceSyncCache>()
+
+        fun invalidateCache(context: Context) {
+            val root = File(context.applicationContext.filesDir, "device-sync")
+            rootCaches.remove(cacheKey(root))
+        }
+
+        private fun cacheFor(root: File): DeviceSyncCache {
+            val key = cacheKey(root)
+            return rootCaches[key] ?: DeviceSyncCache().let { created ->
+                rootCaches.putIfAbsent(key, created) ?: created
+            }
+        }
+
+        private fun cacheKey(root: File): String =
+            runCatching { root.canonicalPath }.getOrElse { root.absolutePath }
     }
 }

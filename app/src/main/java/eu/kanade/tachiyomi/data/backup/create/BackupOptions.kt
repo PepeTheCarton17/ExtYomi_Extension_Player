@@ -18,6 +18,7 @@ data class BackupOptions(
     val sourceSettings: Boolean = true,
     val privateSettings: Boolean = false,
     val extensions: Boolean = false,
+    val deviceSyncState: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -33,6 +34,7 @@ data class BackupOptions(
         sourceSettings,
         privateSettings,
         extensions,
+        deviceSyncState,
     )
 
     fun canCreate() = libraryEntries ||
@@ -107,6 +109,21 @@ data class BackupOptions(
                 setter = { options, enabled -> options.copy(privateSettings = enabled) },
                 enabled = { it.appSettings || it.sourceSettings },
             ),
+            Entry(
+                label = MR.strings.device_sync_backup_state,
+                getter = BackupOptions::deviceSyncState,
+                setter = { options, enabled -> options.copy(deviceSyncState = enabled) },
+                enabled = {
+                    it.libraryEntries &&
+                        it.readEntries &&
+                        it.chapters &&
+                        it.history &&
+                        it.categories &&
+                        it.appSettings &&
+                        it.sourceSettings &&
+                        it.extensionRepoSettings
+                },
+            ),
         )
 
         val extensionOptions = persistentListOf(
@@ -128,8 +145,9 @@ data class BackupOptions(
             extensionRepoSettings = array[7],
             customButton = array[8],
             sourceSettings = array[9],
-            privateSettings = array[10],
-            extensions = array[11],
+            privateSettings = array.getOrNull(10) ?: false,
+            extensions = array.getOrNull(11) ?: false,
+            deviceSyncState = array.getOrNull(12) ?: true,
         )
     }
 

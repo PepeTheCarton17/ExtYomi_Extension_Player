@@ -296,4 +296,85 @@ class DeviceSyncOutboxLifecycleTest {
         store.touchActivity()
         assertTrue(store.lastActivityAt() > stale)
     }
+
+    @Test
+    fun `external outbox deletion is reflected by cached queries`() = runTest {
+        val store = store()
+        store.configure(peer("wsa"))
+        val events = listOf(event("op-1", 1L), event("op-2", 2L), event("op-3", 3L))
+        store.enqueueAll(events)
+
+        assertEquals(events.map { it.opId }, store.outboxBatchForPeer("wsa", 24, 400_000).map { it.opId })
+        assertEquals(3, store.outgoingPending())
+
+        File(filesDir, "device-sync/outbox/op-2.json").delete()
+
+        assertEquals(2, store.outgoingPending())
+        assertEquals(
+            listOf("op-1", "op-3"),
+            store.outboxBatchForPeer("wsa", 24, 400_000).map { it.opId },
+        )
+        val other = store()
+        assertEquals(2, other.outgoingPending())
+    }
+
+    @Test
+    fun `enqueueAll writes every event in creation order`() = runTest {
+        val store = store()
+        store.configure(peer("wsa"))
+        val events = listOf(event("op-3", 3L), event("op-1", 1L), event("op-2", 2L))
+
+        store.enqueueAll(events)
+
+        assertEquals(3, store.outgoingPending())
+        assertEquals(
+            listOf("op-1", "op-2", "op-3"),
+            store.outboxBatchForPeer("wsa", 24, 400_000).map { it.opId },
+        )
+    }
+
+    @Test
+    fun `invalid opIds are ignored by outbox and inbox`() = runTest {
+        val store = store()
+        store.configure(peer("wsa"))
+        val config = store.loadConfig()
+        val invalidIds = listOf("../config", "../escape", "a/b", "", "x".repeat(129), "op.with.dot", "op with space")
+
+        invalidIds.forEach { store.enqueue(event(it, 1L)) }
+        store.enqueueIncoming("peer", invalidIds.map { event(it, 2L) })
+
+        assertEquals(0, store.outgoingPending())
+        assertEquals(0, store.inboxCount())
+        assertTrue(store.inboxBatch(10).isEmpty())
+        assertTrue(!File(filesDir, "device-sync/escape.json").exists())
+        assertEquals(config, store.loadConfig())
+
+        store.dropIncoming(invalidIds)
+        assertEquals(config, store.loadConfig())
+
+        File(filesDir, "device-sync/outbox/bad.name.json").writeText(event("bad.name", 3L).toJson())
+        assertEquals(0, store.outgoingPending())
+        assertTrue(store.outboxBatchForPeer("wsa", 24, 400_000).isEmpty())
+    }
+
+    @Test
+    fun `enqueueAll with mixed opIds writes only valid events`() = runTest {
+        val store = store()
+        store.configure(peer("wsa"))
+        val events = listOf(
+            event("ok-1", 1L),
+            event("../bad", 2L),
+            event("ok-2", 3L),
+            event("bad/op", 4L),
+        )
+
+        store.enqueueAll(events)
+
+        assertEquals(2, store.outgoingPending())
+        assertEquals(
+            listOf("ok-1", "ok-2"),
+            store.outboxBatchForPeer("wsa", 24, 400_000).map { it.opId },
+        )
+        assertTrue(!File(filesDir, "device-sync/bad.json").exists())
+    }
 }

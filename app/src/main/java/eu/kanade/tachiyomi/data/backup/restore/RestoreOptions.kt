@@ -13,6 +13,7 @@ data class RestoreOptions(
     val customButtons: Boolean = true,
     val sourceSettings: Boolean = true,
     val extensions: Boolean = false,
+    val deviceSyncState: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -23,6 +24,7 @@ data class RestoreOptions(
         customButtons,
         sourceSettings,
         extensions,
+        deviceSyncState,
     )
 
     fun canRestore() = libraryEntries ||
@@ -70,16 +72,22 @@ data class RestoreOptions(
                 getter = RestoreOptions::extensions,
                 setter = { options, enabled -> options.copy(extensions = enabled) },
             ),
+            Entry(
+                label = MR.strings.device_sync_backup_state,
+                getter = RestoreOptions::deviceSyncState,
+                setter = { options, enabled -> options.copy(deviceSyncState = enabled) },
+            ),
         )
 
         fun fromBooleanArray(array: BooleanArray) = RestoreOptions(
-            libraryEntries = array[0],
-            categories = array[1],
-            appSettings = array[2],
-            extensionRepoSettings = array[3],
-            customButtons = array[4],
-            sourceSettings = array[5],
-            extensions = array[6],
+            libraryEntries = array.getOrNull(0) ?: true,
+            categories = array.getOrNull(1) ?: true,
+            appSettings = array.getOrNull(2) ?: true,
+            extensionRepoSettings = array.getOrNull(3) ?: true,
+            customButtons = array.getOrNull(4) ?: true,
+            sourceSettings = array.getOrNull(5) ?: true,
+            extensions = array.getOrNull(6) ?: false,
+            deviceSyncState = array.getOrNull(7) ?: true,
         )
     }
 

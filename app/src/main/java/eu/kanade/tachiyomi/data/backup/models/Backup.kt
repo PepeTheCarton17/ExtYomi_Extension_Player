@@ -60,4 +60,6 @@ data class Backup(
     @ProtoNumber(504) var backupExtensions: List<BackupExtension> = emptyList(),
     @ProtoNumber(505) var backupAnimeExtensionRepo: List<BackupExtensionRepos> = emptyList(),
     @ProtoNumber(506) var backupCustomButton: List<BackupCustomButtons> = emptyList(),
+    /** P2P device-sync baseline/pending outbox (never pairing secrets); optional manual backup state. */
+    @ProtoNumber(508) var backupDeviceSync: String? = null,
 )

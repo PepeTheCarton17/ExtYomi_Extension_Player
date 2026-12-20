@@ -28,6 +28,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.util.devicesync.DeviceSyncEngine
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import okio.buffer
@@ -164,6 +165,24 @@ class BackupCreator(
             backupExtensions = backupExtensions(options),
             backupAnimeExtensionRepo = backupAnimeExtensionRepos(options),
             backupCustomButton = backupCustomButtons(options),
+            // Only a complete baseline is meaningful: restoring hashes without entries,
+            // chapters, history, categories or the synced preferences would make the next
+            // scan report the missing data as changes or tombstones.
+            backupDeviceSync = if (
+                options.deviceSyncState &&
+                options.libraryEntries &&
+                options.readEntries &&
+                options.chapters &&
+                options.history &&
+                options.categories &&
+                options.appSettings &&
+                options.sourceSettings &&
+                options.extensionRepoSettings
+            ) {
+                DeviceSyncEngine.exportSyncState(context)
+            } else {
+                null
+            },
         )
     }
 

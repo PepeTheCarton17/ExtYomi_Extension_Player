@@ -164,6 +164,7 @@ class SyncManager(
             backupAnimeExtensionRepo = emptyList(),
             backupCustomButton = emptyList(),
             backupExtensions = emptyList(),
+            backupDeviceSync = null,
         )
     }
 
@@ -183,6 +184,8 @@ class SyncManager(
             sourceSettings = sourceSettings,
             privateSettings = privateSettings,
             extensions = false,
+            // Cloud sync must not carry or restore the local P2P device-sync state.
+            deviceSyncState = false,
         )
     }
 
@@ -196,6 +199,7 @@ class SyncManager(
             customButtons = false,
             sourceSettings = sourceSettings,
             extensions = false,
+            deviceSyncState = false,
         )
     }
 

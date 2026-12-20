@@ -3,7 +3,9 @@ package eu.kanade.tachiyomi.util.devicesync
 import tachiyomi.domain.category.anime.repository.AnimeCategoryRepository
 import tachiyomi.domain.category.manga.repository.MangaCategoryRepository
 import tachiyomi.domain.category.novel.repository.NovelCategoryRepository
+import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.entries.anime.repository.AnimeRepository
+import tachiyomi.domain.entries.manga.model.Manga
 import tachiyomi.domain.entries.manga.repository.MangaRepository
 import tachiyomi.domain.history.anime.repository.AnimeHistoryRepository
 import tachiyomi.domain.history.manga.repository.MangaHistoryRepository
@@ -15,6 +17,14 @@ import uy.kohesive.injekt.api.get
 
 /** Privacy state of a folder, keyed by its portable (kind, name) identity. */
 private data class CategoryFlags(val kind: String, val hidden: Boolean, val autoHide: Boolean)
+
+/** One entry key requested from [DeviceSyncSnapshotBuilder.buildForKeys]. */
+private data class RequestedEntryKey(
+    val key: String,
+    val kind: String,
+    val sourceId: Long,
+    val url: String,
+)
 
 /**
  * Builds a full cross-device snapshot as the baseline and the source of small delta events.
@@ -35,7 +45,31 @@ class DeviceSyncSnapshotBuilder(
     private val novelCategoryRepository: NovelCategoryRepository = Injekt.get(),
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     private val emitLocalOps: Boolean = true,
+    /**
+     * When false, [build] keeps the revision/category baseline in memory until
+     * [persistLocalState] is called after the derived events were safely enqueued.
+     */
+    private val persistLocalState: Boolean = true,
 ) {
+
+    private var pendingRevision: Long? = null
+    private var pendingCategoryVersions: Map<String, Map<String, Long>>? = null
+    private var pendingCategoryStates: Map<String, DeviceSyncCategoryState>? = null
+    private var pendingPrivacyMarker: Boolean = false
+
+    suspend fun persistLocalState() {
+        val revision = pendingRevision
+        val versions = pendingCategoryVersions
+        val states = pendingCategoryStates
+        if (revision != null) store.saveRevision(revision)
+        if (versions != null) store.saveCategoryVersions(versions)
+        if (states != null) store.saveCategoryStates(states)
+        if (pendingPrivacyMarker) store.markCategoryPrivacyInitialized()
+        pendingRevision = null
+        pendingCategoryVersions = null
+        pendingCategoryStates = null
+        pendingPrivacyMarker = false
+    }
 
     suspend fun build(): DeviceSyncSnapshot {
         val now = System.currentTimeMillis()
@@ -65,8 +99,15 @@ class DeviceSyncSnapshotBuilder(
             emptyList()
         }
         if (emitLocalOps) {
-            store.saveRevision(revision)
-            store.saveCategoryStates(states)
+            if (persistLocalState) {
+                store.saveRevision(revision)
+                store.saveCategoryStates(states)
+            } else {
+                pendingRevision = revision
+                pendingCategoryStates = states
+                pendingCategoryVersions = store.loadCategoryVersions() +
+                    entries.associate { it.key to it.categoryVersions }
+            }
         }
         return DeviceSyncSnapshot(
             deviceId = deviceId,
@@ -76,6 +117,82 @@ class DeviceSyncSnapshotBuilder(
             categoryOps = normalizedOps,
             categoryStates = states.values.toList().sortedBy { categoryKey(it.kind, it.name) },
         )
+    }
+
+    /**
+     * Builds fresh entries only for [keys] (`kind:sourceId:url`) without emitting category ops or
+     * persisting revision/category versions. Unlike [build], an entry is loaded even when it is not
+     * in the library lists, because a recent remote apply may have just inserted or updated it.
+     */
+    suspend fun buildForKeys(keys: Set<String>): Map<String, DeviceSyncEntry> {
+        if (keys.isEmpty()) return emptyMap()
+        val requested = keys.mapNotNull(::parseEntryKey)
+        if (requested.isEmpty()) return emptyMap()
+        val now = System.currentTimeMillis()
+        val revision = maxOf(store.loadRevision(), 1L)
+        val existingStates = store.loadCategoryStates()
+        val previous = store.loadCategoryVersions()
+        val result = LinkedHashMap<String, DeviceSyncEntry>()
+        requested.forEach { requestedKey ->
+            val entry = when (requestedKey.kind) {
+                "anime" -> animeRepository.getAnimeByUrlAndSourceId(requestedKey.url, requestedKey.sourceId)
+                    ?.let { item ->
+                        val key = deviceEntryKey("anime", item.source, item.url)
+                        if (key != requestedKey.key) {
+                            null
+                        } else {
+                            buildAnimeEntry(
+                                item = item,
+                                key = key,
+                                now = now,
+                                revision = revision,
+                                oldVersions = previous[key].orEmpty(),
+                                existingStates = existingStates,
+                                requireMembership = true,
+                            )
+                        }
+                    }
+                "manga", "novel" -> mangaRepository.getMangaByUrlAndSourceId(
+                    requestedKey.url,
+                    requestedKey.sourceId,
+                )?.let { item ->
+                    val key = deviceEntryKey(requestedKey.kind, item.source, item.url)
+                    if (key != requestedKey.key) {
+                        null
+                    } else {
+                        buildMangaEntry(
+                            item = item,
+                            kind = requestedKey.kind,
+                            novel = requestedKey.kind == "novel",
+                            key = key,
+                            now = now,
+                            revision = revision,
+                            oldVersions = previous[key].orEmpty(),
+                            existingStates = existingStates,
+                            requireMembership = true,
+                        )
+                    }
+                }
+                else -> null
+            }
+            if (entry != null) result[requestedKey.key] = entry
+        }
+        if (result.isEmpty()) return emptyMap()
+        val counts = result.values.flatMap { entry ->
+            entry.categories.map { categoryKey(entry.kind, it) }
+        }.groupingBy { it }.eachCount()
+        return result.mapValues { (_, entry) ->
+            entry.copy(categoryCounts = entry.categories.associateWith { counts[categoryKey(entry.kind, it)] ?: 0 })
+        }
+    }
+
+    private fun parseEntryKey(key: String): RequestedEntryKey? {
+        val parts = key.split(":", limit = 3)
+        if (parts.size != 3) return null
+        val kind = parts[0]
+        if (kind != "anime" && kind != "manga" && kind != "novel") return null
+        val sourceId = parts[1].toLongOrNull() ?: return null
+        return RequestedEntryKey(key = key, kind = kind, sourceId = sourceId, url = parts[2])
     }
 
     /**
@@ -132,62 +249,79 @@ class DeviceSyncSnapshotBuilder(
         val previous = store.loadCategoryVersions()
         val updated = previous.toMutableMap()
 
-        val result = items.map { item ->
-            val episodes = episodeRepository.getEpisodeByAnimeId(item.id)
-            val history = animeHistoryRepository.getHistoryByAnimeId(item.id).associateBy { it.episodeId }
-            val categories = animeCategoryRepository.getCategoriesByAnimeId(item.id)
-                .filter { !it.isSystemCategory }
-                .map { it.name }
+        val result = items.mapNotNull { item ->
             val key = deviceEntryKey("anime", item.source, item.url)
             val oldVersions = updated[key].orEmpty()
             val previousActive = oldVersions.filterValues { it > 0L }.keys.toSet()
-            val versions = updatedVersions(oldVersions, categories, revision)
-            updated[key] = versions
-            val active = versions.filterValues { it > 0L }.keys.toList().sorted()
-            recordMove(categoryOps, "anime", key, previousActive, active.toSet(), revision, flags)
-            DeviceSyncEntry(
-                key = key,
-                kind = "anime",
-                sourceId = item.source,
-                url = item.url,
-                title = item.title,
-                thumbnailUrl = item.thumbnailUrl.orEmpty(),
-                favorite = item.favorite,
-                dateAdded = item.dateAdded,
-                lastUpdate = item.lastUpdate,
-                status = item.status,
-                updatedAt = now,
-                revision = revision,
-                author = deviceId,
-                categories = active,
-                categoryVersions = versions,
-                categoryAuthors = active.associateWith {
-                    existingStates[categoryKey("anime", it)]?.author ?: deviceId
-                },
-                chapters = episodes.map { episode ->
-                    val chapterKey = episode.url.ifBlank { episode.name }
-                    DeviceSyncChapter(
-                        url = chapterKey,
-                        name = episode.name,
-                        seen = episode.seen,
-                        bookmark = episode.bookmark,
-                        fillermark = episode.fillermark,
-                        count = episode.watchCount,
-                        scanlator = episode.scanlator.orEmpty(),
-                        position = episode.lastSecondSeen,
-                        readAt = history[episode.id]?.seenAt?.time ?: 0L,
-                        dateFetch = episode.dateFetch,
-                        dateUpload = episode.dateUpload,
-                        updatedAt = now,
-                        sourceOrder = episode.sourceOrder,
-                        episodeNumber = episode.episodeNumber,
-                        totalSeconds = episode.totalSeconds,
-                    )
-                },
-            )
+            val entry = buildAnimeEntry(item, key, now, revision, oldVersions, existingStates)
+                ?: return@mapNotNull null
+            updated[key] = entry.categoryVersions
+            recordMove(categoryOps, "anime", key, previousActive, entry.categories.toSet(), revision, flags)
+            entry
         }
-        if (emitLocalOps) store.saveCategoryVersions(updated)
+        if (emitLocalOps && persistLocalState) store.saveCategoryVersions(updated)
         return result
+    }
+
+    private suspend fun buildAnimeEntry(
+        item: Anime,
+        key: String,
+        now: Long,
+        revision: Long,
+        oldVersions: Map<String, Long>,
+        existingStates: Map<String, DeviceSyncCategoryState>,
+        requireMembership: Boolean = false,
+    ): DeviceSyncEntry? {
+        val episodes = episodeRepository.getEpisodeByAnimeId(item.id)
+        if (requireMembership && !item.favorite && episodes.none { it.seen || it.lastSecondSeen != 0L }) {
+            return null
+        }
+        val history = animeHistoryRepository.getHistoryByAnimeId(item.id).associateBy { it.episodeId }
+        val categories = animeCategoryRepository.getCategoriesByAnimeId(item.id)
+            .filter { !it.isSystemCategory }
+            .map { it.name }
+        val versions = updatedVersions(oldVersions, categories, revision)
+        val active = versions.filterValues { it > 0L }.keys.toList().sorted()
+        return DeviceSyncEntry(
+            key = key,
+            kind = "anime",
+            sourceId = item.source,
+            url = item.url,
+            title = item.title,
+            thumbnailUrl = item.thumbnailUrl.orEmpty(),
+            favorite = item.favorite,
+            dateAdded = item.dateAdded,
+            lastUpdate = item.lastUpdate,
+            status = item.status,
+            updatedAt = now,
+            revision = revision,
+            author = deviceId,
+            categories = active,
+            categoryVersions = versions,
+            categoryAuthors = active.associateWith {
+                existingStates[categoryKey("anime", it)]?.author ?: deviceId
+            },
+            chapters = episodes.map { episode ->
+                val chapterKey = episode.url.ifBlank { episode.name }
+                DeviceSyncChapter(
+                    url = chapterKey,
+                    name = episode.name,
+                    seen = episode.seen,
+                    bookmark = episode.bookmark,
+                    fillermark = episode.fillermark,
+                    count = episode.watchCount,
+                    scanlator = episode.scanlator.orEmpty(),
+                    position = episode.lastSecondSeen,
+                    readAt = history[episode.id]?.seenAt?.time ?: 0L,
+                    dateFetch = episode.dateFetch,
+                    dateUpload = episode.dateUpload,
+                    updatedAt = now,
+                    sourceOrder = episode.sourceOrder,
+                    episodeNumber = episode.episodeNumber,
+                    totalSeconds = episode.totalSeconds,
+                )
+            },
+        )
     }
 
     private suspend fun buildManga(
@@ -211,66 +345,86 @@ class DeviceSyncSnapshotBuilder(
         val previous = store.loadCategoryVersions()
         val updated = previous.toMutableMap()
 
-        val result = items.map { item ->
-            val chapters = chapterRepository.getChapterByMangaId(item.id)
-            val history = mangaHistoryRepository.getHistoryByMangaId(item.id).associateBy { it.chapterId }
-            val categories = (
-                if (novel) {
-                    novelCategoryRepository.getCategoriesByNovelId(item.id)
-                } else {
-                    mangaCategoryRepository.getCategoriesByMangaId(item.id)
-                }
-                )
-                .filter { !it.isSystemCategory }
-                .map { it.name }
+        val result = items.mapNotNull { item ->
             val key = deviceEntryKey(kind, item.source, item.url)
             val oldVersions = updated[key].orEmpty()
             val previousActive = oldVersions.filterValues { it > 0L }.keys.toSet()
-            val versions = updatedVersions(oldVersions, categories, revision)
-            updated[key] = versions
-            val active = versions.filterValues { it > 0L }.keys.toList().sorted()
-            recordMove(categoryOps, kind, key, previousActive, active.toSet(), revision, flags)
-            DeviceSyncEntry(
-                key = key,
-                kind = kind,
-                sourceId = item.source,
-                url = item.url,
-                title = item.title,
-                thumbnailUrl = item.thumbnailUrl.orEmpty(),
-                favorite = item.favorite,
-                dateAdded = item.dateAdded,
-                lastUpdate = item.lastUpdate,
-                status = item.status,
-                updatedAt = now,
-                revision = revision,
-                author = deviceId,
-                categories = active,
-                categoryVersions = versions,
-                categoryAuthors = active.associateWith {
-                    existingStates[categoryKey(kind, it)]?.author ?: deviceId
-                },
-                chapters = chapters.map { chapter ->
-                    val chapterKey = chapter.url.ifBlank { chapter.name }
-                    DeviceSyncChapter(
-                        url = chapterKey,
-                        name = chapter.name,
-                        seen = chapter.read,
-                        bookmark = chapter.bookmark,
-                        count = chapter.readCount,
-                        scanlator = chapter.scanlator.orEmpty(),
-                        position = chapter.lastPageRead,
-                        readAt = history[chapter.id]?.readAt?.time ?: 0L,
-                        dateFetch = chapter.dateFetch,
-                        dateUpload = chapter.dateUpload,
-                        updatedAt = now,
-                        sourceOrder = chapter.sourceOrder,
-                        episodeNumber = chapter.chapterNumber,
-                    )
-                },
-            )
+            val entry = buildMangaEntry(item, kind, novel, key, now, revision, oldVersions, existingStates)
+                ?: return@mapNotNull null
+            updated[key] = entry.categoryVersions
+            recordMove(categoryOps, kind, key, previousActive, entry.categories.toSet(), revision, flags)
+            entry
         }
-        if (emitLocalOps) store.saveCategoryVersions(updated)
+        if (emitLocalOps && persistLocalState) store.saveCategoryVersions(updated)
         return result
+    }
+
+    private suspend fun buildMangaEntry(
+        item: Manga,
+        kind: String,
+        novel: Boolean,
+        key: String,
+        now: Long,
+        revision: Long,
+        oldVersions: Map<String, Long>,
+        existingStates: Map<String, DeviceSyncCategoryState>,
+        requireMembership: Boolean = false,
+    ): DeviceSyncEntry? {
+        if (requireMembership && item.isNovel != novel) return null
+        val chapters = chapterRepository.getChapterByMangaId(item.id)
+        if (requireMembership && !item.favorite && chapters.none { it.read || it.lastPageRead != 0L }) {
+            return null
+        }
+        val history = mangaHistoryRepository.getHistoryByMangaId(item.id).associateBy { it.chapterId }
+        val categories = (
+            if (novel) {
+                novelCategoryRepository.getCategoriesByNovelId(item.id)
+            } else {
+                mangaCategoryRepository.getCategoriesByMangaId(item.id)
+            }
+            )
+            .filter { !it.isSystemCategory }
+            .map { it.name }
+        val versions = updatedVersions(oldVersions, categories, revision)
+        val active = versions.filterValues { it > 0L }.keys.toList().sorted()
+        return DeviceSyncEntry(
+            key = key,
+            kind = kind,
+            sourceId = item.source,
+            url = item.url,
+            title = item.title,
+            thumbnailUrl = item.thumbnailUrl.orEmpty(),
+            favorite = item.favorite,
+            dateAdded = item.dateAdded,
+            lastUpdate = item.lastUpdate,
+            status = item.status,
+            updatedAt = now,
+            revision = revision,
+            author = deviceId,
+            categories = active,
+            categoryVersions = versions,
+            categoryAuthors = active.associateWith {
+                existingStates[categoryKey(kind, it)]?.author ?: deviceId
+            },
+            chapters = chapters.map { chapter ->
+                val chapterKey = chapter.url.ifBlank { chapter.name }
+                DeviceSyncChapter(
+                    url = chapterKey,
+                    name = chapter.name,
+                    seen = chapter.read,
+                    bookmark = chapter.bookmark,
+                    count = chapter.readCount,
+                    scanlator = chapter.scanlator.orEmpty(),
+                    position = chapter.lastPageRead,
+                    readAt = history[chapter.id]?.readAt?.time ?: 0L,
+                    dateFetch = chapter.dateFetch,
+                    dateUpload = chapter.dateUpload,
+                    updatedAt = now,
+                    sourceOrder = chapter.sourceOrder,
+                    episodeNumber = chapter.chapterNumber,
+                )
+            },
+        )
     }
 
     /** A single source plus a single destination is one atomic migration, not two LWW races. */
@@ -319,7 +473,11 @@ class DeviceSyncSnapshotBuilder(
                 // One-time exception: a folder that was already private before sync existed must
                 // still teach the other device its privacy state, otherwise it arrives visible.
                 localKeys.forEach { key -> emitPrivacyOp(categoryOps, key, flags, revision) }
-                store.markCategoryPrivacyInitialized()
+                if (persistLocalState) {
+                    store.markCategoryPrivacyInitialized()
+                } else {
+                    pendingPrivacyMarker = true
+                }
             }
             return localKeys.associateWith { key ->
                 val desired = flags.getValue(key)

@@ -1015,6 +1015,10 @@
     <string name="device_sync_scan">Escanear QR</string>
     <string name="device_sync_scan_hint">Apunta al código QR dentro del recuadro; se detecta automáticamente.</string>
     <string name="device_sync_no_qr">Aún no se detectó ningún código QR.</string>
+    <string name="device_sync_camera_permission_hint">Permite el acceso a la cámara para escanear el QR de emparejamiento. También puedes volver y pegar el enlace.</string>
+    <string name="device_sync_camera_unavailable">No hay cámara disponible en este dispositivo. Vuelve y pega el enlace de emparejamiento.</string>
+    <string name="device_sync_camera_error">No se pudo iniciar la cámara. Vuelve y pega el enlace de emparejamiento.</string>
+    <string name="device_sync_backup_state">Estado de sincronización entre dispositivos (base y cambios pendientes)</string>
     <string name="device_sync_invite">Enlace de emparejamiento</string>
     <string name="device_sync_copy_invite">Copiar enlace</string>
     <string name="device_sync_paste_invite">Pega el enlace o el código de 8 dígitos</string>
@@ -1273,6 +1277,10 @@
     <string name="repo_show">Mostrar repositorio</string>
     <string name="repo_hidden">Repositorio oculto</string>
     <string name="repo_visible">Repositorio visible</string>
+    <string name="changelog_0_4_7_1">Sincronización entre dispositivos: las bibliotecas grandes se aplican y envían mucho más rápido, y los eventos pendientes ya no vuelven a subir por cambios duplicados.</string>
+    <string name="changelog_0_4_7_2">Sincronización entre dispositivos: se mantienen las alternativas de conexión para emuladores y WSA, y un enlace activo puede enviar más lotes por sesión.</string>
+    <string name="changelog_0_4_7_3">Copias de seguridad: una nueva opción guarda la base de la sincronización y los cambios pendientes, para que restaurar una copia no reenvíe toda la biblioteca.</string>
+    <string name="changelog_0_4_7_4">Escáner QR: la lectura se ejecuta fuera del hilo de la interfaz, usa la cámara frontal si hace falta y avisa cuando no hay cámara disponible.</string>
     <string name="changelog_0_4_6_1">Repositorios: el botón de Discord ahora aparece en los repositorios que publican su contacto mediante el índice nuevo.</string>
     <string name="changelog_0_4_5_1">Descargas: nueva sección de biblioteca para anime, manga y novelas descargadas, con búsqueda, filtros, carátulas, detalles de almacenamiento y acciones por título.</string>
     <string name="changelog_0_4_5_2">Descargas: ahora está en Más en lugar de Fuentes; puedes mostrarla como fuente local desde Ajustes > Descargas.</string>
