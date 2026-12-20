@@ -1411,6 +1411,7 @@
     <string name="repo_show">Show repository</string>
     <string name="repo_hidden">Repository hidden</string>
     <string name="repo_visible">Repository visible</string>
+    <string name="changelog_0_4_6_1">Repositories: the Discord button now appears for repositories that provide their contact through the new index.</string>
     <string name="changelog_0_4_5_1">Downloads: new library section for downloaded anime, manga and novels, with search, filters, covers, storage details and per-title actions.</string>
     <string name="changelog_0_4_5_2">Downloads: it now lives in More instead of Sources; you can show it as a local source from Settings > Downloads.</string>
     <string name="changelog_0_4_5_3">Search: downloads no longer appear as an extension or source when searching.</string>

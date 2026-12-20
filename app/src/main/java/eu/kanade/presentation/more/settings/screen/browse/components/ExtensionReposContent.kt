@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import mihon.domain.extensionrepo.model.ExtensionRepo
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
@@ -53,6 +54,7 @@ fun ExtensionReposContent(
             item(key = "repos-header") { header() }
         }
         repos.forEach {
+            val isHidden = it.baseUrl in hiddenRepos || ExtensionRepoUrl.normalize(it.baseUrl) in hiddenRepos
             item(key = it.baseUrl) {
                 ExtensionRepoListItem(
                     modifier = Modifier.animateItem(),
@@ -61,7 +63,7 @@ fun ExtensionReposContent(
                     onOpenDiscord = { onOpenDiscord(it) },
                     onCopyUrl = { onCopyUrl(it) },
                     onDelete = { onClickDelete(it.baseUrl) },
-                    hidden = it.baseUrl in hiddenRepos,
+                    hidden = isHidden,
                     onEnable = { onClickEnable(it.baseUrl) },
                     onDisable = { onClickDisable(it.baseUrl) },
                 )

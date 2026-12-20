@@ -11,6 +11,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import mihon.domain.extensionrepo.model.ExtensionRepo
 import mihon.domain.extensionrepo.model.ExtensionRepoUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import java.util.zip.GZIPInputStream
@@ -42,12 +43,20 @@ class ExtensionRepoService(
             }
 
             // Legacy Mihon/Tachiyomi repositories publish metadata in repo.json. Newer stores
-            // (Keiyoushi and friends) only publish a store index as index.pb or index.json.
-            val legacy = attempt("repo.json") { fetchLegacyRepoDetails(baseUrl) }
-            if (legacy != null) return@withIOContext legacy
-            val protobuf = attempt("index.pb") { fetchProtobufStoreDetails(baseUrl) }
+            // (Keiyoushi and friends) only publish a store index as index.pb or index.json, while
+            // migrated legacy repos point to their v2 index from repo.json through index_v2.
+            val legacy = attempt("repo.json") { fetchLegacyRepoMeta(baseUrl) }
+            if (legacy != null) {
+                val indexV2 = legacy.indexV2?.takeIf { it.isNotBlank() }
+                if (indexV2 != null) {
+                    val store = attempt("index_v2") { fetchStoreDetails(resolveIndexUrl(baseUrl, indexV2), baseUrl) }
+                    if (store != null) return@withIOContext store
+                }
+                return@withIOContext legacy.toExtensionRepo(baseUrl)
+            }
+            val protobuf = attempt("index.pb") { fetchStoreDetails("$baseUrl/index.pb", baseUrl) }
             if (protobuf != null) return@withIOContext protobuf
-            val json = attempt("index.json") { fetchJsonStoreDetails(baseUrl) }
+            val json = attempt("index.json") { fetchStoreDetails("$baseUrl/index.json", baseUrl) }
             if (json != null) return@withIOContext json
 
             val lastFailure = failures.lastOrNull()
@@ -59,37 +68,36 @@ class ExtensionRepoService(
         }
     }
 
-    private suspend fun fetchLegacyRepoDetails(baseUrl: String): ExtensionRepo? {
+    private suspend fun fetchLegacyRepoMeta(baseUrl: String): ExtensionRepoMetaDto {
         return with(json) {
             client.newCall(GET("$baseUrl/repo.json"))
                 .awaitSuccess()
                 .parseAs<ExtensionRepoMetaDto>()
-                .toExtensionRepo(baseUrl = baseUrl)
         }
     }
 
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend fun fetchProtobufStoreDetails(baseUrl: String): ExtensionRepo? {
-        val bytes = client.newCall(GET("$baseUrl/index.pb"))
+    private suspend fun fetchStoreDetails(indexUrl: String, baseUrl: String): ExtensionRepo? {
+        val raw = client.newCall(GET(indexUrl))
             .awaitSuccess()
-            .use { response ->
-                val raw = response.body.source().use { it.readByteArray() }
-                if (raw.size >= 2 && raw[0] == 0x1F.toByte() && raw[1] == 0x8B.toByte()) {
-                    GZIPInputStream(raw.inputStream()).use { it.readBytes() }
-                } else {
-                    raw
-                }
-            }
-        return protoBuf.decodeFromByteArray(ExtensionStoreMetaProtoDto.serializer(), bytes)
-            .toExtensionRepo(baseUrl)
-    }
-
-    private suspend fun fetchJsonStoreDetails(baseUrl: String): ExtensionRepo? {
-        return with(json) {
-            client.newCall(GET("$baseUrl/index.json"))
-                .awaitSuccess()
-                .parseAs<ExtensionStoreMetaDto>()
+            .use { response -> response.body.source().use { it.readByteArray() } }
+        val bytes = if (raw.size >= 2 && raw[0] == 0x1F.toByte() && raw[1] == 0x8B.toByte()) {
+            GZIPInputStream(raw.inputStream()).use { it.readBytes() }
+        } else {
+            raw
+        }
+        val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
+        return if (first == '{'.code.toByte()) {
+            json.decodeFromString(ExtensionStoreMetaDto.serializer(), bytes.decodeToString())
+                .toExtensionRepo(baseUrl)
+        } else {
+            protoBuf.decodeFromByteArray(ExtensionStoreMetaProtoDto.serializer(), bytes)
                 .toExtensionRepo(baseUrl)
         }
+    }
+
+    private fun resolveIndexUrl(baseUrl: String, indexUrl: String): String {
+        val trimmed = indexUrl.trim()
+        return baseUrl.toHttpUrlOrNull()?.resolve(trimmed)?.toString() ?: trimmed
     }
 }

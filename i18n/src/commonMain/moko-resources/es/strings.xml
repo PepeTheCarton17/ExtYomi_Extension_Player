@@ -1273,6 +1273,7 @@
     <string name="repo_show">Mostrar repositorio</string>
     <string name="repo_hidden">Repositorio oculto</string>
     <string name="repo_visible">Repositorio visible</string>
+    <string name="changelog_0_4_6_1">Repositorios: el botón de Discord ahora aparece en los repositorios que publican su contacto mediante el índice nuevo.</string>
     <string name="changelog_0_4_5_1">Descargas: nueva sección de biblioteca para anime, manga y novelas descargadas, con búsqueda, filtros, carátulas, detalles de almacenamiento y acciones por título.</string>
     <string name="changelog_0_4_5_2">Descargas: ahora está en Más en lugar de Fuentes; puedes mostrarla como fuente local desde Ajustes > Descargas.</string>
     <string name="changelog_0_4_5_3">Búsqueda: las descargas ya no aparecen como una extensión o fuente al buscar.</string>

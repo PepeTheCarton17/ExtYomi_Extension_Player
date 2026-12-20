@@ -252,6 +252,16 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.6 - Deteccion de Discord en repositorios con indice v2
+
+- Repositorios: `ExtensionRepoService` leia primero `repo.json` y se quedaba con los metadatos
+  antiguos, ignorando `index_v2`. Ahora sigue `index_v2` (URL absoluta o relativa, JSON o
+  protobuf, con o sin gzip) para obtener `contact.discord` y el resto de metadatos del indice
+  nuevo; si falla, conserva el `repo.json` como respaldo.
+- Repositorios: la fila comprueba el repo oculto con la URL normalizada para que el estado
+  oculto/mostrar coincida con el guardado por la pantalla.
+- App 0.4.6 / 191.
+
 ## 0.4.5 - Biblioteca de descargas (anime, manga y novelas), repos con Discord/ocultar e iconos
 
 - Descargas: nueva biblioteca con pestanas Anime/Manga/Novelas, buscador, carrusel de destacados,
