@@ -1,6 +1,7 @@
 package tachiyomi.data.items.chapter
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.toLong
@@ -92,6 +93,18 @@ class ChapterRepositoryImpl(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
         }
+    }
+
+    override suspend fun setReadCount(chapterId: Long, count: Long) {
+        try {
+            handler.await { chaptersQueries.setReadCount(count, chapterId) }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+        }
+    }
+
+    override fun getSyncChangeSignal(): Flow<Unit> {
+        return handler.subscribeToList { chaptersQueries.getAnyForSync() }.map { }
     }
 
     override suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean): List<Chapter> {

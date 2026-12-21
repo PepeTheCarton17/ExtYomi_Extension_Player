@@ -10,6 +10,9 @@ interface AnimeHistoryRepository {
 
     fun getAnimeHistory(query: String): Flow<List<AnimeHistoryWithRelations>>
 
+    /** Emits after any local history write so device sync can diff its synced history state. */
+    fun getSyncChangeSignal(): Flow<Unit>
+
     suspend fun getLastAnimeHistory(): AnimeHistoryWithRelations?
 
     suspend fun resetAnimeHistory(historyId: Long)

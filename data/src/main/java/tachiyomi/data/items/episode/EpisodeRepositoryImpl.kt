@@ -1,6 +1,7 @@
 package tachiyomi.data.items.episode
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.handlers.anime.AnimeDatabaseHandler
@@ -94,6 +95,18 @@ class EpisodeRepositoryImpl(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
         }
+    }
+
+    override suspend fun setWatchCount(episodeId: Long, count: Long) {
+        try {
+            handler.await { episodesQueries.setWatchCount(count, episodeId) }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e)
+        }
+    }
+
+    override fun getSyncChangeSignal(): Flow<Unit> {
+        return handler.subscribeToList { episodesQueries.getAnyForSync() }.map { }
     }
 
     override suspend fun getEpisodeByAnimeId(animeId: Long): List<Episode> {

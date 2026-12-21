@@ -1278,6 +1278,8 @@
     <string name="repo_hidden">Repositorio oculto</string>
     <string name="repo_visible">Repositorio visible</string>
     <string name="changelog_0_4_8_1">Descargas: corregido un cierre inesperado al cambiar entre las pestañas Anime, Manga y Novelas cuando había un título destacado en el carrusel superior.</string>
+    <string name="changelog_0_4_10_1">Sincronización entre dispositivos: quitar la marca de visto o leído, desmarcar favoritos/relleno, reiniciar el progreso y eliminar el historial ahora se sincroniza con el otro dispositivo en lugar de ignorarse o restaurarse.</string>
+    <string name="changelog_0_4_10_2">Sincronización entre dispositivos: los cambios locales en los ajustes de la biblioteca, el progreso de lectura/visualización y los detalles de capítulos ahora se detectan y envían al instante en lugar de esperar a otro cambio.</string>
     <string name="changelog_0_4_9_1">Descargas: la tarjeta de almacenamiento ahora muestra el espacio total y libre reales tanto para carpetas normales como SAF en lugar de «tamaño no disponible».</string>
     <string name="changelog_0_4_7_1">Sincronización entre dispositivos: las bibliotecas grandes se aplican y envían mucho más rápido, y los eventos pendientes ya no vuelven a subir por cambios duplicados.</string>
     <string name="changelog_0_4_7_2">Sincronización entre dispositivos: se mantienen las alternativas de conexión para emuladores y WSA, y un enlace activo puede enviar más lotes por sesión.</string>

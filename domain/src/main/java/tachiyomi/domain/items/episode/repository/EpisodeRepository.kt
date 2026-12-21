@@ -16,6 +16,11 @@ interface EpisodeRepository {
 
     suspend fun incrementWatchCount(episodeId: Long)
 
+    suspend fun setWatchCount(episodeId: Long, count: Long)
+
+    /** Emits after any local episode write so device sync can diff its synced chapter state. */
+    fun getSyncChangeSignal(): Flow<Unit>
+
     suspend fun getEpisodeByAnimeId(animeId: Long): List<Episode>
 
     suspend fun getBookmarkedEpisodesByAnimeId(animeId: Long): List<Episode>

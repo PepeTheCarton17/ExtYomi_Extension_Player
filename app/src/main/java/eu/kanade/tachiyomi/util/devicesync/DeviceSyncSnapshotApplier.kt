@@ -39,7 +39,12 @@ data class DeviceSyncFilterApplyResult(
     val settingHash: String?,
 )
 
-/** Applies one merged entry. Progress is monotonic; membership/categories use the LWW timestamp. */
+/**
+ * Applies one merged entry. Progress, marks, counters and history follow the newest entry
+ * generation, so clears and history deletions propagate; membership/categories use the LWW
+ * timestamp. Positive history timestamps stay monotonic to avoid losing a newer read on another
+ * device, while an incoming zero is an explicit history reset/deletion.
+ */
 class DeviceSyncSnapshotApplier(
     private val store: DeviceSyncStore,
     private val animeRepository: AnimeRepository = Injekt.get(),
@@ -82,13 +87,20 @@ class DeviceSyncSnapshotApplier(
     suspend fun apply(entry: DeviceSyncEntry) {
         val applied = applied()
         val revisions = appliedRevisions()
+        val appliedAt = applied[entry.key] ?: 0L
         val appliedRevision = revisions[entry.key] ?: 0L
         val newer = entry.revision > appliedRevision ||
-            (entry.revision == appliedRevision && entry.updatedAt > (applied[entry.key] ?: 0L))
+            (entry.revision == appliedRevision && entry.updatedAt > appliedAt)
+        // Split chunks of one generation share revision and updatedAt. The first chunk stores
+        // those watermarks, so later chunks must still apply their authoritative chapter state.
+        val sameGeneration = applied.containsKey(entry.key) &&
+            entry.revision == appliedRevision &&
+            entry.updatedAt == appliedAt
+        val authoritative = newer || sameGeneration
         when (entry.kind) {
-            "anime" -> applyAnime(entry, newer)
-            "manga" -> applyManga(entry, newer, novel = false)
-            "novel" -> applyManga(entry, newer, novel = true)
+            "anime" -> applyAnime(entry, newer, authoritative)
+            "manga" -> applyManga(entry, newer, novel = false, authoritative = authoritative)
+            "novel" -> applyManga(entry, newer, novel = true, authoritative = authoritative)
             else -> return
         }
         if (newer) {
@@ -434,7 +446,7 @@ class DeviceSyncSnapshotApplier(
         return refreshed
     }
 
-    private suspend fun applyAnime(entry: DeviceSyncEntry, newer: Boolean) {
+    private suspend fun applyAnime(entry: DeviceSyncEntry, newer: Boolean, authoritative: Boolean) {
         var anime = animeRepository.getAnimeByUrlAndSourceId(entry.url, entry.sourceId)
         if (anime == null) {
             if (entry.deleted) return
@@ -458,6 +470,7 @@ class DeviceSyncSnapshotApplier(
                     title = entry.title.ifBlank { null },
                     lastUpdate = entry.lastUpdate.takeIf { it > 0L },
                     status = entry.status.takeIf { it >= 0L },
+                    thumbnailUrl = entry.thumbnailUrl.ifBlank { null },
                 ),
             )
             val categoryIds = if (entry.deleted) {
@@ -499,57 +512,71 @@ class DeviceSyncSnapshotApplier(
                         lastSecondSeen = chapter.position,
                         dateFetch = chapter.dateFetch,
                         dateUpload = chapter.dateUpload,
+                        watchCount = chapter.count.coerceAtLeast(0L),
                     )
                 },
             )
         }
         val history = animeHistoryRepository.getHistoryByAnimeId(anime.id).associateBy { it.episodeId }
         val current = episodeRepository.getEpisodeByAnimeId(anime.id)
-        episodeRepository.updateAllEpisodes(
-            current.mapNotNull { episode ->
-                val incoming = incomingByKey[episode.url.ifBlank { episode.name }]
-                    ?: return@mapNotNull null
-                EpisodeUpdate(
-                    id = episode.id,
-                    seen = episode.seen || incoming.seen,
-                    bookmark = episode.bookmark || incoming.bookmark,
-                    fillermark = episode.fillermark || incoming.fillermark,
-                    lastSecondSeen = maxOf(episode.lastSecondSeen, incoming.position),
-                    // A newly synced episode used to keep totalSeconds = 0 forever, so the UI showed
-                    // "3:10 / 0:00". The duration now travels with the episode and is repaired here
-                    // for rows already inserted by an older build.
-                    totalSeconds = incoming.totalSeconds.takeIf { it > 0L && it != episode.totalSeconds },
-                    // Order is authoritative state: only accept it from a newer generation or to fill
-                    // a missing/legacy local value, otherwise a late/out-of-order event re-inverts it.
-                    sourceOrder = incoming.sourceOrder.takeIf {
-                        it >= 0L && it != episode.sourceOrder && (newer || episode.sourceOrder < 0L)
-                    },
-                    episodeNumber = incoming.episodeNumber.takeIf {
-                        it >= 0.0 && it != episode.episodeNumber && (newer || episode.episodeNumber < 0.0)
-                    },
-                    dateFetch = incoming.dateFetch.takeIf { it > episode.dateFetch },
-                    scanlator = incoming.scanlator.takeIf { newer && it.isNotBlank() && it != episode.scanlator },
-                )
-            },
-        )
+        if (authoritative) {
+            episodeRepository.updateAllEpisodes(
+                current.mapNotNull { episode ->
+                    val incoming = incomingByKey[episode.url.ifBlank { episode.name }]
+                        ?: return@mapNotNull null
+                    EpisodeUpdate(
+                        id = episode.id,
+                        name = incoming.name.takeIf { it.isNotBlank() && it != episode.name },
+                        scanlator = incoming.scanlator.takeIf { it.isNotBlank() && it != episode.scanlator },
+                        // A newer generation is authoritative for progress state, including
+                        // unmarking seen/bookmark/filler and resetting the saved position.
+                        seen = incoming.seen,
+                        bookmark = incoming.bookmark,
+                        fillermark = incoming.fillermark,
+                        lastSecondSeen = incoming.position,
+                        // A newly synced episode used to keep totalSeconds = 0 forever, so the UI showed
+                        // "3:10 / 0:00". The duration now travels with the episode and is repaired here
+                        // for rows already inserted by an older build.
+                        totalSeconds = incoming.totalSeconds.takeIf { it > 0L && it != episode.totalSeconds },
+                        // Order is authoritative state: only accept it from a newer generation or to fill
+                        // a missing/legacy local value, otherwise a late/out-of-order event re-inverts it.
+                        sourceOrder = incoming.sourceOrder.takeIf {
+                            it >= 0L && it != episode.sourceOrder && (newer || episode.sourceOrder < 0L)
+                        },
+                        episodeNumber = incoming.episodeNumber.takeIf {
+                            it >= 0.0 && it != episode.episodeNumber && (newer || episode.episodeNumber < 0.0)
+                        },
+                        dateFetch = incoming.dateFetch.takeIf { it > episode.dateFetch },
+                        dateUpload = incoming.dateUpload.takeIf { it > 0L && it != episode.dateUpload },
+                    )
+                },
+            )
+        }
         current.forEach { episode ->
-            val incoming = incomingByKey[episode.url.ifBlank { episode.name }]
-            val missingCount = (incoming?.count ?: 0L) - episode.watchCount
-            if (missingCount > 0L) {
-                repeat(missingCount.coerceAtMost(1000L).toInt()) {
-                    episodeRepository.incrementWatchCount(episode.id)
-                }
+            val incoming = incomingByKey[episode.url.ifBlank { episode.name }] ?: return@forEach
+            if (!authoritative) return@forEach
+            if (incoming.count != episode.watchCount) {
+                episodeRepository.setWatchCount(episode.id, incoming.count.coerceAtLeast(0L))
             }
-            val readAt = incoming?.readAt ?: 0L
-            if (readAt > (history[episode.id]?.seenAt?.time ?: 0L)) {
+            val localSeenAt = history[episode.id]?.seenAt?.time ?: 0L
+            if (incoming.readAt <= 0L) {
+                if (localSeenAt > 0L) {
+                    history[episode.id]?.let { animeHistoryRepository.resetAnimeHistory(it.id) }
+                }
+            } else if (incoming.readAt > localSeenAt) {
                 animeHistoryRepository.upsertAnimeHistory(
-                    AnimeHistoryUpdate(episode.id, Date(readAt)),
+                    AnimeHistoryUpdate(episode.id, Date(incoming.readAt)),
                 )
             }
         }
     }
 
-    private suspend fun applyManga(entry: DeviceSyncEntry, newer: Boolean, novel: Boolean) {
+    private suspend fun applyManga(
+        entry: DeviceSyncEntry,
+        newer: Boolean,
+        novel: Boolean,
+        authoritative: Boolean,
+    ) {
         var manga = mangaRepository.getMangaByUrlAndSourceId(entry.url, entry.sourceId)
         if (manga == null) {
             if (entry.deleted) return
@@ -574,6 +601,7 @@ class DeviceSyncSnapshotApplier(
                     title = entry.title.ifBlank { null },
                     lastUpdate = entry.lastUpdate.takeIf { it > 0L },
                     status = entry.status.takeIf { it >= 0L },
+                    thumbnailUrl = entry.thumbnailUrl.ifBlank { null },
                 ),
             )
             val ids = if (entry.deleted) {
@@ -632,44 +660,53 @@ class DeviceSyncSnapshotApplier(
                         dateFetch = chapter.dateFetch,
                         dateUpload = chapter.dateUpload,
                         scanlator = chapter.scanlator.ifBlank { null },
+                        readCount = chapter.count.coerceAtLeast(0L),
                     )
                 },
             )
         }
         val history = mangaHistoryRepository.getHistoryByMangaId(manga.id).associateBy { it.chapterId }
         val current = chapterRepository.getChapterByMangaId(manga.id)
-        chapterRepository.updateAllChapters(
-            current.mapNotNull { chapter ->
-                val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }]
-                    ?: return@mapNotNull null
-                ChapterUpdate(
-                    id = chapter.id,
-                    read = chapter.read || incoming.seen,
-                    bookmark = chapter.bookmark || incoming.bookmark,
-                    lastPageRead = maxOf(chapter.lastPageRead, incoming.position),
-                    sourceOrder = incoming.sourceOrder.takeIf {
-                        it >= 0L && it != chapter.sourceOrder && (newer || chapter.sourceOrder < 0L)
-                    },
-                    chapterNumber = incoming.episodeNumber.takeIf {
-                        it >= 0.0 && it != chapter.chapterNumber && (newer || chapter.chapterNumber < 0.0)
-                    },
-                    dateFetch = incoming.dateFetch.takeIf { it > chapter.dateFetch },
-                    scanlator = incoming.scanlator.takeIf { newer && it.isNotBlank() && it != chapter.scanlator },
-                )
-            },
-        )
+        if (authoritative) {
+            chapterRepository.updateAllChapters(
+                current.mapNotNull { chapter ->
+                    val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }]
+                        ?: return@mapNotNull null
+                    ChapterUpdate(
+                        id = chapter.id,
+                        name = incoming.name.takeIf { it.isNotBlank() && it != chapter.name },
+                        read = incoming.seen,
+                        bookmark = incoming.bookmark,
+                        lastPageRead = incoming.position,
+                        sourceOrder = incoming.sourceOrder.takeIf {
+                            it >= 0L && it != chapter.sourceOrder && (newer || chapter.sourceOrder < 0L)
+                        },
+                        chapterNumber = incoming.episodeNumber.takeIf {
+                            it >= 0.0 && it != chapter.chapterNumber && (newer || chapter.chapterNumber < 0.0)
+                        },
+                        dateFetch = incoming.dateFetch.takeIf { it > chapter.dateFetch },
+                        dateUpload = incoming.dateUpload.takeIf { it > 0L && it != chapter.dateUpload },
+                        scanlator = incoming.scanlator.takeIf {
+                            it.isNotBlank() && it != chapter.scanlator
+                        },
+                    )
+                },
+            )
+        }
         current.forEach { chapter ->
-            val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }]
-            val missingCount = (incoming?.count ?: 0L) - chapter.readCount
-            if (missingCount > 0L) {
-                repeat(missingCount.coerceAtMost(1000L).toInt()) {
-                    chapterRepository.incrementReadCount(chapter.id)
-                }
+            val incoming = incomingByKey[chapter.url.ifBlank { chapter.name }] ?: return@forEach
+            if (!authoritative) return@forEach
+            if (incoming.count != chapter.readCount) {
+                chapterRepository.setReadCount(chapter.id, incoming.count.coerceAtLeast(0L))
             }
-            val readAt = incoming?.readAt ?: 0L
-            if (readAt > (history[chapter.id]?.readAt?.time ?: 0L)) {
+            val localReadAt = history[chapter.id]?.readAt?.time ?: 0L
+            if (incoming.readAt <= 0L) {
+                if (localReadAt > 0L) {
+                    history[chapter.id]?.let { mangaHistoryRepository.resetMangaHistory(it.id) }
+                }
+            } else if (incoming.readAt > localReadAt) {
                 mangaHistoryRepository.upsertMangaHistory(
-                    MangaHistoryUpdate(chapter.id, Date(readAt), 0L),
+                    MangaHistoryUpdate(chapter.id, Date(incoming.readAt), 0L),
                 )
             }
         }

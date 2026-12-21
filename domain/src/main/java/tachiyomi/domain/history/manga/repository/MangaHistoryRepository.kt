@@ -10,6 +10,9 @@ interface MangaHistoryRepository {
 
     fun getMangaHistory(query: String): Flow<List<MangaHistoryWithRelations>>
 
+    /** Emits after any local history write so device sync can diff its synced history state. */
+    fun getSyncChangeSignal(): Flow<Unit>
+
     suspend fun getLastMangaHistory(): MangaHistoryWithRelations?
 
     suspend fun getTotalReadDuration(): Long

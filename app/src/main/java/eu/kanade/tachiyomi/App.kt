@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Looper
 import android.webkit.WebView
@@ -15,6 +16,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -50,6 +52,7 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.main.AppIconManager
 import eu.kanade.tachiyomi.util.devicesync.DeviceSyncBackgroundScheduler
 import eu.kanade.tachiyomi.util.devicesync.DeviceSyncEngine
+import eu.kanade.tachiyomi.util.devicesync.DeviceSyncSettings
 import eu.kanade.tachiyomi.util.devicesync.DeviceSyncStore
 import eu.kanade.tachiyomi.util.devicesync.normalizeRepoUrl
 import eu.kanade.tachiyomi.util.standalone.sync.StandaloneAutoSync
@@ -66,7 +69,9 @@ import eu.kanade.tachiyomi.util.system.networkStateFlow
 import eu.kanade.tachiyomi.util.system.notify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
@@ -95,10 +100,14 @@ import tachiyomi.domain.category.manga.repository.MangaCategoryRepository
 import tachiyomi.domain.category.model.CategoryUpdate
 import tachiyomi.domain.category.novel.interactor.GetNovelCategories
 import tachiyomi.domain.entries.anime.interactor.GetLibraryAnime
+import tachiyomi.domain.entries.anime.repository.AnimeRepository
 import tachiyomi.domain.entries.manga.interactor.GetLibraryManga
 import tachiyomi.domain.entries.manga.interactor.GetNovelLibraryManga
+import tachiyomi.domain.entries.manga.repository.MangaRepository
 import tachiyomi.domain.history.anime.repository.AnimeHistoryRepository
 import tachiyomi.domain.history.manga.repository.MangaHistoryRepository
+import tachiyomi.domain.items.chapter.repository.ChapterRepository
+import tachiyomi.domain.items.episode.repository.EpisodeRepository
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.widget.entries.anime.AnimeWidgetManager
@@ -181,6 +190,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         }
         observeStandaloneChanges(scope)
         observeRepoChanges(scope)
+        observeDeviceSyncPreferenceChanges(scope)
 
         // Restore a paired session at process start: derive the key, restart the transport and
         // keep polling the relay/mailboxes even if the user never opens the sync settings screen.
@@ -321,8 +331,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                     items.asSequence()
                         .filter { inScope(it.anime.source) }
                         .map {
-                            "${it.id}|${it.category}|${it.anime.favorite}|" +
-                                "${it.seenCount}|${it.bookmarkCount}|${it.lastSeen}"
+                            "${it.id}|${it.category}|${it.anime.source}|${it.anime.url}|" +
+                                "${it.anime.title}|${it.anime.thumbnailUrl}|${it.anime.favorite}|" +
+                                "${it.anime.status}|${it.anime.lastUpdate}|${it.anime.dateAdded}|" +
+                                "${it.totalCount}|${it.seenCount}|${it.bookmarkCount}|" +
+                                "${it.fillermarkCount}|${it.timesWatched}|${it.lastSeen}|" +
+                                "${it.latestUpload}|${it.episodeFetchedAt}"
                         }
                         .sorted()
                         .joinToString(";")
@@ -342,8 +356,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                     items.asSequence()
                         .filter { inScope(it.manga.source) }
                         .map {
-                            "${it.id}|${it.category}|${it.manga.favorite}|" +
-                                "${it.readCount}|${it.bookmarkCount}|${it.lastRead}"
+                            "${it.id}|${it.category}|${it.manga.source}|${it.manga.url}|" +
+                                "${it.manga.title}|${it.manga.thumbnailUrl}|${it.manga.favorite}|" +
+                                "${it.manga.status}|${it.manga.lastUpdate}|${it.manga.dateAdded}|" +
+                                "${it.totalChapters}|${it.readCount}|${it.bookmarkCount}|" +
+                                "${it.timesRead}|${it.lastRead}|${it.latestUpload}|${it.chapterFetchedAt}"
                         }
                         .sorted()
                         .joinToString(";")
@@ -363,8 +380,11 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                     items.asSequence()
                         .filter { inScope(it.manga.source) }
                         .map {
-                            "${it.id}|${it.category}|${it.manga.favorite}|" +
-                                "${it.readCount}|${it.bookmarkCount}|${it.lastRead}"
+                            "${it.id}|${it.category}|${it.manga.source}|${it.manga.url}|" +
+                                "${it.manga.title}|${it.manga.thumbnailUrl}|${it.manga.favorite}|" +
+                                "${it.manga.status}|${it.manga.lastUpdate}|${it.manga.dateAdded}|" +
+                                "${it.totalChapters}|${it.readCount}|${it.bookmarkCount}|" +
+                                "${it.timesRead}|${it.lastRead}|${it.latestUpload}|${it.chapterFetchedAt}"
                         }
                         .sorted()
                         .joinToString(";")
@@ -440,6 +460,76 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 .drop(1)
                 .collect { DeviceSyncEngine.requestLocalChange(this@App) }
         }
+
+        // History deletion/reset affects synced readAt/history state even when the library
+        // aggregates above do not change. Any history write invalidates the signal; the engine
+        // fingerprints the real rows and only enqueues entries whose state actually changed.
+        scope.launchIO {
+            animeHistoryRepository.getSyncChangeSignal()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+        scope.launchIO {
+            mangaHistoryRepository.getSyncChangeSignal()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+
+        // Every synced chapter field (position, marks, counters, metadata) lives in these tables.
+        // The query is only a constant-time write signal; the engine fingerprints real state.
+        scope.launchIO {
+            Injekt.get<EpisodeRepository>().getSyncChangeSignal()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+        scope.launchIO {
+            Injekt.get<ChapterRepository>().getSyncChangeSignal()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+
+        // Watched/read entries outside the library also travel in the sync snapshot, but the
+        // library flows above do not include them, so their metadata edits need their own trigger.
+        scope.launchIO {
+            Injekt.get<AnimeRepository>().getWatchedAnimeNotInLibraryAsFlow()
+                .map { items ->
+                    if (!animeRelevant()) return@map ""
+                    items.asSequence()
+                        .filter { inScope(it.source) }
+                        .map {
+                            "${it.source}|${it.url}|${it.title}|${it.thumbnailUrl}|" +
+                                "${it.favorite}|${it.status}|${it.lastUpdate}|${it.dateAdded}"
+                        }
+                        .sorted()
+                        .joinToString(";")
+                }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+        scope.launchIO {
+            Injekt.get<MangaRepository>().getReadMangaNotInLibraryAsFlow()
+                .map { items ->
+                    items.asSequence()
+                        .filter { inScope(it.source) }
+                        .filter {
+                            if (it.isNovel) {
+                                mangaRelevant(StandaloneScope.KIND_NOVEL)
+                            } else {
+                                mangaRelevant(StandaloneScope.KIND_MANGA)
+                            }
+                        }
+                        .map {
+                            "${it.source}|${it.url}|${it.title}|${it.thumbnailUrl}|" +
+                                "${it.favorite}|${it.status}|${it.lastUpdate}|${it.dateAdded}|${it.isNovel}"
+                        }
+                        .sorted()
+                        .joinToString(";")
+                }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
     }
 
     /**
@@ -471,6 +561,28 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { DeviceSyncEngine.requestLocalChange(this@App) }
+        }
+    }
+
+    /**
+     * Library view/filter preferences are written straight to SharedPreferences, so no library
+     * flow changes when the user picks a different sort, filter or privacy option. Forward the
+     * keys that participate in device sync; the engine compares their encoded values.
+     */
+    private fun observeDeviceSyncPreferenceChanges(scope: CoroutineScope) {
+        scope.launchIO {
+            val preferences = PreferenceManager.getDefaultSharedPreferences(this@App)
+            callbackFlow {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == null || DeviceSyncSettings.canSync(key, includeDeviceSettings = true)) {
+                        trySend(Unit)
+                    }
+                }
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+                awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+            }.collect {
+                DeviceSyncEngine.requestLocalChange(this@App)
+            }
         }
     }
 

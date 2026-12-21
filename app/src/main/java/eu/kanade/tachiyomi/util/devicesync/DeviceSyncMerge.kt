@@ -4,7 +4,8 @@ import kotlin.math.abs
 
 /**
  * Conflict rules shared by both devices:
- * - progress is monotonic (a chapter seen/bookmarked on either device stays seen/bookmarked),
+ * - progress/mark state and history are last-write-wins by entry generation, so unmarking seen,
+ *   removing a bookmark/filler mark, resetting position or deleting history reaches the peer,
  * - favorites and tombstones are last-write-wins by logical revision, then wall-clock time,
  * - categories are per-name last-write-wins by revision. Ties break by author, then member count,
  *   then add over delete so a stale removal can never erase an existing folder with content,
@@ -51,9 +52,13 @@ object DeviceSyncMerge {
 
     fun mergeEntry(current: DeviceSyncEntry, incoming: DeviceSyncEntry): DeviceSyncEntry {
         val winner = if (entryOrder.compare(current, incoming) > 0) current else incoming
+        val loser = if (winner === current) incoming else current
         val chapters = LinkedHashMap<String, DeviceSyncChapter>()
-        current.chapters.forEach { chapters[it.itemKey] = it }
-        incoming.chapters.forEach { chapter ->
+        // Keep chapters only present on the losing side (for example a freshly added local
+        // chapter), but for shared keys the winning generation is authoritative over progress
+        // state so clears and history deletions are not undone by a stale union.
+        loser.chapters.forEach { chapters[it.itemKey] = it }
+        winner.chapters.forEach { chapter ->
             val old = chapters[chapter.itemKey]
             chapters[chapter.itemKey] = if (old == null) chapter else mergeChapter(old, chapter)
         }
@@ -110,36 +115,25 @@ object DeviceSyncMerge {
     ): DeviceSyncCategoryState = if (incoming.winsOver(current)) incoming else current
 
     private fun mergeChapter(
-        current: DeviceSyncChapter,
-        incoming: DeviceSyncChapter,
+        older: DeviceSyncChapter,
+        winner: DeviceSyncChapter,
     ): DeviceSyncChapter {
-        val newer = incoming.updatedAt >= current.updatedAt
-        return DeviceSyncChapter(
-            url = current.url.ifBlank { incoming.url },
-            name = listOf(current.name, incoming.name).firstOrNull { it.isNotBlank() }.orEmpty(),
-            seen = current.seen || incoming.seen,
-            bookmark = current.bookmark || incoming.bookmark,
-            fillermark = current.fillermark || incoming.fillermark,
-            count = maxOf(current.count, incoming.count),
-            scanlator = if (newer && incoming.scanlator.isNotBlank()) incoming.scanlator else current.scanlator,
-            position = maxOf(current.position, incoming.position),
-            readAt = maxOf(current.readAt, incoming.readAt),
-            dateFetch = maxOf(current.dateFetch, incoming.dateFetch),
-            dateUpload = maxOf(current.dateUpload, incoming.dateUpload),
-            updatedAt = maxOf(current.updatedAt, incoming.updatedAt),
-            // Order/number are authoritative per-generation state. Accept from a newer event, or only
-            // to fill missing legacy values; never let a late/out-of-order event invert the list.
-            sourceOrder = when {
-                incoming.sourceOrder < 0L -> current.sourceOrder
-                current.sourceOrder < 0L || newer -> incoming.sourceOrder
-                else -> current.sourceOrder
-            },
-            episodeNumber = when {
-                incoming.episodeNumber < 0.0 -> current.episodeNumber
-                current.episodeNumber < 0.0 || newer -> incoming.episodeNumber
-                else -> current.episodeNumber
-            },
-            totalSeconds = maxOf(current.totalSeconds, incoming.totalSeconds),
+        return winner.copy(
+            url = winner.url.ifBlank { older.url },
+            name = winner.name.ifBlank { older.name },
+            scanlator = winner.scanlator.ifBlank { older.scanlator },
+            // A zero readAt is an explicit history deletion and must win over an old timestamp.
+            // Otherwise keep the later read timestamp so a stale positive value cannot move
+            // history backwards.
+            readAt = if (winner.readAt > 0L) maxOf(winner.readAt, older.readAt) else 0L,
+            // Order/number/duration have negative/zero sentinels in legacy payloads; never let a
+            // legacy default erase a real value while still accepting the winner's real state.
+            sourceOrder = winner.sourceOrder.takeIf { it >= 0L } ?: older.sourceOrder,
+            episodeNumber = winner.episodeNumber.takeIf { it >= 0.0 } ?: older.episodeNumber,
+            totalSeconds = maxOf(winner.totalSeconds, older.totalSeconds),
+            dateFetch = maxOf(winner.dateFetch, older.dateFetch),
+            dateUpload = maxOf(winner.dateUpload, older.dateUpload),
+            updatedAt = maxOf(winner.updatedAt, older.updatedAt),
         )
     }
 }

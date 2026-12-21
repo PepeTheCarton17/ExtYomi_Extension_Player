@@ -30,6 +30,11 @@ JOIN episodes EP
 ON H.episode_id = EP._id
 WHERE EP.url = :episodeUrl AND EP._id = H.episode_id;
 
+getAnyForSync:
+SELECT _id
+FROM animehistory
+LIMIT 1;
+
 resetAnimeHistoryById:
 UPDATE animehistory
 SET last_seen = 0

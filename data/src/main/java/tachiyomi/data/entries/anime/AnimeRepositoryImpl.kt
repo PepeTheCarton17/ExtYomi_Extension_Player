@@ -60,6 +60,10 @@ class AnimeRepositoryImpl(
         return handler.awaitList { animesQueries.getWatchedAnimeNotInLibrary(AnimeMapper::mapAnime) }
     }
 
+    override fun getWatchedAnimeNotInLibraryAsFlow(): Flow<List<Anime>> {
+        return handler.subscribeToList { animesQueries.getWatchedAnimeNotInLibrary(AnimeMapper::mapAnime) }
+    }
+
     override suspend fun deleteAnimesNotInLibrary(animeIds: List<Long>) {
         handler.await { animesQueries.deleteAnimesNotInLibraryByAnimeIds(animeIds) }
     }

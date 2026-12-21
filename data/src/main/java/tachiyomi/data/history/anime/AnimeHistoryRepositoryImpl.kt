@@ -1,6 +1,7 @@
 package tachiyomi.data.history.anime
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.handlers.anime.AnimeDatabaseHandler
@@ -18,6 +19,10 @@ class AnimeHistoryRepositoryImpl(
         return handler.subscribeToList {
             animehistoryViewQueries.animehistory(query, AnimeHistoryMapper::mapAnimeHistoryWithRelations)
         }
+    }
+
+    override fun getSyncChangeSignal(): Flow<Unit> {
+        return handler.subscribeToList { animehistoryQueries.getAnyForSync() }.map { }
     }
 
     override suspend fun getLastAnimeHistory(): AnimeHistoryWithRelations? {

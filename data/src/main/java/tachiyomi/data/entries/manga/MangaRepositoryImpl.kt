@@ -57,6 +57,10 @@ class MangaRepositoryImpl(
         return handler.awaitList { mangasQueries.getReadMangaNotInLibrary(MangaMapper::mapManga) }
     }
 
+    override fun getReadMangaNotInLibraryAsFlow(): Flow<List<Manga>> {
+        return handler.subscribeToList { mangasQueries.getReadMangaNotInLibrary(MangaMapper::mapManga) }
+    }
+
     override suspend fun deleteMangasNotInLibrary(mangaIds: List<Long>) {
         handler.await { mangasQueries.deleteMangasNotInLibraryByMangaIds(mangaIds) }
     }

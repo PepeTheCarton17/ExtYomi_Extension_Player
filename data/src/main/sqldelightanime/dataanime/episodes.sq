@@ -63,6 +63,11 @@ SELECT *
 FROM episodes
 WHERE anime_id = :animeId;
 
+getAnyForSync:
+SELECT _id
+FROM episodes
+LIMIT 1;
+
 getBookmarkedEpisodesByAnimeId:
 SELECT *
 FROM episodes
@@ -93,6 +98,11 @@ WHERE is_syncing = 1;
 incrementWatchCount:
 UPDATE episodes
 SET watch_count = watch_count + 1
+WHERE _id = :id;
+
+setWatchCount:
+UPDATE episodes
+SET watch_count = :count
 WHERE _id = :id;
 
 insert:

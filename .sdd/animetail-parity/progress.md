@@ -252,6 +252,25 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.10 - Sincronizar desmarcar visto/leido y borrado de historial
+
+- Sync de capitulos: el aplicador ahora trata la generacion mas nueva como autoritativa para
+  `seen`/`read`, `bookmark`, `fillermark`, posicion, contador e historial (`readAt`). Antes hacia
+  union OR/max y solo hacia upsert de historial, por lo que desmarcar visto/leido, quitar
+  bookmark/relleno, reiniciar progreso y borrar historial nunca llegaban al otro dispositivo.
+  `readAt = 0` reinicia la fila de historial remota y un timestamp positivo no retrocede una
+  lectura mas reciente; tambien se sincronizan `name`, `dateUpload` y `thumbnailUrl`, y los
+  contadores se fijan exactos con `setWatchCount`/`setReadCount`.
+- Deteccion local: los observadores de biblioteca incluyen titulo, portada, estado, fechas,
+  contadores de relleno/repeticiones; se anaden senales de escritura constantes sobre episodes,
+  chapters y las tablas de historial (sin recorrer todas las filas), observadores de metadatos de
+  entradas vistas/leidas fuera de la biblioteca y de preferencias de biblioteca sincronizadas,
+  para detectar borrados de historial, desmarcados y cambios de posicion/metadatos aunque no
+  cambie el ultimo `last_seen`/`last_read`.
+- `DeviceSyncMerge` y sus tests se alinean con el comportamiento LWW por generacion (limpiar
+  marcas e historial gana a la generacion vieja).
+- App 0.4.10 / 195.
+
 ## 0.4.9 - Espacio total y libre reales en la tarjeta de Descargas
 
 - Almacenamiento: `DiskUtil` resuelve `UniFile`/URIs `file://` y SAF (`primary:` / UUID de SD /

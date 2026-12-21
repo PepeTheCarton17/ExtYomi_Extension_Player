@@ -1,6 +1,7 @@
 package tachiyomi.data.history.manga
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.handlers.manga.MangaDatabaseHandler
@@ -18,6 +19,10 @@ class MangaHistoryRepositoryImpl(
         return handler.subscribeToList {
             historyViewQueries.history(query, MangaHistoryMapper::mapMangaHistoryWithRelations)
         }
+    }
+
+    override fun getSyncChangeSignal(): Flow<Unit> {
+        return handler.subscribeToList { historyQueries.getAnyForSync() }.map { }
     }
 
     override suspend fun getLastMangaHistory(): MangaHistoryWithRelations? {

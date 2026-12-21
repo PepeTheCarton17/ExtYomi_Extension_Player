@@ -16,6 +16,11 @@ interface ChapterRepository {
 
     suspend fun incrementReadCount(chapterId: Long)
 
+    suspend fun setReadCount(chapterId: Long, count: Long)
+
+    /** Emits after any local chapter write so device sync can diff its synced chapter state. */
+    fun getSyncChangeSignal(): Flow<Unit>
+
     suspend fun getChapterByMangaId(mangaId: Long, applyScanlatorFilter: Boolean = false): List<Chapter>
 
     suspend fun getScanlatorsByMangaId(mangaId: Long): List<String>

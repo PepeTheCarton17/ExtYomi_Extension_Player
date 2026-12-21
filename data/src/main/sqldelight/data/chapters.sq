@@ -68,6 +68,11 @@ AND (
     OR ES.scanlator IS NULL
 );
 
+getAnyForSync:
+SELECT _id
+FROM chapters
+LIMIT 1;
+
 getScanlatorsByMangaId:
 SELECT scanlator
 FROM chapters
@@ -102,6 +107,11 @@ WHERE is_syncing = 1;
 incrementReadCount:
 UPDATE chapters
 SET read_count = read_count + 1
+WHERE _id = :id;
+
+setReadCount:
+UPDATE chapters
+SET read_count = :count
 WHERE _id = :id;
 
 insert:

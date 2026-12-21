@@ -24,6 +24,8 @@ interface AnimeRepository {
 
     suspend fun getWatchedAnimeNotInLibrary(): List<Anime>
 
+    fun getWatchedAnimeNotInLibraryAsFlow(): Flow<List<Anime>>
+
     suspend fun getLibraryAnime(): List<LibraryAnime>
 
     fun getLibraryAnimeAsFlow(): Flow<List<LibraryAnime>>

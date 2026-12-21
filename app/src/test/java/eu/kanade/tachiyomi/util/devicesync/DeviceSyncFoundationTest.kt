@@ -176,7 +176,7 @@ class DeviceSyncFoundationTest {
     }
 
     @Test
-    fun `progress is monotonic and a newer tombstone wins`() {
+    fun `newer chapter state wins while a tombstone clears favorite`() {
         val older = entry(updatedAt = 100L, seen = false, favorite = true)
         val newer = entry(updatedAt = 200L, seen = true, deleted = true)
         val merged = DeviceSyncMerge.mergeEntry(older, newer)
@@ -185,6 +185,70 @@ class DeviceSyncFoundationTest {
         assertFalse(merged.favorite)
         assertTrue(merged.chapters.single().seen)
         assertEquals(200L, merged.updatedAt)
+    }
+
+    @Test
+    fun `a newer generation clears seen marks and deletes history`() {
+        val old = entry(updatedAt = 200L, seen = true).let { entry ->
+            entry.copy(
+                chapters = entry.chapters.map {
+                    it.copy(
+                        bookmark = true,
+                        fillermark = true,
+                        count = 2L,
+                        position = 500L,
+                        readAt = 1_000L,
+                    )
+                },
+            )
+        }
+        val cleared = entry(updatedAt = 300L, seen = false).let { entry ->
+            entry.copy(
+                chapters = entry.chapters.map {
+                    it.copy(
+                        bookmark = false,
+                        fillermark = false,
+                        count = 0L,
+                        position = 0L,
+                        readAt = 0L,
+                    )
+                },
+            )
+        }
+
+        listOf(
+            DeviceSyncMerge.mergeEntry(old, cleared),
+            DeviceSyncMerge.mergeEntry(cleared, old),
+        ).forEach { merged ->
+            val chapter = merged.chapters.single()
+            assertFalse(chapter.seen)
+            assertFalse(chapter.bookmark)
+            assertFalse(chapter.fillermark)
+            assertEquals(0L, chapter.position)
+            assertEquals(0L, chapter.readAt)
+            assertEquals(0L, chapter.count)
+        }
+    }
+
+    @Test
+    fun `a positive history timestamp cannot move backwards`() {
+        val old = entry(updatedAt = 100L, seen = true).let { entry ->
+            entry.copy(
+                chapters = entry.chapters.map { it.copy(readAt = 2_000L) },
+            )
+        }
+        val newer = entry(updatedAt = 200L, seen = true).let { entry ->
+            entry.copy(
+                chapters = entry.chapters.map { it.copy(readAt = 1_000L) },
+            )
+        }
+
+        listOf(
+            DeviceSyncMerge.mergeEntry(old, newer),
+            DeviceSyncMerge.mergeEntry(newer, old),
+        ).forEach { merged ->
+            assertEquals(2_000L, merged.chapters.single().readAt)
+        }
     }
 
     @Test
