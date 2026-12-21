@@ -84,6 +84,20 @@ data class DeviceSyncEntry(
     val chapters: List<DeviceSyncChapter> = emptyList(),
 )
 
+/** Total order for two entry generations: logical revision, then wall clock, then author. */
+internal fun compareDeviceSyncGenerations(
+    revision: Long,
+    updatedAt: Long,
+    author: String,
+    otherRevision: Long,
+    otherUpdatedAt: Long,
+    otherAuthor: String,
+): Int = when {
+    revision != otherRevision -> revision.compareTo(otherRevision)
+    updatedAt != otherUpdatedAt -> updatedAt.compareTo(otherUpdatedAt)
+    else -> author.compareTo(otherAuthor)
+}
+
 /**
  * Atomic category change. A move removes an entry from [from] and adds it to [name] in one step,
  * so a deleted folder and a folder with content can no longer arrive as unrelated wall-clock

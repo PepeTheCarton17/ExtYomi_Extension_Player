@@ -83,6 +83,7 @@ class DeviceSyncStore(context: Context) {
     private val settingHashesFile = File(root, "setting-hashes.json")
     private val appliedFile = File(root, "applied.json")
     private val appliedRevisionsFile = File(root, "applied-revisions.json")
+    private val appliedAuthorsFile = File(root, "applied-authors.json")
     private val revisionFile = File(root, "revision.json")
     private val categoryStateFile = File(root, "category-state.json")
     private val activityFile = File(root, "last-activity.txt")
@@ -168,7 +169,10 @@ class DeviceSyncStore(context: Context) {
         write(settingHashesFile, deviceSyncJson.encodeToString(hashes))
     }
 
-    /** Newest remote timestamp applied to each entry, so old events cannot overwrite new data. */
+    /**
+     * Newest winning generation timestamp per entry (or filter key), whether authored locally or
+     * received: an older event from the peer must not overwrite a newer local or remote state.
+     */
     suspend fun loadApplied(): Map<String, Long> = withLock {
         runCatching {
             deviceSyncJson.decodeFromString<Map<String, Long>>(read(appliedFile).orEmpty())
@@ -191,6 +195,17 @@ class DeviceSyncStore(context: Context) {
 
     suspend fun saveAppliedRevisions(revisions: Map<String, Long>) = withLock {
         write(appliedRevisionsFile, deviceSyncJson.encodeToString(revisions))
+    }
+
+    /** Author of each winning generation, the final deterministic conflict tie-breaker. */
+    suspend fun loadAppliedAuthors(): Map<String, String> = withLock {
+        runCatching {
+            deviceSyncJson.decodeFromString<Map<String, String>>(read(appliedAuthorsFile).orEmpty())
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveAppliedAuthors(authors: Map<String, String>) = withLock {
+        write(appliedAuthorsFile, deviceSyncJson.encodeToString(authors))
     }
 
     suspend fun loadRevision(): Long = withLock {

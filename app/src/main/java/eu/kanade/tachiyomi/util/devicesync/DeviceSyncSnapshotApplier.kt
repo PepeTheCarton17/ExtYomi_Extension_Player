@@ -66,9 +66,11 @@ class DeviceSyncSnapshotApplier(
 
     private var appliedCache: MutableMap<String, Long>? = null
     private var appliedRevisionsCache: MutableMap<String, Long>? = null
+    private var appliedAuthorsCache: MutableMap<String, String>? = null
     private var categoryStatesCache: MutableMap<String, DeviceSyncCategoryState>? = null
     private var appliedDirty: Boolean = false
     private var appliedRevisionsDirty: Boolean = false
+    private var appliedAuthorsDirty: Boolean = false
     private var categoryStatesDirty: Boolean = false
 
     private suspend fun applied(): MutableMap<String, Long> =
@@ -79,6 +81,11 @@ class DeviceSyncSnapshotApplier(
             appliedRevisionsCache = it
         }
 
+    private suspend fun appliedAuthors(): MutableMap<String, String> =
+        appliedAuthorsCache ?: store.loadAppliedAuthors().toMutableMap().also {
+            appliedAuthorsCache = it
+        }
+
     private suspend fun categoryStates(): MutableMap<String, DeviceSyncCategoryState> =
         categoryStatesCache ?: store.loadCategoryStates().toMutableMap().also {
             categoryStatesCache = it
@@ -87,15 +94,26 @@ class DeviceSyncSnapshotApplier(
     suspend fun apply(entry: DeviceSyncEntry) {
         val applied = applied()
         val revisions = appliedRevisions()
+        val authors = appliedAuthors()
         val appliedAt = applied[entry.key] ?: 0L
         val appliedRevision = revisions[entry.key] ?: 0L
-        val newer = entry.revision > appliedRevision ||
-            (entry.revision == appliedRevision && entry.updatedAt > appliedAt)
-        // Split chunks of one generation share revision and updatedAt. The first chunk stores
-        // those watermarks, so later chunks must still apply their authoritative chapter state.
+        val appliedAuthor = authors[entry.key].orEmpty()
+        val comparison = compareDeviceSyncGenerations(
+            entry.revision,
+            entry.updatedAt,
+            entry.author,
+            appliedRevision,
+            appliedAt,
+            appliedAuthor,
+        )
+        val newer = comparison > 0
+        // Split chunks of one generation share revision, updatedAt and author. The first chunk
+        // stores those watermarks, so later chunks must still apply their authoritative chapters.
         val sameGeneration = applied.containsKey(entry.key) &&
             entry.revision == appliedRevision &&
-            entry.updatedAt == appliedAt
+            entry.updatedAt == appliedAt &&
+            entry.author.isNotBlank() &&
+            entry.author == appliedAuthor
         val authoritative = newer || sameGeneration
         when (entry.kind) {
             "anime" -> applyAnime(entry, newer, authoritative)
@@ -106,12 +124,15 @@ class DeviceSyncSnapshotApplier(
         if (newer) {
             applied[entry.key] = entry.updatedAt
             revisions[entry.key] = entry.revision
+            authors[entry.key] = entry.author
             if (deferWrites) {
                 appliedDirty = true
                 appliedRevisionsDirty = true
+                appliedAuthorsDirty = true
             } else {
                 store.saveApplied(applied)
                 store.saveAppliedRevisions(revisions)
+                store.saveAppliedAuthors(authors)
             }
         }
     }
@@ -149,6 +170,10 @@ class DeviceSyncSnapshotApplier(
         if (appliedRevisionsDirty) {
             appliedRevisionsCache?.let { store.saveAppliedRevisions(it) }
             appliedRevisionsDirty = false
+        }
+        if (appliedAuthorsDirty) {
+            appliedAuthorsCache?.let { store.saveAppliedAuthors(it) }
+            appliedAuthorsDirty = false
         }
         if (categoryStatesDirty) {
             categoryStatesCache?.let { store.saveCategoryStates(it) }

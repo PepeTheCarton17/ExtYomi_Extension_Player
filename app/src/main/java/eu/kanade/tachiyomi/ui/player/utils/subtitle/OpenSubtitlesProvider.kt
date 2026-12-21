@@ -73,13 +73,16 @@ class OpenSubtitlesProvider(
             val name = file.fileName?.takeIf { it.isNotBlank() }
                 ?: attributes.release?.takeIf { it.isNotBlank() }
                 ?: "subtitle"
+            val extension = name.substringAfterLast('.', "").lowercase()
+                .takeIf { it in SUBTITLE_EXTENSIONS }
+                ?: "srt"
             RemoteSubtitle(
                 fileName = name,
                 language = attributes.language?.uppercase().orEmpty(),
                 languageCode = attributes.language.orEmpty(),
                 downloads = attributes.downloadCount,
                 release = attributes.release.orEmpty(),
-                format = name.substringAfterLast('.', "").lowercase().ifBlank { "srt" },
+                format = extension,
                 fileId = file.fileId,
             )
         }.sortedByDescending { it.downloads }
@@ -138,6 +141,7 @@ class OpenSubtitlesProvider(
 
     companion object {
         private const val API_URL = "https://api.opensubtitles.com/api/v1"
+        private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub")
 
         // Public consumer api-key registered for Nekoyomi on opensubtitles.com. It only identifies
         // the app for rate limiting (not a secret); downloads count against each user's daily quota.

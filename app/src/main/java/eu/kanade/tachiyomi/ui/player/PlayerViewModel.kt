@@ -130,6 +130,7 @@ import eu.kanade.tachiyomi.ui.player.utils.subtitle.OpenSubtitlesProvider
 import eu.kanade.tachiyomi.ui.player.utils.subtitle.OpenSubtitlesUiState
 import eu.kanade.tachiyomi.ui.player.utils.subtitle.RemoteSubtitle
 import eu.kanade.tachiyomi.ui.player.utils.subtitle.SubtitleProvider
+import eu.kanade.tachiyomi.ui.player.utils.subtitle.detectSubtitleExtension
 import eu.kanade.tachiyomi.ui.reader.SaveImageNotifier
 import eu.kanade.tachiyomi.util.editBackground
 import eu.kanade.tachiyomi.util.editCover
@@ -1072,7 +1073,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val bytes = subtitleProvider.download(subtitle)
 
         val dir = File(cachePath, "opensubtitles").apply { mkdirs() }
-        val extension = subtitle.format.ifBlank { "srt" }
+        val extension = detectSubtitleExtension(bytes)
         val base = subtitle.fileName.ifBlank { "subtitle" }
             .substringBeforeLast('.')
             .replace(Regex("[^A-Za-z0-9._-]"), "_")

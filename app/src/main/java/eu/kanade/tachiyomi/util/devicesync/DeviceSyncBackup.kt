@@ -25,6 +25,7 @@ internal data class DeviceSyncBackupState(
     val repoMarkers: Map<String, DeviceSyncRepoMarker> = emptyMap(),
     val applied: Map<String, Long> = emptyMap(),
     val appliedRevisions: Map<String, Long> = emptyMap(),
+    val appliedAuthors: Map<String, String> = emptyMap(),
     val revision: Long = 0L,
     val categoryStateInitialized: Boolean = false,
     val categoryStateV2Marker: Boolean = false,
@@ -55,6 +56,7 @@ internal object DeviceSyncBackup {
         val repoMarkers = readMap<DeviceSyncRepoMarker>(File(root, "repo-sync.json")).orEmpty()
         val applied = readMap<Long>(File(root, "applied.json")).orEmpty()
         val appliedRevisions = readMap<Long>(File(root, "applied-revisions.json")).orEmpty()
+        val appliedAuthors = readMap<String>(File(root, "applied-authors.json")).orEmpty()
         val revision = File(root, "revision.json").takeIf { it.exists() }
             ?.readText()?.trim()?.toLongOrNull() ?: 0L
         val categoryStateInitialized = File(root, "category-state.json").exists()
@@ -77,6 +79,7 @@ internal object DeviceSyncBackup {
             repoMarkers = repoMarkers,
             applied = applied,
             appliedRevisions = appliedRevisions,
+            appliedAuthors = appliedAuthors,
             revision = revision,
             categoryStateInitialized = categoryStateInitialized,
             categoryStateV2Marker = categoryStateV2Marker,
@@ -91,6 +94,7 @@ internal object DeviceSyncBackup {
             state.repoMarkers.isEmpty() &&
             state.applied.isEmpty() &&
             state.appliedRevisions.isEmpty() &&
+            state.appliedAuthors.isEmpty() &&
             state.revision == 0L &&
             state.outbox.isEmpty()
         ) {
@@ -125,6 +129,7 @@ internal object DeviceSyncBackup {
             writeJson(File(root, "repo-sync.json"), state.repoMarkers)
             writeJson(File(root, "applied.json"), state.applied)
             writeJson(File(root, "applied-revisions.json"), state.appliedRevisions)
+            writeJson(File(root, "applied-authors.json"), state.appliedAuthors)
             File(root, "revision.json").writeText(state.revision.toString())
 
             val categoryStateFile = File(root, "category-state.json")

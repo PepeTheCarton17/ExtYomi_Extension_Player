@@ -56,6 +56,10 @@ class DeviceSyncSnapshotBuilder(
     private var pendingCategoryVersions: Map<String, Map<String, Long>>? = null
     private var pendingCategoryStates: Map<String, DeviceSyncCategoryState>? = null
     private var pendingPrivacyMarker: Boolean = false
+    private var pendingStateChanged: Boolean = false
+
+    /** True when a no-op scan still seeded baseline state (first sync / category migration). */
+    internal fun hasPendingLocalState(): Boolean = pendingStateChanged
 
     suspend fun persistLocalState() {
         val revision = pendingRevision
@@ -69,9 +73,20 @@ class DeviceSyncSnapshotBuilder(
         pendingCategoryVersions = null
         pendingCategoryStates = null
         pendingPrivacyMarker = false
+        pendingStateChanged = false
+    }
+
+    /** Drops an unpersisted no-op generation so empty scans never inflate the Lamport revision. */
+    internal fun discardLocalState() {
+        pendingRevision = null
+        pendingCategoryVersions = null
+        pendingCategoryStates = null
+        pendingPrivacyMarker = false
+        pendingStateChanged = false
     }
 
     suspend fun build(): DeviceSyncSnapshot {
+        pendingStateChanged = false
         val now = System.currentTimeMillis()
         val revision = if (emitLocalOps) {
             store.loadRevision() + 1L
@@ -80,6 +95,8 @@ class DeviceSyncSnapshotBuilder(
         }
         val categoryOps = mutableListOf<DeviceSyncCategoryOp>()
         val existingStates = store.loadCategoryStates()
+        val stateInitialized = store.categoryStateInitialized()
+        val previousCategoryVersions = store.loadCategoryVersions()
         val flags = buildCategoryFlags()
         val rawEntries = buildAnime(now, revision, categoryOps, existingStates, flags) +
             buildManga(now, revision, false, categoryOps, existingStates, flags) +
@@ -105,8 +122,12 @@ class DeviceSyncSnapshotBuilder(
             } else {
                 pendingRevision = revision
                 pendingCategoryStates = states
-                pendingCategoryVersions = store.loadCategoryVersions() +
+                pendingCategoryVersions = previousCategoryVersions +
                     entries.associate { it.key to it.categoryVersions }
+                pendingStateChanged = !stateInitialized ||
+                    states != existingStates ||
+                    pendingCategoryVersions != previousCategoryVersions ||
+                    pendingPrivacyMarker
             }
         }
         return DeviceSyncSnapshot(

@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -1098,6 +1099,45 @@ object DeviceSyncEngine {
                 val now = System.currentTimeMillis()
                 var changed = false
                 val queued = mutableListOf<DeviceSyncEvent>()
+                var appliedWatermarks: MutableMap<String, Long>? = null
+                var revisionWatermarks: MutableMap<String, Long>? = null
+                var authorWatermarks: MutableMap<String, String>? = null
+                var watermarksDirty = false
+
+                suspend fun loadedApplied(): MutableMap<String, Long> =
+                    appliedWatermarks ?: requireStore().loadApplied().toMutableMap().also {
+                        appliedWatermarks = it
+                    }
+
+                suspend fun loadedRevisions(): MutableMap<String, Long> =
+                    revisionWatermarks ?: requireStore().loadAppliedRevisions().toMutableMap().also {
+                        revisionWatermarks = it
+                    }
+
+                suspend fun loadedAuthors(): MutableMap<String, String> =
+                    authorWatermarks ?: requireStore().loadAppliedAuthors().toMutableMap().also {
+                        authorWatermarks = it
+                    }
+
+                suspend fun recordLocalGeneration(key: String, revision: Long, updatedAt: Long, author: String) {
+                    val applied = loadedApplied()
+                    val revisions = loadedRevisions()
+                    val authors = loadedAuthors()
+                    val comparison = compareDeviceSyncGenerations(
+                        revision,
+                        updatedAt,
+                        author,
+                        revisions[key] ?: 0L,
+                        applied[key] ?: 0L,
+                        authors[key].orEmpty(),
+                    )
+                    if (comparison >= 0) {
+                        applied[key] = updatedAt
+                        revisions[key] = revision
+                        authors[key] = author
+                        watermarksDirty = true
+                    }
+                }
 
                 snapshot.entries.forEach { entry ->
                     val fingerprint = requireStore().fingerprint(entry)
@@ -1117,6 +1157,7 @@ object DeviceSyncEngine {
                         }
                         seq = baseSeq + chunks.lastIndex
                         hashes[entry.key] = fingerprint
+                        recordLocalGeneration(entry.key, entry.revision, entry.updatedAt, entry.author)
                         changed = true
                     }
                 }
@@ -1141,6 +1182,7 @@ object DeviceSyncEngine {
                         ),
                     )
                     hashes.remove(key)
+                    recordLocalGeneration(key, snapshot.revision, now, config.deviceId)
                     changed = true
                 }
                 val hashesChanged = changed
@@ -1151,14 +1193,20 @@ object DeviceSyncEngine {
                     config.syncDeviceSettings,
                 )
                 filters.forEach { filter ->
+                    val applied = loadedApplied()
+                    val effectiveUpdatedAt = maxOf(filter.updatedAt, (applied[filter.key] ?: 0L) + 1L)
+                    val adjusted = filter.copy(updatedAt = effectiveUpdatedAt)
+                    applied[filter.key] = effectiveUpdatedAt
+                    watermarksDirty = true
                     queued += DeviceSyncEvent(
                         opId = UUID.randomUUID().toString(),
                         author = config.deviceId,
                         seq = ++seq,
                         createdAt = now,
                         revision = snapshot.revision,
-                        filter = filter,
+                        filter = adjusted,
                     )
+                    changed = true
                 }
                 // Repos are diffed only when their own "last edited" marker moved. One edit becomes
                 // two tiny events (ADD and REMOVE), never a comparison of the whole Explorar section.
@@ -1208,8 +1256,19 @@ object DeviceSyncEngine {
                 // One batched write for entries, filters and category ops. Repo deltas stay
                 // individual because they are tiny and lock their own marker generation.
                 if (queued.isNotEmpty()) requireStore().enqueueAll(queued)
+                // Record this device's winning generations before refreshing the hash baseline:
+                // a peer's older event arriving next must not overwrite these local changes.
+                if (watermarksDirty) {
+                    appliedWatermarks?.let { requireStore().saveApplied(it) }
+                    revisionWatermarks?.let { requireStore().saveAppliedRevisions(it) }
+                    authorWatermarks?.let { requireStore().saveAppliedAuthors(it) }
+                }
                 // Persist the baseline only after every derived event is safely in the outbox.
-                builder.persistLocalState()
+                if (changed || builder.hasPendingLocalState()) {
+                    builder.persistLocalState()
+                } else {
+                    builder.discardLocalState()
+                }
                 if (hashesChanged) requireStore().saveHashes(hashes)
                 if (filters.isNotEmpty()) requireStore().saveSettingHashes(settingHashes)
                 // Superseded generations are redundant state, not lost data. Compact once per scan so
@@ -2106,11 +2165,24 @@ object DeviceSyncEngine {
     }
 
     /**
+     * A local edit schedules a coalesced scan 350 ms later. Applying a remote event in that
+     * window used to overwrite the local edit before its generation watermark was recorded.
+     * Let the pending scan finish first (bounded, so a stuck scan cannot block sync forever).
+     */
+    private suspend fun awaitPendingLocalChange() {
+        if (!scheduled.get()) return
+        withTimeoutOrNull(3_000L) {
+            while (scheduled.get()) delay(20L)
+        }
+    }
+
+    /**
      * Applies a bounded number of received events. Only applied events are ACKed, so an event is
      * never dropped before its data made it into the local database. ACKs are queued here and
      * piggyback on the next outbound EVENTS message instead of competing for the mailbox cap.
      */
     private suspend fun drainInbox(): Int = withContext(Dispatchers.IO) {
+        awaitPendingLocalChange()
         refreshRepoDetailsIfDue()
         var appliedCount = 0
         try {

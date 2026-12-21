@@ -42,3 +42,50 @@ interface SubtitleProvider {
      */
     suspend fun download(subtitle: RemoteSubtitle): ByteArray
 }
+
+/**
+ * Picks the file extension from the actual subtitle payload instead of guessing from a release
+ * name such as `Movie.2024.1080p.WEB-DL.x264-GROUP` whose last dot is not a subtitle extension.
+ * mpv parses by extension first; a wrong one corrupts or hides the track.
+ */
+internal fun detectSubtitleExtension(bytes: ByteArray): String {
+    val text = subtitleSampleText(bytes)
+    val trimmed = text.trimStart('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
+    return when {
+        trimmed.startsWith("WEBVTT", ignoreCase = true) -> "vtt"
+        ASS_HEADER.containsMatchIn(text) -> "ass"
+        SRT_TIMECODE.containsMatchIn(text) -> "srt"
+        MICRODVD_TIMECODE.containsMatchIn(trimmed) -> "sub"
+        else -> "srt"
+    }
+}
+
+private val ASS_HEADER = Regex("""(?im)^\s*\[(script info|events|v4\+? styles)]""")
+private val SRT_TIMECODE = Regex("""\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}""")
+private val MICRODVD_TIMECODE = Regex("""^\s*\{\d+}\{\d+}""")
+private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
+private fun subtitleSampleText(bytes: ByteArray): String {
+    val limit = minOf(bytes.size, 4096)
+    if (limit <= 0) return ""
+    val sample = bytes.copyOfRange(0, limit)
+    return runCatching {
+        when {
+            sample.size >= 2 && sample[0] == 0xFF.toByte() && sample[1] == 0xFE.toByte() ->
+                String(sample, 2, sample.size - 2, Charsets.UTF_16LE)
+            sample.size >= 2 && sample[0] == 0xFE.toByte() && sample[1] == 0xFF.toByte() ->
+                String(sample, 2, sample.size - 2, Charsets.UTF_16BE)
+            sample.size >= 3 &&
+                sample[0] == UTF8_BOM[0] &&
+                sample[1] == UTF8_BOM[1] &&
+                sample[2] == UTF8_BOM[2] ->
+                String(sample, 3, sample.size - 3, Charsets.UTF_8)
+            // UTF-16 without BOM: ASCII characters have a zero high byte in every other cell.
+            sample.size >= 4 && sample[1] == 0.toByte() && sample[3] == 0.toByte() ->
+                String(sample, Charsets.UTF_16LE)
+            sample.size >= 4 && sample[0] == 0.toByte() && sample[2] == 0.toByte() ->
+                String(sample, Charsets.UTF_16BE)
+            else -> String(sample, Charsets.UTF_8)
+        }
+    }.getOrDefault("")
+}

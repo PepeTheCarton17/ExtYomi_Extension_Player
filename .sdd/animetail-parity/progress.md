@@ -252,6 +252,29 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.11 - Conservar el cambio mas reciente entre dispositivos y formato de subtitulos
+
+- Sync de conflictos: el aplicador comparaba cada evento remoto solo contra el ultimo evento
+  remoto aplicado (`applied`/`applied-revisions`), no contra los cambios locales. Al hacer las
+  marcas de capitulos autoritativas, dos ediciones casi simultaneas se pisaban en ambos sentidos
+  (el dispositivo con el cambio mas reciente lo perdia y cada lado terminaba con el estado del
+  otro). Ahora `recordLocalChanges` registra la generacion ganadora local (revision, timestamp y
+  autor en `applied-authors.json`) para entradas, tombstones y filtros; el aplicador acepta un
+  evento remoto solo si su orden total (revision, updatedAt, autor) supera el ultimo watermark
+  local o remoto. Un empate exacto se resuelve por autor de forma determinista.
+- Revision Lamport: los escaneos sin cambios ya no incrementan ni persisten `revision` (se
+  descarta el estado pendiente en `DeviceSyncSnapshotBuilder`), por lo que el contador vuelve a
+  reflejar eventos reales. `drainInbox` espera (acotado) a que termine un escaneo local pendiente
+  antes de aplicar eventos remotos, cerrando la ventana de 350 ms en la que una edicion local
+  podia sobrescribirse antes de registrar su watermark. Los filtros locales usan un timestamp
+  monotono mayor que el ultimo aplicado.
+- Backup de estado: incluye `appliedAuthors` para conservar los desempates al restaurar.
+- Subtitulos: OpenSubtitles derivaba la extension del ultimo punto del nombre de lanzamiento
+  (`...x264-Ioroid` -> `264-ioroid`), guardando el archivo con una extension invalida para mpv.
+  Ahora se limita a extensiones conocidas y `attachRemoteSubtitle` detecta el formato real por
+  contenido (SRT/ASS/VTT/SUB, con BOM UTF-8/UTF-16) antes de escribir el archivo.
+- App 0.4.11 / 196.
+
 ## 0.4.10 - Sincronizar desmarcar visto/leido y borrado de historial
 
 - Sync de capitulos: el aplicador ahora trata la generacion mas nueva como autoritativa para
