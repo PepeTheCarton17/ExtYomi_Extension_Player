@@ -233,9 +233,14 @@ class LibraryPreferences(
     fun pinnedNovelIds() = preferenceStore.getStringSet("library_pinned_novel_ids", emptySet())
 
     // Custom series groupings. Each element encodes one entry's membership as "<id><seriesName>".
-    fun seriesGroupingsAnime() = preferenceStore.getStringSet("library_series_anime", emptySet())
-    fun seriesGroupingsManga() = preferenceStore.getStringSet("library_series_manga", emptySet())
-    fun seriesGroupingsNovel() = preferenceStore.getStringSet("library_series_novel", emptySet())
+    // Current elements encode an entry by its stable source + url identity; legacy entries still
+    // use the old local database id and are migrated/resolved by SeriesGrouping.
+    fun seriesGroupingsAnime() =
+        preferenceStore.getStringSet(SERIES_GROUPINGS_ANIME_PREF_KEY, emptySet())
+    fun seriesGroupingsManga() =
+        preferenceStore.getStringSet(SERIES_GROUPINGS_MANGA_PREF_KEY, emptySet())
+    fun seriesGroupingsNovel() =
+        preferenceStore.getStringSet(SERIES_GROUPINGS_NOVEL_PREF_KEY, emptySet())
 
     // Custom cover per series group. Each element encodes one group as "<fileName>|<seriesName>".
     fun seriesCoversAnime() = preferenceStore.getStringSet("library_series_covers_anime", emptySet())
@@ -530,5 +535,14 @@ class LibraryPreferences(
             LIBRARY_UPDATE_ANIME_CATEGORIES_EXCLUDE_PREF_KEY,
         )
         val categoryPreferenceKeys = mangaCategoryPreferenceKeys + animeCategoryPreferenceKeys
+
+        const val SERIES_GROUPINGS_ANIME_PREF_KEY = "library_series_anime"
+        const val SERIES_GROUPINGS_MANGA_PREF_KEY = "library_series_manga"
+        const val SERIES_GROUPINGS_NOVEL_PREF_KEY = "library_series_novel"
+        val seriesGroupingPreferenceKeys = setOf(
+            SERIES_GROUPINGS_ANIME_PREF_KEY,
+            SERIES_GROUPINGS_MANGA_PREF_KEY,
+            SERIES_GROUPINGS_NOVEL_PREF_KEY,
+        )
     }
 }

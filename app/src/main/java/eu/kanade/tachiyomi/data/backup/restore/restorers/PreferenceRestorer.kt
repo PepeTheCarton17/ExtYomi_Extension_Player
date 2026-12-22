@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.anime.AnimeLibraryUpdateJob
 import eu.kanade.tachiyomi.data.library.manga.MangaLibraryUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
+import eu.kanade.tachiyomi.ui.library.SeriesGrouping
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.plusAssign
@@ -36,12 +37,16 @@ class PreferenceRestorer(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,
         backupAnimeCategories: List<BackupCategory>?,
+        backupAnimeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity> = emptyMap(),
+        backupMangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity> = emptyMap(),
     ) {
         restorePreferences(
             preferences,
             preferenceStore,
             backupCategories,
             backupAnimeCategories,
+            backupAnimeIdentitiesById,
+            backupMangaIdentitiesById,
         )
         reconcileRestoredSkipModes(preferences, preferenceStore)
 
@@ -80,6 +85,8 @@ class PreferenceRestorer(
         preferenceStore: PreferenceStore,
         backupCategories: List<BackupCategory>? = null,
         backupAnimeCategories: List<BackupCategory>? = null,
+        backupAnimeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity> = emptyMap(),
+        backupMangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity> = emptyMap(),
     ) {
         val restoreCategories = backupCategories != null || backupAnimeCategories != null
         val allMangaCategories = if (restoreCategories) getMangaCategories.await() else emptyList()
@@ -140,7 +147,14 @@ class PreferenceRestorer(
                                 mangaCategoriesByName = mangaCategoriesByName,
                                 animeCategoriesByName = animeCategoriesByName,
                                 categoriesAvailable = restoreCategories,
-                            )
+                            ) ||
+                                restoreSeriesGroupingPreference(
+                                    key = key,
+                                    value = value.value,
+                                    preferenceStore = preferenceStore,
+                                    backupAnimeIdentitiesById = backupAnimeIdentitiesById,
+                                    backupMangaIdentitiesById = backupMangaIdentitiesById,
+                                )
                             if (!restored) preferenceStore.getStringSet(key).set(value.value)
                         }
                     }
@@ -198,6 +212,45 @@ class PreferenceRestorer(
         }
         return true
     }
+
+    private fun restoreSeriesGroupingPreference(
+        key: String,
+        value: Set<String>,
+        preferenceStore: PreferenceStore,
+        backupAnimeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+        backupMangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+    ): Boolean {
+        val mapped = mapSeriesGroupingPreference(
+            key = key,
+            entries = value,
+            backupAnimeIdentitiesById = backupAnimeIdentitiesById,
+            backupMangaIdentitiesById = backupMangaIdentitiesById,
+        ) ?: return false
+        preferenceStore.getStringSet(key).set(mapped)
+        return true
+    }
+}
+
+/**
+ * Rewrites backed-up custom-series memberships from the source device's local ids to stable
+ * `(source, url)` identities, using the returned backup entries to resolve legacy ids. Legacy
+ * memberships with no known backup entry are dropped instead of pointing at an unrelated local
+ * entry. Stable memberships pass through unchanged.
+ */
+internal fun mapSeriesGroupingPreference(
+    key: String,
+    entries: Set<String>,
+    backupAnimeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+    backupMangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+): Set<String>? {
+    val identitiesById = when (key) {
+        LibraryPreferences.SERIES_GROUPINGS_ANIME_PREF_KEY -> backupAnimeIdentitiesById
+        LibraryPreferences.SERIES_GROUPINGS_MANGA_PREF_KEY,
+        LibraryPreferences.SERIES_GROUPINGS_NOVEL_PREF_KEY,
+        -> backupMangaIdentitiesById
+        else -> return null
+    }
+    return SeriesGrouping.migrateLegacy(entries, identitiesById)
 }
 
 /**

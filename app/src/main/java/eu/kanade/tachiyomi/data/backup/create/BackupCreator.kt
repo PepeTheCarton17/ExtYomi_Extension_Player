@@ -28,6 +28,8 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.ui.library.SeriesGrouping
 import eu.kanade.tachiyomi.util.devicesync.DeviceSyncEngine
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -43,6 +45,7 @@ import tachiyomi.domain.entries.anime.repository.AnimeRepository
 import tachiyomi.domain.entries.manga.interactor.GetMangaFavorites
 import tachiyomi.domain.entries.manga.model.Manga
 import tachiyomi.domain.entries.manga.repository.MangaRepository
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -141,20 +144,29 @@ class BackupCreator(
         } else {
             emptyList()
         }
-        val backupAnime = backupAnimes(getAnimeFavorites.await() + nonFavoriteAnime, options)
+        val animeFavorites = getAnimeFavorites.await()
+        val backupAnime = backupAnimes(animeFavorites + nonFavoriteAnime, options)
         val nonFavoriteManga = if (options.readEntries) {
             mangaRepository.getReadMangaNotInLibrary()
         } else {
             emptyList()
         }
-        val backupManga = backupMangas(getMangaFavorites.await() + nonFavoriteManga, options)
+        val mangaFavorites = getMangaFavorites.await()
+        val backupManga = backupMangas(mangaFavorites + nonFavoriteManga, options)
 
         return Backup(
             backupManga = backupManga,
             backupCategories = backupMangaCategories(options),
             backupNovelCategories = backupNovelCategories(options),
             backupSources = backupMangaSources(backupManga),
-            backupPreferences = backupAppPreferences(options),
+            backupPreferences = backupAppPreferences(options).withStableSeriesGrouping(
+                animeIdentitiesById = animeFavorites.associate {
+                    it.id to SeriesGrouping.EntryIdentity(it.id, it.source, it.url)
+                },
+                mangaIdentitiesById = mangaFavorites.associate {
+                    it.id to SeriesGrouping.EntryIdentity(it.id, it.source, it.url)
+                },
+            ),
             backupSourcePreferences = backupSourcePreferences(options),
             backupMangaExtensionRepo = backupMangaExtensionRepos(options),
 
@@ -227,6 +239,30 @@ class BackupCreator(
         if (!options.appSettings) return emptyList()
 
         return preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
+    }
+
+    /**
+     * Exports custom-series memberships with stable source+url identities. Older builds stored the
+     * local entry id, which would point at another entry when restored elsewhere.
+     */
+    private fun List<BackupPreference>.withStableSeriesGrouping(
+        animeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+        mangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+    ): List<BackupPreference> = map { preference ->
+        val value = preference.value as? StringSetPreferenceValue ?: return@map preference
+        val identitiesById = when (preference.key) {
+            LibraryPreferences.SERIES_GROUPINGS_ANIME_PREF_KEY -> animeIdentitiesById
+            LibraryPreferences.SERIES_GROUPINGS_MANGA_PREF_KEY,
+            LibraryPreferences.SERIES_GROUPINGS_NOVEL_PREF_KEY,
+            -> mangaIdentitiesById
+            else -> return@map preference
+        }
+        val migrated = SeriesGrouping.migrateLegacy(value.value, identitiesById)
+        if (migrated == value.value) {
+            preference
+        } else {
+            preference.copy(value = StringSetPreferenceValue(migrated))
+        }
     }
 
     private suspend fun backupAnimeExtensionRepos(options: BackupOptions): List<BackupExtensionRepos> {

@@ -35,6 +35,7 @@ import eu.kanade.tachiyomi.data.track.AnimeTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.ui.library.LibraryGroupMode
 import eu.kanade.tachiyomi.ui.library.SeriesGrouping
+import eu.kanade.tachiyomi.ui.library.foldSearchResultsIntoFolders
 import eu.kanade.tachiyomi.util.episode.getNextUnseen
 import eu.kanade.tachiyomi.util.removeBackgrounds
 import eu.kanade.tachiyomi.util.removeCovers
@@ -148,18 +149,29 @@ class AnimeLibraryScreenModel(
                     .groupBy { it.seriesName!! }
                     .mapValues { (_, members) -> members.distinctBy { it.libraryAnime.anime.id } }
                 val display = if (searchQuery != null) {
-                    sorted.mapValues { (_, value) -> value.filter { it.matches(searchQuery) } }
+                    sorted.filterSearchIntoFolders(searchQuery, folderMembers)
                 } else {
                     sorted.foldIntoFolders(folderMembers)
                 }
                 display to folderMembers
             }
                 .collectLatest { (display, folderMembers) ->
+                    val seriesIds = buildSet {
+                        display.values.forEach { items ->
+                            items.forEach { item ->
+                                if (item.seriesName != null) add(item.libraryAnime.id)
+                            }
+                        }
+                        folderMembers.values.forEach { members ->
+                            members.forEach { add(it.libraryAnime.id) }
+                        }
+                    }
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
                             library = display,
                             folderMembers = folderMembers,
+                            seriesIds = seriesIds,
                         )
                     }
                 }
@@ -209,10 +221,6 @@ class AnimeLibraryScreenModel(
 
         libraryPreferences.pinnedAnimeIds().changes()
             .onEach { pinned -> mutableState.update { it.copy(pinnedIds = pinned) } }
-            .launchIn(screenModelScope)
-
-        libraryPreferences.seriesGroupingsAnime().changes()
-            .onEach { set -> mutableState.update { it.copy(seriesIds = SeriesGrouping.decode(set).keys) } }
             .launchIn(screenModelScope)
 
         // Keep the sorted set of all tags/genres in the library up to date for the tag-filter chips.
@@ -449,6 +457,24 @@ class AnimeLibraryScreenModel(
         result
     }
 
+    /**
+     * Search-aware folder folding: a real custom series matches when the query matches its name or
+     * any of its members, and stays folded as one folder cell instead of showing loose members.
+     */
+    private fun AnimeLibraryMap.filterSearchIntoFolders(
+        query: String,
+        folderMembers: Map<String, List<AnimeLibraryItem>>,
+    ): AnimeLibraryMap = mapValues { (_, items) ->
+        foldSearchResultsIntoFolders(
+            items = items,
+            query = query,
+            folderMembers = folderMembers,
+            seriesName = { it.seriesName },
+            matches = { item, constraint -> item.matches(constraint) },
+            createFolder = { name, members -> createFolderCell(name, members) },
+        )
+    }
+
     private fun createFolderCell(name: String, members: List<AnimeLibraryItem>): AnimeLibraryItem {
         return AnimeLibraryItem(libraryAnime = members.first().libraryAnime).apply {
             isFolder = true
@@ -518,29 +544,32 @@ class AnimeLibraryScreenModel(
             libraryPreferences.pinnedAnimeIds().changes(),
             libraryPreferences.seriesGroupingsAnime().changes(),
         ) { animelibAnimeList, prefs, _, pinnedIds, seriesSet ->
-            val seriesById = SeriesGrouping.decode(seriesSet)
-            animelibAnimeList
+            val visibleEntries = animelibAnimeList
                 .filter { standaloneSourceId < 0 || it.anime.source == standaloneSourceId }
-                .map { animelibAnime ->
-                    // Display mode based on user preference: take it from global library setting or category
-                    AnimeLibraryItem(
-                        animelibAnime,
-                        downloadCount = if (prefs.downloadBadge) {
-                            downloadManager.getDownloadCount(animelibAnime.anime).toLong()
-                        } else {
-                            0
-                        },
-                        unseenCount = if (prefs.unseenBadge) animelibAnime.unseenCount else 0,
-                        isLocal = if (prefs.localBadge) animelibAnime.anime.isLocal() else false,
-                        sourceLanguage = if (prefs.languageBadge) {
-                            sourceManager.getOrStub(animelibAnime.anime.source).lang
-                        } else {
-                            ""
-                        },
-                        isPinned = animelibAnime.id.toString() in pinnedIds,
-                        seriesName = seriesById[animelibAnime.id],
-                    )
-                }
+            val identities = visibleEntries.map {
+                SeriesGrouping.EntryIdentity(it.id, it.anime.source, it.anime.url)
+            }
+            val seriesById = SeriesGrouping.resolve(seriesSet, identities)
+            visibleEntries.map { animelibAnime ->
+                // Display mode based on user preference: take it from global library setting or category
+                AnimeLibraryItem(
+                    animelibAnime,
+                    downloadCount = if (prefs.downloadBadge) {
+                        downloadManager.getDownloadCount(animelibAnime.anime).toLong()
+                    } else {
+                        0
+                    },
+                    unseenCount = if (prefs.unseenBadge) animelibAnime.unseenCount else 0,
+                    isLocal = if (prefs.localBadge) animelibAnime.anime.isLocal() else false,
+                    sourceLanguage = if (prefs.languageBadge) {
+                        sourceManager.getOrStub(animelibAnime.anime.source).lang
+                    } else {
+                        ""
+                    },
+                    isPinned = animelibAnime.id.toString() in pinnedIds,
+                    seriesName = seriesById[animelibAnime.id],
+                )
+            }
         }
 
         return combine(
@@ -803,19 +832,21 @@ class AnimeLibraryScreenModel(
      * Opens the dialog to group the current selection into a named custom series.
      */
     fun openGroupIntoSeriesDialog() {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.anime.source, it.anime.url)
+        }
+        if (entries.isEmpty()) return
         val existing = SeriesGrouping.seriesNames(libraryPreferences.seriesGroupingsAnime().get())
-        mutableState.update { it.copy(dialog = Dialog.GroupIntoSeries(ids, existing.toImmutableList())) }
+        mutableState.update { it.copy(dialog = Dialog.GroupIntoSeries(entries, existing.toImmutableList())) }
     }
 
     /**
-     * Assigns [ids] to the custom series [name] (creating it or adding to it).
+     * Assigns [entries] to the custom series [name] (creating it or adding to it).
      */
-    fun groupIntoSeries(name: String, ids: List<Long>) {
-        if (name.isBlank() || ids.isEmpty()) return
+    fun groupIntoSeries(name: String, entries: List<SeriesGrouping.EntryIdentity>) {
+        if (name.isBlank() || entries.isEmpty()) return
         val pref = libraryPreferences.seriesGroupingsAnime()
-        pref.set(SeriesGrouping.assign(pref.get(), ids, name.trim()))
+        pref.set(SeriesGrouping.assign(pref.get(), entries, name.trim()))
         clearSelection()
     }
 
@@ -867,9 +898,10 @@ class AnimeLibraryScreenModel(
         val trimmed = newName.trim()
         if (trimmed.isBlank() || trimmed == oldName) return
         val pref = libraryPreferences.seriesGroupingsAnime()
-        val ids = SeriesGrouping.decode(pref.get()).filterValues { it == oldName }.keys.toList()
-        if (ids.isEmpty()) return
-        pref.set(SeriesGrouping.assign(pref.get(), ids, trimmed))
+        val raw = pref.get()
+        val updated = SeriesGrouping.rename(raw, oldName, trimmed)
+        if (updated == raw) return
+        pref.set(updated)
         seriesCoverCache.renameSeries(isAnime = true, oldName = oldName, newName = trimmed)
         mutableState.update { if (it.openFolder == oldName) it.copy(openFolder = trimmed) else it }
     }
@@ -877,8 +909,9 @@ class AnimeLibraryScreenModel(
     /** Disbands the folder [name], ungrouping all its members and dropping its cover. */
     fun disbandFolder(name: String) {
         val pref = libraryPreferences.seriesGroupingsAnime()
-        val ids = SeriesGrouping.decode(pref.get()).filterValues { it == name }.keys.toList()
-        if (ids.isNotEmpty()) pref.set(SeriesGrouping.remove(pref.get(), ids))
+        val raw = pref.get()
+        val updated = SeriesGrouping.removeSeries(raw, name)
+        if (updated != raw) pref.set(updated)
         seriesCoverCache.deleteCover(isAnime = true, name = name)
         mutableState.update { if (it.openFolder == name) it.copy(openFolder = null) else it }
     }
@@ -887,15 +920,14 @@ class AnimeLibraryScreenModel(
      * Removes the current selection from any custom series.
      */
     fun ungroupSelection() {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.anime.source, it.anime.url)
+        }
+        if (entries.isEmpty()) return
         val pref = libraryPreferences.seriesGroupingsAnime()
-        val decoded = SeriesGrouping.decode(pref.get())
         // A collapsed series head only selects itself (its members are hidden), yet ungrouping should
         // disband the WHOLE group. So remove every entry that shares a series with any selection.
-        val seriesOfSelection = ids.mapNotNull { decoded[it] }.toSet()
-        val idsToRemove = decoded.filterValues { it in seriesOfSelection }.keys + ids
-        pref.set(SeriesGrouping.remove(pref.get(), idsToRemove.toList()))
+        pref.set(SeriesGrouping.ungroup(pref.get(), entries))
         clearSelection()
     }
 
@@ -904,11 +936,13 @@ class AnimeLibraryScreenModel(
      * or spans more than one series. Used to gate the "set group cover" action.
      */
     fun selectedSingleSeriesName(): String? {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return null
-        val decoded = SeriesGrouping.decode(libraryPreferences.seriesGroupingsAnime().get())
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.anime.source, it.anime.url)
+        }
+        if (entries.isEmpty()) return null
+        val decoded = SeriesGrouping.resolve(libraryPreferences.seriesGroupingsAnime().get(), entries)
         // singleOrNull() yields the shared name only when every id maps to the same non-null series.
-        return ids.map { decoded[it] }.toSet().singleOrNull()
+        return entries.map { decoded[it.id] }.toSet().singleOrNull()
     }
 
     /** Whether the current selection's series already has a custom cover. */
@@ -1154,7 +1188,7 @@ class AnimeLibraryScreenModel(
         ) : Dialog
         data class DeleteAnime(val anime: List<Anime>) : Dialog
         data class GroupIntoSeries(
-            val ids: List<Long>,
+            val entries: List<SeriesGrouping.EntryIdentity>,
             val existingNames: ImmutableList<String>,
         ) : Dialog
         data class FolderActions(val name: String, val hasCover: Boolean) : Dialog

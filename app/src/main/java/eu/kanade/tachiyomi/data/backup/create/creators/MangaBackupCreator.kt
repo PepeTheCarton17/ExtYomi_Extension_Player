@@ -108,4 +108,5 @@ private fun Manga.toBackupManga() =
         favoriteModifiedAt = this.favoriteModifiedAt,
         version = this.version,
         isNovel = this.isNovel,
+        id = this.id,
     )

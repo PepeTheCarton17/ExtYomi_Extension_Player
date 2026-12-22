@@ -497,7 +497,7 @@ data object AnimeLibraryTab : Tab {
             is AnimeLibraryScreenModel.Dialog.GroupIntoSeries -> {
                 SeriesGroupDialog(
                     onDismissRequest = onDismissRequest,
-                    onConfirm = { name -> screenModel.groupIntoSeries(name, dialog.ids) },
+                    onConfirm = { name -> screenModel.groupIntoSeries(name, dialog.entries) },
                     existingSeries = dialog.existingNames,
                 )
             }

@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.util.devicesync
 
+import eu.kanade.tachiyomi.ui.library.SeriesGrouping
 import kotlinx.serialization.encodeToString
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.domain.library.service.LibraryPreferences
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.security.MessageDigest
@@ -22,6 +24,9 @@ object DeviceSyncSettings {
         "auto_hide_anime_categories",
         "auto_hide_manga_categories",
     )
+
+    /** Custom-series preferences use stable source+url memberships; legacy id sets are rejected. */
+    private val SERIES_GROUPING_KEYS = LibraryPreferences.seriesGroupingPreferenceKeys
 
     /**
      * Every library view/filter preference, always synced like the rest of the library. Keeping
@@ -59,9 +64,9 @@ object DeviceSyncSettings {
         "library_pinned_anime_ids",
         "library_pinned_manga_ids",
         "library_pinned_novel_ids",
-        "library_series_anime",
-        "library_series_manga",
-        "library_series_novel",
+        LibraryPreferences.SERIES_GROUPINGS_ANIME_PREF_KEY,
+        LibraryPreferences.SERIES_GROUPINGS_MANGA_PREF_KEY,
+        LibraryPreferences.SERIES_GROUPINGS_NOVEL_PREF_KEY,
         "library_series_covers_anime",
         "library_series_covers_manga",
         "library_series_covers_novel",
@@ -173,8 +178,15 @@ object DeviceSyncSettings {
                 val items = runCatching {
                     deviceSyncJson.decodeFromString<List<String>>(value.value)
                 }.getOrNull() ?: return null
+                val sanitized = if (key in SERIES_GROUPING_KEYS) {
+                    // A peer still on legacy ids cannot be mapped here; ignore its id-only set
+                    // instead of overwriting stable memberships with wrong entries.
+                    sanitizeRemoteSeriesGrouping(items) ?: return null
+                } else {
+                    items
+                }
                 store.getStringSet(key).let { preference ->
-                    preference.set(items.toSet())
+                    preference.set(sanitized.toSet())
                     preference.get()
                 }
             }
@@ -202,4 +214,15 @@ object DeviceSyncSettings {
             .digest(deviceSyncJson.encodeToString(value).toByteArray())
         return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
+}
+
+/**
+ * Accepts stable custom-series memberships from a peer. A mixed set keeps only its stable entries;
+ * a non-empty legacy-only set returns null so the receiver keeps its own stable memberships. An
+ * empty set is valid and clears the groups.
+ */
+internal fun sanitizeRemoteSeriesGrouping(items: List<String>): List<String>? {
+    if (items.none { !SeriesGrouping.isStable(it) }) return items
+    val stable = items.filter(SeriesGrouping::isStable)
+    return stable.takeIf { it.isNotEmpty() }
 }

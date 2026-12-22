@@ -24,6 +24,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.NovelCategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
+import eu.kanade.tachiyomi.ui.library.SeriesGrouping
 import eu.kanade.tachiyomi.util.devicesync.DeviceSyncEngine
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
@@ -124,6 +125,16 @@ class BackupRestorer(
             restoreAmount += 1
         }
 
+        // Legacy custom-series prefs reference the source device's local entry ids. Resolve them
+        // from the backed-up entries before restoring preferences so they become stable source+url
+        // memberships instead of pointing at whatever local entry reuses that id.
+        val backupAnimeIdentitiesById = backup.backupAnime.mapNotNull { anime ->
+            anime.id?.let { SeriesGrouping.EntryIdentity(it, anime.source, anime.url) }
+        }.associateBy { it.id }
+        val backupMangaIdentitiesById = backup.backupManga.mapNotNull { manga ->
+            manga.id?.let { SeriesGrouping.EntryIdentity(it, manga.source, manga.url) }
+        }.associateBy { it.id }
+
         coroutineScope {
             if (options.categories) {
                 val categoriesJob = restoreCategories(
@@ -140,6 +151,8 @@ class BackupRestorer(
                     backup.backupPreferences,
                     backup.backupCategories.takeIf { options.categories },
                     backup.backupAnimeCategories.takeIf { options.categories },
+                    backupAnimeIdentitiesById,
+                    backupMangaIdentitiesById,
                 )
             }
             if (options.sourceSettings) {
@@ -253,12 +266,16 @@ class BackupRestorer(
         preferences: List<BackupPreference>,
         categories: List<BackupCategory>?,
         animeCategories: List<BackupCategory>?,
+        backupAnimeIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
+        backupMangaIdentitiesById: Map<Long, SeriesGrouping.EntryIdentity>,
     ) = launch {
         ensureActive()
         preferenceRestorer.restoreApp(
             preferences,
             categories,
             animeCategories,
+            backupAnimeIdentitiesById,
+            backupMangaIdentitiesById,
         )
 
         restoreProgress += 1

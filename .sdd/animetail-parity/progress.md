@@ -252,6 +252,26 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.12 - Series personalizadas estables en copias/sync y plegadas al buscar
+
+- Series personalizadas: las pertenencias se guardaban como `<idLocal>:<serie>`, por lo que al
+  restaurar una copia o sincronizar con otro dispositivo el mismo id numerico podia pertenecer a
+  otro anime/manga/novela. Ahora se guardan con la identidad estable `(source, url)` (`v2:`);
+  los datos antiguos con id local se migran una vez contra la biblioteca actual y se siguen
+  resolviendo mientras tanto.
+- Copias de seguridad: al exportar se normalizan los grupos a la identidad estable; al restaurar
+  una copia antigua se traducen los ids usando los ids de las entradas del propio backup (anime y
+  manga; los grupos de manga sin id en copias muy antiguas se descartan en vez de asignarse mal).
+  Tambien se incluye el id local en `BackupManga` para copias nuevas.
+- Sync entre dispositivos: los conjuntos de grupos usan la identidad estable; un evento remoto
+  antiguo con ids locales se ignora (o se queda solo con sus entradas estables) para no pisar los
+  grupos correctos.
+- Busqueda en biblioteca: anime, manga y novelas mantienen plegadas las carpetas de serie cuando
+  la busqueda coincide con un miembro o con el nombre de la carpeta, y `matches` tambien busca por
+  nombre de serie. Tests: `SeriesGroupingTest`, `LibraryFolderSearchTest`,
+  `DeviceSyncSettingsTest` y casos nuevos en `PreferenceRestorerTest`.
+- App 0.4.12 / 197.
+
 ## 0.4.11 - Conservar el cambio mas reciente entre dispositivos y formato de subtitulos
 
 - Sync de conflictos: el aplicador comparaba cada evento remoto solo contra el ultimo evento

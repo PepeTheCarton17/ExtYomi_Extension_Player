@@ -499,7 +499,7 @@ data object NovelLibraryTab : Tab {
             is MangaLibraryScreenModel.Dialog.GroupIntoSeries -> {
                 SeriesGroupDialog(
                     onDismissRequest = onDismissRequest,
-                    onConfirm = { name -> screenModel.groupIntoSeries(name, dialog.ids) },
+                    onConfirm = { name -> screenModel.groupIntoSeries(name, dialog.entries) },
                     existingSeries = dialog.existingNames,
                 )
             }

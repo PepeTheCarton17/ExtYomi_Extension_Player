@@ -54,4 +54,5 @@ val migrations: List<Migration>
         NormalizeExtensionReposMigration(),
         SeparateNovelReposMigration(),
         RemoveMullvadDohMigration(),
+        MigrateSeriesGroupingMigration(),
     )

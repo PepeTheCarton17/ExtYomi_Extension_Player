@@ -35,6 +35,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.library.LibraryGroupMode
 import eu.kanade.tachiyomi.ui.library.SeriesGrouping
+import eu.kanade.tachiyomi.ui.library.foldSearchResultsIntoFolders
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import eu.kanade.tachiyomi.util.system.LocaleHelper
@@ -192,18 +193,29 @@ class MangaLibraryScreenModel(
                     .groupBy { it.seriesName!! }
                     .mapValues { (_, members) -> members.distinctBy { it.libraryManga.manga.id } }
                 val display = if (searchQuery != null) {
-                    sorted.mapValues { (_, value) -> value.filter { it.matches(searchQuery) } }
+                    sorted.filterSearchIntoFolders(searchQuery, folderMembers)
                 } else {
                     sorted.foldIntoFolders(folderMembers)
                 }
                 display to folderMembers
             }
                 .collectLatest { (display, folderMembers) ->
+                    val seriesIds = buildSet {
+                        display.values.forEach { items ->
+                            items.forEach { item ->
+                                if (item.seriesName != null) add(item.libraryManga.id)
+                            }
+                        }
+                        folderMembers.values.forEach { members ->
+                            members.forEach { add(it.libraryManga.id) }
+                        }
+                    }
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
                             library = display,
                             folderMembers = folderMembers,
+                            seriesIds = seriesIds,
                         )
                     }
                 }
@@ -253,10 +265,6 @@ class MangaLibraryScreenModel(
 
         pinnedIdsPref().changes()
             .onEach { pinned -> mutableState.update { it.copy(pinnedIds = pinned) } }
-            .launchIn(screenModelScope)
-
-        seriesGroupingsPref().changes()
-            .onEach { set -> mutableState.update { it.copy(seriesIds = SeriesGrouping.decode(set).keys) } }
             .launchIn(screenModelScope)
 
         // Keep the sorted set of all tags/genres in the library up to date for the tag-filter chips.
@@ -484,6 +492,24 @@ class MangaLibraryScreenModel(
         result
     }
 
+    /**
+     * Search-aware folder folding: a real custom series matches when the query matches its name or
+     * any of its members, and stays folded as one folder cell instead of showing loose members.
+     */
+    private fun MangaLibraryMap.filterSearchIntoFolders(
+        query: String,
+        folderMembers: Map<String, List<MangaLibraryItem>>,
+    ): MangaLibraryMap = mapValues { (_, items) ->
+        foldSearchResultsIntoFolders(
+            items = items,
+            query = query,
+            folderMembers = folderMembers,
+            seriesName = { it.seriesName },
+            matches = { item, constraint -> item.matches(constraint) },
+            createFolder = { name, members -> createFolderCell(name, members) },
+        )
+    }
+
     private fun createFolderCell(name: String, members: List<MangaLibraryItem>): MangaLibraryItem {
         return MangaLibraryItem(libraryManga = members.first().libraryManga).apply {
             isFolder = true
@@ -557,29 +583,32 @@ class MangaLibraryScreenModel(
             pinnedIdsPref().changes(),
             seriesGroupingsPref().changes(),
         ) { libraryMangaList, prefs, _, pinnedIds, seriesSet ->
-            val seriesById = SeriesGrouping.decode(seriesSet)
-            libraryMangaList
+            val visibleEntries = libraryMangaList
                 .filter { standaloneSourceId < 0 || it.manga.source == standaloneSourceId }
-                .map { libraryManga ->
-                    // Display mode based on user preference: take it from global library setting or category
-                    MangaLibraryItem(
-                        libraryManga,
-                        downloadCount = if (prefs.downloadBadge) {
-                            downloadManager.getDownloadCount(libraryManga.manga).toLong()
-                        } else {
-                            0
-                        },
-                        unreadCount = if (prefs.unreadBadge) libraryManga.unreadCount else 0,
-                        isLocal = if (prefs.localBadge) libraryManga.manga.isLocal() else false,
-                        sourceLanguage = if (prefs.languageBadge) {
-                            sourceManager.getOrStub(libraryManga.manga.source).lang
-                        } else {
-                            ""
-                        },
-                        isPinned = libraryManga.id.toString() in pinnedIds,
-                        seriesName = seriesById[libraryManga.id],
-                    )
-                }
+            val identities = visibleEntries.map {
+                SeriesGrouping.EntryIdentity(it.id, it.manga.source, it.manga.url)
+            }
+            val seriesById = SeriesGrouping.resolve(seriesSet, identities)
+            visibleEntries.map { libraryManga ->
+                // Display mode based on user preference: take it from global library setting or category
+                MangaLibraryItem(
+                    libraryManga,
+                    downloadCount = if (prefs.downloadBadge) {
+                        downloadManager.getDownloadCount(libraryManga.manga).toLong()
+                    } else {
+                        0
+                    },
+                    unreadCount = if (prefs.unreadBadge) libraryManga.unreadCount else 0,
+                    isLocal = if (prefs.localBadge) libraryManga.manga.isLocal() else false,
+                    sourceLanguage = if (prefs.languageBadge) {
+                        sourceManager.getOrStub(libraryManga.manga.source).lang
+                    } else {
+                        ""
+                    },
+                    isPinned = libraryManga.id.toString() in pinnedIds,
+                    seriesName = seriesById[libraryManga.id],
+                )
+            }
         }
 
         return combine(
@@ -834,19 +863,21 @@ class MangaLibraryScreenModel(
      * Opens the dialog to group the current selection into a named custom series.
      */
     fun openGroupIntoSeriesDialog() {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.manga.source, it.manga.url)
+        }
+        if (entries.isEmpty()) return
         val existing = SeriesGrouping.seriesNames(seriesGroupingsPref().get())
-        mutableState.update { it.copy(dialog = Dialog.GroupIntoSeries(ids, existing.toImmutableList())) }
+        mutableState.update { it.copy(dialog = Dialog.GroupIntoSeries(entries, existing.toImmutableList())) }
     }
 
     /**
-     * Assigns [ids] to the custom series [name] (creating it or adding to it).
+     * Assigns [entries] to the custom series [name] (creating it or adding to it).
      */
-    fun groupIntoSeries(name: String, ids: List<Long>) {
-        if (name.isBlank() || ids.isEmpty()) return
+    fun groupIntoSeries(name: String, entries: List<SeriesGrouping.EntryIdentity>) {
+        if (name.isBlank() || entries.isEmpty()) return
         val pref = seriesGroupingsPref()
-        pref.set(SeriesGrouping.assign(pref.get(), ids, name.trim()))
+        pref.set(SeriesGrouping.assign(pref.get(), entries, name.trim()))
         clearSelection()
     }
 
@@ -898,9 +929,10 @@ class MangaLibraryScreenModel(
         val trimmed = newName.trim()
         if (trimmed.isBlank() || trimmed == oldName) return
         val pref = seriesGroupingsPref()
-        val ids = SeriesGrouping.decode(pref.get()).filterValues { it == oldName }.keys.toList()
-        if (ids.isEmpty()) return
-        pref.set(SeriesGrouping.assign(pref.get(), ids, trimmed))
+        val raw = pref.get()
+        val updated = SeriesGrouping.rename(raw, oldName, trimmed)
+        if (updated == raw) return
+        pref.set(updated)
         seriesCoverCache.renameSeries(isAnime = false, oldName = oldName, newName = trimmed, isNovel = novelOnly)
         mutableState.update { if (it.openFolder == oldName) it.copy(openFolder = trimmed) else it }
     }
@@ -908,8 +940,9 @@ class MangaLibraryScreenModel(
     /** Disbands the folder [name], ungrouping all its members and dropping its cover. */
     fun disbandFolder(name: String) {
         val pref = seriesGroupingsPref()
-        val ids = SeriesGrouping.decode(pref.get()).filterValues { it == name }.keys.toList()
-        if (ids.isNotEmpty()) pref.set(SeriesGrouping.remove(pref.get(), ids))
+        val raw = pref.get()
+        val updated = SeriesGrouping.removeSeries(raw, name)
+        if (updated != raw) pref.set(updated)
         seriesCoverCache.deleteCover(isAnime = false, name = name, isNovel = novelOnly)
         mutableState.update { if (it.openFolder == name) it.copy(openFolder = null) else it }
     }
@@ -918,15 +951,14 @@ class MangaLibraryScreenModel(
      * Removes the current selection from any custom series.
      */
     fun ungroupSelection() {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.manga.source, it.manga.url)
+        }
+        if (entries.isEmpty()) return
         val pref = seriesGroupingsPref()
-        val decoded = SeriesGrouping.decode(pref.get())
         // A collapsed series head only selects itself (its members are hidden), yet ungrouping should
         // disband the WHOLE group. So remove every entry that shares a series with any selection.
-        val seriesOfSelection = ids.mapNotNull { decoded[it] }.toSet()
-        val idsToRemove = decoded.filterValues { it in seriesOfSelection }.keys + ids
-        pref.set(SeriesGrouping.remove(pref.get(), idsToRemove.toList()))
+        pref.set(SeriesGrouping.ungroup(pref.get(), entries))
         clearSelection()
     }
 
@@ -935,11 +967,13 @@ class MangaLibraryScreenModel(
      * or spans more than one series. Used to gate the "set group cover" action.
      */
     fun selectedSingleSeriesName(): String? {
-        val ids = state.value.selection.map { it.id }
-        if (ids.isEmpty()) return null
-        val decoded = SeriesGrouping.decode(seriesGroupingsPref().get())
+        val entries = state.value.selection.map {
+            SeriesGrouping.EntryIdentity(it.id, it.manga.source, it.manga.url)
+        }
+        if (entries.isEmpty()) return null
+        val decoded = SeriesGrouping.resolve(seriesGroupingsPref().get(), entries)
         // singleOrNull() yields the shared name only when every id maps to the same non-null series.
-        return ids.map { decoded[it] }.toSet().singleOrNull()
+        return entries.map { decoded[it.id] }.toSet().singleOrNull()
     }
 
     /** Whether the current selection's series already has a custom cover. */
@@ -1212,7 +1246,7 @@ class MangaLibraryScreenModel(
         ) : Dialog
         data class DeleteManga(val manga: List<Manga>) : Dialog
         data class GroupIntoSeries(
-            val ids: List<Long>,
+            val entries: List<SeriesGrouping.EntryIdentity>,
             val existingNames: ImmutableList<String>,
         ) : Dialog
         data class FolderActions(val name: String, val hasCover: Boolean) : Dialog

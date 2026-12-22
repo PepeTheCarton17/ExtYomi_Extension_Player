@@ -1418,6 +1418,8 @@
     <string name="changelog_0_4_8_1">Downloads: fixed a crash when switching between the Anime, Manga and Novel tabs while a downloaded title was featured in the top carousel.</string>
     <string name="changelog_0_4_11_1">Device sync: when two devices change at almost the same time, the more recent change is kept instead of being lost or bouncing back and forth; deleting history and unmarking seen still sync correctly.</string>
     <string name="changelog_0_4_11_2">Subtitles: downloaded subtitles now use the correct file format and render normally instead of showing words run together.</string>
+    <string name="changelog_0_4_12_1">Custom series: groups now stay assigned to the correct anime, manga and novels after restoring a backup or syncing between devices instead of pointing at other entries.</string>
+    <string name="changelog_0_4_12_2">Library search: grouped titles now stay folded inside their series folder while searching, including searches by the folder name.</string>
     <string name="changelog_0_4_10_1">Device sync: unmarking episodes/chapters as seen or read, removing bookmarks/filler marks, resetting progress and deleting history now sync to the other device instead of being ignored or restored.</string>
     <string name="changelog_0_4_10_2">Device sync: local changes to library settings, reading/watching progress and chapter details are now detected and sent immediately instead of waiting for another change.</string>
     <string name="changelog_0_4_9_1">Downloads: the storage card now shows the real total and free space for both regular and SAF folders instead of “size unavailable”.</string>
