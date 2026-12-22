@@ -365,7 +365,8 @@ class PlayerActivity : BaseActivity() {
         // closing the activity silently.
         Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
             runOnUiThread {
-                toast(throwable.message)
+                // Exceptions like NullPointerException have no message; never show an empty toast.
+                toast(throwable.message?.takeIf { it.isNotBlank() } ?: throwable.javaClass.simpleName)
             }
             logcat(LogPriority.ERROR, throwable)
             finish()

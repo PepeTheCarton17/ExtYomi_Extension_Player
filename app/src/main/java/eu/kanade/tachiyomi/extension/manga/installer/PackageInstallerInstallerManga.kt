@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
-import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -28,9 +27,8 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
     private val packageActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val active = activeSession
-            val callbackSessionId = intent.data?.lastPathSegment?.toIntOrNull()
-                ?: intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1).takeIf { it >= 0 }
-            if (active == null || callbackSessionId != active.second) {
+            val callbackSessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+            if (active == null || (callbackSessionId >= 0 && callbackSessionId != active.second)) {
                 // A late callback from a cancelled/abandoned session must not complete the
                 // current one or advance the queue.
                 logcat(LogPriority.WARN) {
@@ -127,14 +125,11 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
                 val intentSender = PendingIntent.getBroadcast(
                     service,
                     sessionId,
-                    Intent(INSTALL_ACTION)
-                        .setPackage(service.packageName)
-                        .setData(Uri.parse("$SESSION_URI_PREFIX$sessionId")),
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    } else {
-                        PendingIntent.FLAG_UPDATE_CURRENT
-                    },
+                    // Keep the base Intent without a data URI: the dynamic BroadcastReceiver
+                    // filter only declares the action, and an Intent carrying data would not
+                    // match it (the system status callback would be silently dropped).
+                    Intent(INSTALL_ACTION).setPackage(service.packageName),
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
                 ).intentSender
                 session.commit(intentSender)
             }
@@ -185,4 +180,3 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
 }
 
 private const val INSTALL_ACTION = "PackageInstallerInstaller.INSTALL_ACTION"
-private const val SESSION_URI_PREFIX = "extyomi-install://session/"

@@ -77,10 +77,14 @@ fun BottomLeftPlayerControls(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            CurrentChapter(
-                chapter = currentChapter!!,
-                onClick = { onOpenSheet(Sheets.Chapters) },
-            )
+            // Keep the exit animation safe: AnimatedVisibility can recompose its content with
+            // currentChapter already null while fading out (e.g. switching episodes).
+            currentChapter?.let { chapter ->
+                CurrentChapter(
+                    chapter = chapter,
+                    onClick = { onOpenSheet(Sheets.Chapters) },
+                )
+            }
         }
     }
 }

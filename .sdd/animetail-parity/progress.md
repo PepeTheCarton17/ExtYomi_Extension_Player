@@ -252,6 +252,22 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.15 - Instalacion de extensiones y salto al siguiente episodio
+
+- Extensiones: el `PendingIntent` de `PackageInstaller` volvia a llevar un URI de datos en el
+  `Intent` base desde 0.4.14. El receptor dinamico solo declara la accion, y `IntentFilter` no
+  casa un Intent con datos si el filtro no declara esquema, asi que el sistema descartaba en
+  silencio los avisos `STATUS_PENDING_USER_ACTION`/`STATUS_SUCCESS`: no salia el dialogo del
+  instalador y la extension quedaba en «Instalando». Se quita el URI del Intent base y el filtro
+  de callbacks tardios usa `PackageInstaller.EXTRA_SESSION_ID` (presente en los avisos del
+  sistema). Mismo arreglo en anime y manga/novelas.
+- Reproductor: `BottomLeftPlayerControls` usaba `currentChapter!!` dentro del contenido de
+  `AnimatedVisibility`. Al cambiar de episodio, `currentChapter` pasa a null y la animacion de
+  salida recompone el contenido con null, lanzando `NullPointerException` y cerrando la actividad
+  al terminar o saltar de episodio. Ahora usa `currentChapter?.let` y el manejador de errores
+  inesperados muestra siempre un mensaje (nunca un toast vacio).
+- App 0.4.15 / 200.
+
 ## 0.4.14 - Cancelar y reintentar actualizaciones de extensiones sin quedarse atascado
 
 - Instalador de extensiones (anime, manga y novelas): cada descarga tiene ahora una sesion con
