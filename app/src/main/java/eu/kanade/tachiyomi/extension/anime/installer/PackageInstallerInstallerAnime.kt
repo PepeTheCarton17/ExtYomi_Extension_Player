@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -25,22 +26,39 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
 
     private val packageActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            val active = activeSession
+            val callbackSessionId = intent.data?.lastPathSegment?.toIntOrNull()
+                ?: intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1).takeIf { it >= 0 }
+            if (active == null || callbackSessionId != active.second) {
+                // A late callback from a cancelled/abandoned session must not complete the
+                // current one or advance the queue.
+                logcat(LogPriority.WARN) {
+                    "Ignoring stale extension install callback (session=$callbackSessionId, active=${active?.second})"
+                }
+                return
+            }
             when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     val userAction = intent.getParcelableExtraCompat<Intent>(Intent.EXTRA_INTENT)
                     if (userAction == null) {
                         logcat(LogPriority.ERROR) { "Fatal error for $intent" }
-                        continueQueue(InstallStep.Error)
+                        activeSession = null
+                        continueQueue(active.first.downloadId, InstallStep.Error)
                         return
                     }
                     userAction.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     service.startActivity(userAction)
                 }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                    continueQueue(InstallStep.Idle)
+                    activeSession = null
+                    continueQueue(active.first.downloadId, InstallStep.Idle)
                 }
-                PackageInstaller.STATUS_SUCCESS -> continueQueue(InstallStep.Installed)
+                PackageInstaller.STATUS_SUCCESS -> {
+                    activeSession = null
+                    continueQueue(active.first.downloadId, InstallStep.Installed)
+                }
                 else -> {
+                    activeSession = null
                     // A same-package update signed with a different certificate is rejected by the
                     // system with a signature-mismatch message. Surface a clear hint instead of a
                     // silent generic error (otherwise the update just keeps reappearing).
@@ -50,7 +68,7 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
                     } else {
                         logcat(LogPriority.ERROR) { "Extension install failed: $message" }
                     }
-                    continueQueue(InstallStep.Error)
+                    continueQueue(active.first.downloadId, InstallStep.Error)
                 }
             }
         }
@@ -79,10 +97,11 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
             )
             installParams.setSize(fileSize)
-            activeSession = entry to packageInstaller.createSession(installParams)
+            val sessionId = packageInstaller.createSession(installParams)
+            activeSession = entry to sessionId
 
             val inputStream = service.contentResolver.openInputStream(entry.uri) ?: throw IllegalStateException()
-            val session = packageInstaller.openSession(activeSession!!.second)
+            val session = packageInstaller.openSession(sessionId)
             val outputStream = session.openWrite(entry.downloadId.toString(), 0, fileSize)
             session.use {
                 arrayOf(inputStream, outputStream).use {
@@ -92,9 +111,15 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
 
                 val intentSender = PendingIntent.getBroadcast(
                     service,
-                    activeSession!!.second,
-                    Intent(INSTALL_ACTION).setPackage(service.packageName),
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
+                    sessionId,
+                    Intent(INSTALL_ACTION)
+                        .setPackage(service.packageName)
+                        .setData(Uri.parse("$SESSION_URI_PREFIX$sessionId")),
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    } else {
+                        PendingIntent.FLAG_UPDATE_CURRENT
+                    },
                 ).intentSender
                 session.commit(intentSender)
             }
@@ -103,16 +128,16 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
             activeSession?.let { (_, sessionId) ->
                 abandonSession(sessionId)
             }
-            continueQueue(InstallStep.Error)
+            activeSession = null
+            continueQueue(entry.downloadId, InstallStep.Error)
         }
     }
 
     override fun cancelEntry(entry: Entry): Boolean {
-        activeSession?.let { (activeEntry, sessionId) ->
-            if (activeEntry == entry) {
-                abandonSession(sessionId)
-                return false
-            }
+        val session = activeSession
+        if (session != null && session.first.downloadId == entry.downloadId) {
+            abandonSession(session.second)
+            activeSession = null
         }
         return true
     }
@@ -145,3 +170,4 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
 }
 
 private const val INSTALL_ACTION = "PackageInstallerInstaller.INSTALL_ACTION"
+private const val SESSION_URI_PREFIX = "extyomi-install://session/"

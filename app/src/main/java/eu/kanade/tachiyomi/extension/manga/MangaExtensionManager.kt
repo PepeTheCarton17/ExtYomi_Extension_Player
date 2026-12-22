@@ -303,8 +303,12 @@ class MangaExtensionManager(
         installer.updateInstallStep(downloadId, InstallStep.Installing)
     }
 
-    fun updateInstallStep(downloadId: Long, step: InstallStep) {
-        installer.updateInstallStep(downloadId, step)
+    fun updateInstallStep(downloadId: Long, step: InstallStep): Boolean {
+        return installer.updateInstallStep(downloadId, step)
+    }
+
+    fun isInstallActive(downloadId: Long): Boolean {
+        return installer.isActiveDownload(downloadId)
     }
 
     /**

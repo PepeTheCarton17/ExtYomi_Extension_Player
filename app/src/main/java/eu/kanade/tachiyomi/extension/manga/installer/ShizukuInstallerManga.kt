@@ -6,10 +6,13 @@ import android.os.Process
 import eu.kanade.tachiyomi.extension.InstallStep
 import eu.kanade.tachiyomi.util.system.getUriSize
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import rikka.shizuku.Shizuku
@@ -21,6 +24,8 @@ import java.io.InputStream
 class ShizukuInstallerManga(private val service: Service) : InstallerManga(service) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var activeJob: Job? = null
 
     private val shizukuDeadListener = Shizuku.OnBinderDeadListener {
         logcat { "Shizuku was killed prematurely" }
@@ -45,7 +50,7 @@ class ShizukuInstallerManga(private val service: Service) : InstallerManga(servi
 
     override fun processEntry(entry: Entry) {
         super.processEntry(entry)
-        scope.launch {
+        activeJob = scope.launch {
             var sessionId: String? = null
             try {
                 val size = service.getUriSize(entry.uri) ?: throw IllegalStateException()
@@ -56,36 +61,48 @@ class ShizukuInstallerManga(private val service: Service) : InstallerManga(servi
                     sessionId = SESSION_ID_REGEX.find(createResult.out)?.value
                         ?: throw RuntimeException("Failed to create install session")
 
+                    ensureActive()
                     val writeResult = exec("pm install-write -S $size $sessionId base -", it)
                     if (writeResult.resultCode != 0) {
                         throw RuntimeException("Failed to write APK to session $sessionId")
                     }
 
+                    ensureActive()
                     val commitResult = exec("pm install-commit $sessionId")
                     if (commitResult.resultCode != 0) {
                         throw RuntimeException("Failed to commit install session $sessionId")
                     }
-
-                    continueQueue(InstallStep.Installed)
+                    sessionId = null
+                    ensureActive()
+                    continueQueue(entry.downloadId, InstallStep.Installed)
                 }
+            } catch (e: CancellationException) {
+                if (sessionId != null) {
+                    exec("pm install-abandon $sessionId")
+                }
+                throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
                 if (sessionId != null) {
                     exec("pm install-abandon $sessionId")
                 }
-                continueQueue(InstallStep.Error)
+                continueQueue(entry.downloadId, InstallStep.Error)
             }
         }
     }
 
-    // Don't cancel if entry is already started installing
-    override fun cancelEntry(entry: Entry): Boolean = getActiveEntry() != entry
+    override fun cancelEntry(entry: Entry): Boolean {
+        if (getActiveEntry()?.downloadId == entry.downloadId) {
+            activeJob?.cancel()
+        }
+        return true
+    }
 
     override fun onDestroy() {
         Shizuku.removeBinderDeadListener(shizukuDeadListener)
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-        scope.cancel()
         super.onDestroy()
+        scope.cancel()
     }
 
     private fun exec(command: String, stdin: InputStream? = null): ShellResult {

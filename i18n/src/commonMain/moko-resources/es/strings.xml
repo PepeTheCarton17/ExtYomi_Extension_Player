@@ -1284,6 +1284,8 @@
     <string name="changelog_0_4_12_2">Búsqueda en la biblioteca: los títulos agrupados siguen plegados en su carpeta de serie al buscar, incluso por el nombre de la carpeta.</string>
     <string name="changelog_0_4_13_1">Reproducción por URL: los errores ahora se muestran de forma clara —«Se necesita actualizar la extensión» o «URL sin soporte»— en lugar de mensajes internos del extractor.</string>
     <string name="changelog_0_4_13_2">URL Module: ahora se instala y actualiza como una extensión de anime normal, sin icono propio en el lanzador ni pantalla de mantenimiento.</string>
+    <string name="changelog_0_4_14_1">Actualizaciones de extensiones: cancelar una descarga o instalación ahora la quita al instante, y reintentar o reinstalar funciona sin reiniciar la app.</string>
+    <string name="changelog_0_4_14_2">Actualizar todas: las extensiones se instalan de una en una y terminan correctamente aunque canceles alguna.</string>
     <string name="changelog_0_4_10_1">Sincronización entre dispositivos: quitar la marca de visto o leído, desmarcar favoritos/relleno, reiniciar el progreso y eliminar el historial ahora se sincroniza con el otro dispositivo en lugar de ignorarse o restaurarse.</string>
     <string name="changelog_0_4_10_2">Sincronización entre dispositivos: los cambios locales en los ajustes de la biblioteca, el progreso de lectura/visualización y los detalles de capítulos ahora se detectan y envían al instante en lugar de esperar a otro cambio.</string>
     <string name="changelog_0_4_9_1">Descargas: la tarjeta de almacenamiento ahora muestra el espacio total y libre reales tanto para carpetas normales como SAF en lugar de «tamaño no disponible».</string>

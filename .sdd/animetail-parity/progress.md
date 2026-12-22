@@ -252,6 +252,24 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.14 - Cancelar y reintentar actualizaciones de extensiones sin quedarse atascado
+
+- Instalador de extensiones (anime, manga y novelas): cada descarga tiene ahora una sesion con
+  id propio y todas las transiciones del estado se hacen bajo lock. Cancelar marca el flujo como
+  terminal (`Idle`) y el colector de la pantalla se limpia al instante; al reintentar o
+  reinstalar, la limpieza de la sesion antigua ya no puede borrar la nueva porque solo toca su
+  propio id. Los errores de descarga ya no pisan un estado cancelado.
+- Cola de instalacion: cancelar un id que aun se esta descargando ya no cancela por error la
+  instalacion activa de otra extension; se puede cancelar de verdad una entrada activa
+  (PackageInstaller abandona la sesion, Shizuku cancela el trabajo y la actividad legada termina
+  su entrada) y la cola avanza a la siguiente sin quedarse bloqueada. Las respuestas tardias de
+  una sesion abandonada se ignoran y el servicio marca las entradas pendientes como `Idle` si se
+  destruye.
+- "Actualizar todas": se instala de una en una y se ignoran paquetes ya no pendientes o en
+  curso; la pantalla usa un token por descarga para que un colector antiguo no borre el estado
+  nuevo. Mismo comportamiento en anime, manga y novelas.
+- App 0.4.14 / 199.
+
 ## 0.4.13 - Normalizacion de errores de reproduccion por URL y URL Module como extension normal
 
 - Errores de URL: el modulo devuelve codigos estables (`extension_update`, `unsupported_url`,

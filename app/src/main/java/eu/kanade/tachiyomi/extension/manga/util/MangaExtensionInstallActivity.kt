@@ -22,6 +22,7 @@ class MangaExtensionInstallActivity : Activity() {
     private var ignoreUntil = 0L
     private var ignoreResult = false
     private var hasIgnoredResult = false
+    private var resultReported = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,8 +42,11 @@ class MangaExtensionInstallActivity : Activity() {
             startActivityForResult(installIntent, INSTALL_REQUEST_CODE)
         } catch (error: Exception) {
             // Either install package can't be found (probably bots) or there's a security exception
-            // with the download manager. Nothing we can workaround.
+            // with the download manager. Nothing we can workaround, but the queue must not stay
+            // blocked forever waiting for a result that will never arrive.
             toast(error.message)
+            checkInstallationResult(RESULT_CANCELED)
+            finish()
         }
     }
 
@@ -66,7 +70,10 @@ class MangaExtensionInstallActivity : Activity() {
     }
 
     private fun checkInstallationResult(resultCode: Int) {
-        val downloadId = intent.extras!!.getLong(MangaExtensionInstaller.EXTRA_DOWNLOAD_ID)
+        if (resultReported) return
+        val downloadId = intent?.getLongExtra(MangaExtensionInstaller.EXTRA_DOWNLOAD_ID, -1L)
+            ?.takeIf { it >= 0 } ?: return
+        resultReported = true
         val extensionManager = Injekt.get<MangaExtensionManager>()
         val newStep = when (resultCode) {
             RESULT_OK -> InstallStep.Installed

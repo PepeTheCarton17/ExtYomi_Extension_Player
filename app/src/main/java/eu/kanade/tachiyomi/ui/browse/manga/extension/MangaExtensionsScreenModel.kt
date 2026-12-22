@@ -14,6 +14,8 @@ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,16 +26,17 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.domain.extensionrepo.manga.interactor.GetMangaExtensionRepo
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
 class MangaExtensionsScreenModel(
@@ -47,11 +50,13 @@ class MangaExtensionsScreenModel(
 ) : StateScreenModel<MangaExtensionsScreenModel.State>(State()) {
 
     private val context: Application = Injekt.get()
-    private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
+    private val downloadTokens = AtomicLong(0)
+    private val currentDownloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
+    private var updateAllJob: Job? = null
 
     init {
         val extensionMapper: (
-            Map<String, InstallStep>,
+            Map<String, DownloadProgress>,
             Map<String, String>,
         ) -> ((MangaExtension) -> MangaExtensionUiModel.Item) = { downloads, repos ->
             { extension ->
@@ -62,7 +67,7 @@ class MangaExtensionsScreenModel(
                 }
                 MangaExtensionUiModel.Item(
                     extension = extension,
-                    installStep = downloads[extension.pkgName] ?: InstallStep.Idle,
+                    installStep = downloads[extension.pkgName]?.step ?: InstallStep.Idle,
                     repoName = repoUrl?.let { repos[it] },
                 )
             }
@@ -180,12 +185,28 @@ class MangaExtensionsScreenModel(
     }
 
     fun updateAllExtensions() {
-        screenModelScope.launchIO {
-            state.value.items.values.flatten()
-                .map { it.extension }
-                .filterIsInstance<MangaExtension.Installed>()
-                .filter { it.hasUpdate }
-                .forEach(::updateExtension)
+        if (updateAllJob?.isActive == true) return
+        updateAllJob = screenModelScope.launchIO {
+            try {
+                val extensions = state.value.items.values.flatten()
+                    .map { it.extension }
+                    .filterIsInstance<MangaExtension.Installed>()
+                    .filter { it.hasUpdate }
+                    .distinctBy { it.pkgName }
+                for (extension in extensions) {
+                    if (currentDownloads.value[extension.pkgName]?.step?.isCompleted() == false) {
+                        continue
+                    }
+                    if (extensionManager.installedExtensionsWithUpdate().none { it.pkgName == extension.pkgName }) {
+                        continue
+                    }
+                    // Install one at a time: launching every update at once made the system prompts
+                    // and per-package state fight each other, and a stuck one blocked the rest.
+                    extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
+                }
+            } finally {
+                updateAllJob = null
+            }
         }
     }
 
@@ -203,30 +224,46 @@ class MangaExtensionsScreenModel(
 
     fun cancelInstallUpdateExtension(extension: MangaExtension) {
         extensionManager.cancelInstallUpdateExtension(extension)
-    }
-
-    private fun addDownloadState(extension: MangaExtension, installStep: InstallStep) {
-        currentDownloads.update { it + Pair(extension.pkgName, installStep) }
-    }
-
-    private fun removeDownloadState(extension: MangaExtension) {
+        // Clear the row immediately; the installer also emits a terminal step for the flow.
         currentDownloads.update { it - extension.pkgName }
     }
 
     private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: MangaExtension) {
+        val pkgName = extension.pkgName
+        val token = downloadTokens.incrementAndGet()
         var lastStep = InstallStep.Idle
-        this
-            .onEach { installStep ->
-                lastStep = installStep
-                addDownloadState(extension, installStep)
-            }
-            .onCompletion {
-                removeDownloadState(extension)
-                if (lastStep == InstallStep.Error) {
+        try {
+            this
+                .onEach { installStep ->
+                    lastStep = installStep
+                    addDownloadState(pkgName, token, installStep)
+                }
+                .collect()
+        } finally {
+            removeDownloadState(pkgName, token)
+            if (lastStep == InstallStep.Error) {
+                withContext(NonCancellable) {
                     withUIContext { context.toast(MR.strings.ext_install_failed) }
                 }
             }
-            .collect()
+        }
+    }
+
+    private fun addDownloadState(pkgName: String, token: Long, installStep: InstallStep) {
+        currentDownloads.update { downloads ->
+            val existing = downloads[pkgName]
+            if (existing != null && existing.token > token) {
+                downloads
+            } else {
+                downloads + (pkgName to DownloadProgress(token, installStep))
+            }
+        }
+    }
+
+    private fun removeDownloadState(pkgName: String, token: Long) {
+        currentDownloads.update { downloads ->
+            if (downloads[pkgName]?.token == token) downloads - pkgName else downloads
+        }
     }
 
     fun uninstallExtension(extension: MangaExtension) {
@@ -266,6 +303,8 @@ class MangaExtensionsScreenModel(
 }
 
 typealias ItemGroups = MutableMap<MangaExtensionUiModel.Header, List<MangaExtensionUiModel.Item>>
+
+private data class DownloadProgress(val token: Long, val step: InstallStep)
 
 object MangaExtensionUiModel {
     sealed interface Header {

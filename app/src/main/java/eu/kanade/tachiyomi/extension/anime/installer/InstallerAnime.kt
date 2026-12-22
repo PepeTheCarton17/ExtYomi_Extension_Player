@@ -21,6 +21,7 @@ abstract class InstallerAnime(private val service: Service) {
 
     private val extensionManager: AnimeExtensionManager by injectLazy()
 
+    private val lock = Any()
     private var waitingInstall = AtomicReference<Entry>(null)
     private val queue = Collections.synchronizedList(mutableListOf<Entry>())
 
@@ -38,9 +39,7 @@ abstract class InstallerAnime(private val service: Service) {
             val downloadId = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1).takeIf { it >= 0 } ?: return
             val step = intent.getStringExtra(EXTRA_INSTALL_STEP)
                 ?.let { runCatching { InstallStep.valueOf(it) }.getOrNull() } ?: return
-            if (waitingInstall.get()?.downloadId == downloadId) {
-                continueQueue(step)
-            }
+            continueQueue(downloadId, step)
         }
     }
 
@@ -58,9 +57,19 @@ abstract class InstallerAnime(private val service: Service) {
      * @param uri Uri of APK to install
      */
     fun addToQueue(downloadId: Long, uri: Uri) {
+        if (!extensionManager.isInstallActive(downloadId)) return
+        synchronized(lock) {
+            if (queue.any { it.downloadId == downloadId } ||
+                waitingInstall.get()?.downloadId == downloadId
+            ) {
+                return
+            }
+            queue.add(Entry(downloadId, uri))
+        }
         // Mark as queued; if it can be processed right away, [processEntry] flips it to Installing.
-        extensionManager.updateInstallStep(downloadId, InstallStep.Queued)
-        queue.add(Entry(downloadId, uri))
+        if (!extensionManager.updateInstallStep(downloadId, InstallStep.Queued)) {
+            synchronized(lock) { queue.removeAll { it.downloadId == downloadId } }
+        }
         checkQueue()
     }
 
@@ -77,8 +86,8 @@ abstract class InstallerAnime(private val service: Service) {
     }
 
     /**
-     * Called before queue continues. Override this to handle when the removed entry is
-     * currently being processed.
+     * Aborts an entry that is removed from the queue. Override this to cancel/abandon an active
+     * installation (e.g. a PackageInstaller session). Returning false keeps the entry in place.
      *
      * @return true if this entry can be removed from queue.
      */
@@ -90,15 +99,18 @@ abstract class InstallerAnime(private val service: Service) {
      * Tells the queue to continue processing the next entry and updates the install step
      * of the completed entry ([waitingInstall]) to [ExtensionManager].
      *
+     * @param downloadId Download ID as known by [ExtensionManager]
      * @param resultStep new install step for the processed entry.
      * @see waitingInstall
      */
-    fun continueQueue(resultStep: InstallStep) {
-        val completedEntry = waitingInstall.getAndSet(null)
-        if (completedEntry != null) {
-            extensionManager.updateInstallStep(completedEntry.downloadId, resultStep)
-            checkQueue()
+    fun continueQueue(downloadId: Long, resultStep: InstallStep) {
+        synchronized(lock) {
+            val completedEntry = waitingInstall.get() ?: return
+            if (completedEntry.downloadId != downloadId) return
+            waitingInstall.set(null)
+            extensionManager.updateInstallStep(downloadId, resultStep)
         }
+        checkQueue()
     }
 
     /**
@@ -111,14 +123,24 @@ abstract class InstallerAnime(private val service: Service) {
         if (!ready) {
             return
         }
-        if (queue.isEmpty()) {
-            service.stopSelf()
-            return
-        }
-        val nextEntry = queue.first()
-        if (waitingInstall.compareAndSet(null, nextEntry)) {
-            queue.removeAt(0)
-            processEntry(nextEntry)
+        synchronized(lock) {
+            if (waitingInstall.get() != null) {
+                return
+            }
+            while (true) {
+                val nextEntry = queue.removeFirstOrNull()
+                if (nextEntry == null) {
+                    service.stopSelf()
+                    return
+                }
+                // A download may have been cancelled before its queue broadcast was processed.
+                if (!extensionManager.isInstallActive(nextEntry.downloadId)) {
+                    continue
+                }
+                waitingInstall.set(nextEntry)
+                processEntry(nextEntry)
+                return
+            }
         }
     }
 
@@ -129,9 +151,18 @@ abstract class InstallerAnime(private val service: Service) {
     open fun onDestroy() {
         LocalBroadcastManager.getInstance(service).unregisterReceiver(cancelReceiver)
         LocalBroadcastManager.getInstance(service).unregisterReceiver(continueReceiver)
-        queue.forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Error) }
-        queue.clear()
-        waitingInstall.set(null)
+        val active: Entry?
+        val pending: List<Entry>
+        synchronized(lock) {
+            active = waitingInstall.getAndSet(null)
+            pending = queue.toList()
+            queue.clear()
+        }
+        active?.let { entry ->
+            cancelEntry(entry)
+            extensionManager.updateInstallStep(entry.downloadId, InstallStep.Idle)
+        }
+        pending.forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Idle) }
     }
 
     protected fun getActiveEntry(): Entry? = waitingInstall.get()
@@ -142,16 +173,27 @@ abstract class InstallerAnime(private val service: Service) {
      * @param downloadId Download ID as known by [ExtensionManager]
      */
     private fun cancelQueue(downloadId: Long) {
-        val waitingInstall = this.waitingInstall.get()
-        val toCancel = queue.find { it.downloadId == downloadId } ?: waitingInstall ?: return
-        if (cancelEntry(toCancel)) {
-            queue.remove(toCancel)
-            if (waitingInstall == toCancel) {
-                // Currently processing removed entry, continue queue
-                this.waitingInstall.set(null)
-                checkQueue()
+        var cancelled = false
+        synchronized(lock) {
+            val queued = queue.firstOrNull { it.downloadId == downloadId }
+            if (queued != null) {
+                if (cancelEntry(queued)) {
+                    queue.remove(queued)
+                    cancelled = true
+                }
+            } else {
+                val active = waitingInstall.get()
+                if (active != null && active.downloadId == downloadId) {
+                    if (cancelEntry(active)) {
+                        waitingInstall.set(null)
+                        cancelled = true
+                    }
+                }
             }
+        }
+        if (cancelled) {
             extensionManager.updateInstallStep(downloadId, InstallStep.Idle)
+            checkQueue()
         }
     }
 

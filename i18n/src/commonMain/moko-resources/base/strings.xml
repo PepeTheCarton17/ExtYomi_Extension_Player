@@ -1422,6 +1422,8 @@
     <string name="changelog_0_4_12_2">Library search: grouped titles now stay folded inside their series folder while searching, including searches by the folder name.</string>
     <string name="changelog_0_4_13_1">URL playback: errors are shown clearly now — either “The resolution extension needs to be updated” or “This URL is not supported” — instead of internal extractor messages.</string>
     <string name="changelog_0_4_13_2">URL Module: it now installs and updates as a normal anime extension, without its own launcher icon or maintenance screen.</string>
+    <string name="changelog_0_4_14_1">Extension updates: cancelling a download or installation now clears it right away, and retrying or reinstalling works without restarting the app.</string>
+    <string name="changelog_0_4_14_2">Update all: extensions now install one at a time and finish settling correctly, even if you cancel one of them.</string>
     <string name="changelog_0_4_10_1">Device sync: unmarking episodes/chapters as seen or read, removing bookmarks/filler marks, resetting progress and deleting history now sync to the other device instead of being ignored or restored.</string>
     <string name="changelog_0_4_10_2">Device sync: local changes to library settings, reading/watching progress and chapter details are now detected and sent immediately instead of waiting for another change.</string>
     <string name="changelog_0_4_9_1">Downloads: the storage card now shows the real total and free space for both regular and SAF folders instead of “size unavailable”.</string>

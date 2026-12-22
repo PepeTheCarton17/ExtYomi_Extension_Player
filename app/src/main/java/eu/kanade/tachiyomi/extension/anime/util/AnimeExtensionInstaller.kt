@@ -17,7 +17,9 @@ import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.hasMiuiPackageInstaller
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -48,9 +50,18 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class AnimeExtensionInstaller(private val context: Context) {
 
+    private data class StartedSession(
+        val previousId: Long?,
+        val id: Long,
+        val stateFlow: MutableStateFlow<InstallStep>,
+        val job: Job,
+    )
+
     private val network: NetworkHelper by injectLazy()
 
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val lock = Any()
 
     /**
      * The currently requested downloads, with the package name (unique id) as key, and a synthetic
@@ -76,62 +87,96 @@ internal class AnimeExtensionInstaller(private val context: Context) {
     fun downloadAndInstall(url: String, extension: AnimeExtension): Flow<InstallStep> {
         val pkgName = extension.pkgName
 
-        if (activeDownloads[pkgName] != null) {
-            deleteDownload(pkgName)
-        }
+        val session = synchronized(lock) {
+            val previousId = activeDownloads.remove(pkgName)
+            if (previousId != null) {
+                downloadJobs.remove(previousId)?.cancel()
+                downloadsStateFlows.remove(previousId)?.let { oldFlow ->
+                    if (!oldFlow.value.isCompleted()) {
+                        oldFlow.value = InstallStep.Idle
+                    }
+                }
+                apkFileFor(pkgName, previousId).delete()
+            }
 
-        val id = idCounter.getAndIncrement()
-        activeDownloads[pkgName] = id
-        val stateFlow = MutableStateFlow(InstallStep.Pending)
-        downloadsStateFlows[id] = stateFlow
-
-        downloadJobs[id] = downloadScope.launch {
-            try {
-                stateFlow.value = InstallStep.Downloading
-                // pkgName can be a synthetic UI key (e.g. includes repo URL/lang) when installing
-                // from the browse list; apkFile sanitizes it so the temp file name is always safe.
-                val apkFile = apkFileFor(pkgName, id)
+            val id = idCounter.getAndIncrement()
+            val stateFlow = MutableStateFlow(InstallStep.Pending)
+            val job = downloadScope.launch(start = CoroutineStart.LAZY) {
+                var apkFile: File? = null
                 try {
-                    // Bypass the HTTP cache: a stale/partial cached response must never be reused
-                    // when retrying an extension update.
-                    val request = GET(url).newBuilder()
-                        .cacheControl(CacheControl.FORCE_NETWORK)
-                        .build()
-                    network.client.newCall(request).awaitSuccess().use { response ->
-                        response.body!!.byteStream().use { input ->
-                            apkFile.outputStream().use { output -> input.copyTo(output) }
+                    if (!updateInstallStep(id, InstallStep.Downloading)) return@launch
+                    // pkgName can be a synthetic UI key (e.g. includes repo URL/lang) when installing
+                    // from the browse list; apkFile sanitizes it so the temp file name is always safe.
+                    val file = apkFileFor(pkgName, id)
+                    apkFile = file
+                    try {
+                        // Bypass the HTTP cache: a stale/partial cached response must never be reused
+                        // when retrying an extension update.
+                        val request = GET(url).newBuilder()
+                            .cacheControl(CacheControl.FORCE_NETWORK)
+                            .build()
+                        network.client.newCall(request).awaitSuccess().use { response ->
+                            response.body!!.byteStream().use { input ->
+                                file.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        val downloadedPackage = context.packageManager
+                            .getPackageArchiveInfo(file.absolutePath, 0)
+                            ?.packageName
+                        if (downloadedPackage != pkgName) {
+                            throw IllegalStateException(
+                                "Downloaded APK package '$downloadedPackage' does not match $pkgName",
+                            )
+                        }
+                    } catch (e: Throwable) {
+                        file.delete()
+                        apkFile = null
+                        throw e
+                    }
+                    if (!isActiveDownload(id)) {
+                        file.delete()
+                        apkFile = null
+                        return@launch
+                    }
+                    val uri = file.getUriCompat(context)
+                    withUIContext {
+                        if (isActiveDownload(id)) {
+                            installApk(id, uri, pkgName)
+                        } else {
+                            file.delete()
                         }
                     }
-                    val downloadedPackage = context.packageManager
-                        .getPackageArchiveInfo(apkFile.absolutePath, 0)
-                        ?.packageName
-                    if (downloadedPackage != pkgName) {
-                        throw IllegalStateException(
-                            "Downloaded APK package '$downloadedPackage' does not match $pkgName",
-                        )
-                    }
-                } catch (e: Throwable) {
-                    apkFile.delete()
+                } catch (e: CancellationException) {
+                    apkFile?.delete()
                     throw e
+                } catch (e: Throwable) {
+                    apkFile?.delete()
+                    if (isActiveDownload(id)) {
+                        logcat(LogPriority.ERROR, e) { "Failed to download extension APK from $url" }
+                        updateInstallStep(id, InstallStep.Error)
+                    }
                 }
-                withUIContext { installApk(id, apkFile.getUriCompat(context), pkgName) }
-            } catch (e: Throwable) {
-                logcat(LogPriority.ERROR, e) { "Failed to download extension APK from $url" }
-                stateFlow.value = InstallStep.Error
             }
+
+            activeDownloads[pkgName] = id
+            downloadsStateFlows[id] = stateFlow
+            downloadJobs[id] = job
+            StartedSession(previousId, id, stateFlow, job)
         }
 
-        return stateFlow.transformWhile {
-            emit(it)
-            // Stop when the application is installed or errors
-            !it.isCompleted()
-        }.onCompletion {
-            // Always notify on main thread
-            withUIContext {
-                // Always remove the download when unsubscribed
-                deleteDownload(pkgName)
+        // The replaced session may already be queued/installing; make sure it doesn't block.
+        session.previousId?.let { InstallerAnime.cancelInstallQueue(context, it) }
+        session.job.start()
+
+        return session.stateFlow
+            .transformWhile {
+                emit(it)
+                // Stop when the application is installed, cancelled or errors
+                !it.isCompleted()
             }
-        }
+            .onCompletion {
+                cleanupDownload(pkgName, session.id)
+            }
     }
 
     /**
@@ -197,10 +242,17 @@ internal class AnimeExtensionInstaller(private val context: Context) {
      * Cancels extension install and removes the download.
      */
     fun cancelInstall(pkgName: String) {
-        val downloadId = activeDownloads.remove(pkgName) ?: return
-        downloadJobs.remove(downloadId)?.cancel()
-        downloadsStateFlows.remove(downloadId)
-        apkFileFor(pkgName, downloadId).delete()
+        val downloadId = synchronized(lock) {
+            val id = activeDownloads.remove(pkgName) ?: return
+            downloadJobs.remove(id)?.cancel()
+            downloadsStateFlows.remove(id)?.let { flow ->
+                if (!flow.value.isCompleted()) {
+                    flow.value = InstallStep.Idle
+                }
+            }
+            apkFileFor(pkgName, id).delete()
+            id
+        }
         InstallerAnime.cancelInstallQueue(context, downloadId)
     }
 
@@ -226,21 +278,47 @@ internal class AnimeExtensionInstaller(private val context: Context) {
      *
      * @param downloadId The id of the download.
      * @param step New install step.
+     * @return true if the download is still active and the step was applied.
      */
-    fun updateInstallStep(downloadId: Long, step: InstallStep) {
-        downloadsStateFlows[downloadId]?.let { it.value = step }
+    fun updateInstallStep(downloadId: Long, step: InstallStep): Boolean = synchronized(lock) {
+        val flow = downloadsStateFlows[downloadId] ?: return false
+        if (flow.value.isCompleted()) return false
+        flow.value = step
+        true
     }
 
     /**
-     * Deletes the download for the given package name.
-     *
-     * @param pkgName The package name of the download to delete.
+     * Whether the given download is still tracked and has not reached a terminal step.
      */
-    private fun deleteDownload(pkgName: String) {
-        val downloadId = activeDownloads.remove(pkgName) ?: return
-        downloadJobs.remove(downloadId)?.cancel()
-        downloadsStateFlows.remove(downloadId)
-        apkFileFor(pkgName, downloadId).delete()
+    fun isActiveDownload(downloadId: Long): Boolean = synchronized(lock) {
+        val flow = downloadsStateFlows[downloadId] ?: return false
+        activeDownloads.containsValue(downloadId) && !flow.value.isCompleted()
+    }
+
+    /**
+     * Cleans up a download when its flow ends, either because it reached a terminal step or
+     * because the collector was cancelled. Only touches the session that owns [id] so an old
+     * collector can never delete a newer retry of the same package.
+     */
+    private fun cleanupDownload(pkgName: String, id: Long) {
+        var cancelQueue = false
+        synchronized(lock) {
+            val flow = downloadsStateFlows.remove(id)
+            val isCurrent = activeDownloads[pkgName] == id
+            val wasCompleted = flow?.value?.isCompleted() == true
+            if (isCurrent) {
+                activeDownloads.remove(pkgName)
+                downloadJobs.remove(id)?.cancel()
+                apkFileFor(pkgName, id).delete()
+            }
+            if (flow != null && !wasCompleted) {
+                flow.value = InstallStep.Idle
+                cancelQueue = true
+            }
+        }
+        if (cancelQueue) {
+            InstallerAnime.cancelInstallQueue(context, id)
+        }
     }
 
     private fun apkFileFor(pkgName: String, downloadId: Long): File {
