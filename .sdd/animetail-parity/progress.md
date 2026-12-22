@@ -252,6 +252,21 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   la carga del feed y del primer short corre en IO (el emulador recibe `LOGIN_REQUIRED` de
   YouTube por la IP del centro de datos, ajeno a la app).
 
+## 0.4.13 - Normalizacion de errores de reproduccion por URL y URL Module como extension normal
+
+- Errores de URL: el modulo devuelve codigos estables (`extension_update`, `unsupported_url`,
+  `error`) y mensajes cortos en lugar del texto crudo de yt-dlp; la app los traduce a
+  «Se necesita actualizar la extension», «URL sin soporte» o el error generico. Los mensajes
+  antiguos del extractor (version desactualizada, cookies, login, formato no disponible) se
+  clasifican igual en la app para no mostrar detalles internos.
+- URL Module: se elimina la pantalla propia y la actividad de lanzador; queda como una
+  extension de anime normal con solo el servicio enlazado. Ajustes abre Extensiones para
+  actualizarla. Se retira el puente legado YTDLnis y las menciones en docs/README.
+- Limpieza de textos: se quitan referencias de sitios en documentacion y changelog antiguo;
+  el README del modulo ya no lo presenta como app ni lista funciones ajenas a ExtYomi.
+- Version del modulo: 14.8.0 (1408000). Tests: `ResolverErrorTest`.
+- App 0.4.13 / 198.
+
 ## 0.4.12 - Series personalizadas estables en copias/sync y plegadas al buscar
 
 - Series personalizadas: las pertenencias se guardaban como `<idLocal>:<serie>`, por lo que al

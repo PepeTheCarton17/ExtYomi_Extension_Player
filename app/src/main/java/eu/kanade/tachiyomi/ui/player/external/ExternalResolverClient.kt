@@ -64,12 +64,10 @@ data class ResolvedMedia(
 data class ExternalDownloadResult(val ext: String?)
 
 class ResolverUnavailableException :
-    IllegalStateException("La extensión de resolución no está instalada")
+    IllegalStateException("La extensión de resolución no está instalada o necesita actualizarse")
 
 class ResolverTimeoutException :
     IllegalStateException("La extensión tardó demasiado en resolver el enlace")
-
-class ResolverProtocolException(message: String) : IllegalStateException(message)
 
 /**
  * Client for the optional GPL-3.0 `ExtYomi Resolver` extension. ExtYomi never runs yt-dlp itself:
@@ -84,7 +82,6 @@ object ExternalResolverClient {
     private const val OLD_REPO_URL =
         "https://raw.githubusercontent.com/PepeTheCarton17/ExtYomi_Extension_Player-Preview/" +
             "main/resolver-repo"
-    private const val ACTIVITY = "$PACKAGE.ResolverActivity"
     private const val ACTION = "$PACKAGE.RESOLVE"
 
     private const val MSG_RESOLVE = 1
@@ -162,15 +159,6 @@ object ExternalResolverClient {
             }
         }
     }
-
-    /** Opens the extension's small maintenance screen (yt-dlp version, update, uninstall). */
-    fun openModule(context: Context): Boolean = runCatching {
-        context.startActivity(
-            Intent().setClassName(PACKAGE, ACTIVITY)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        true
-    }.getOrDefault(false)
 
     private suspend fun bindAndDownload(
         context: Context,
@@ -308,7 +296,7 @@ object ExternalResolverClient {
                         replyTo = reply
                     }
                     runCatching { messenger.send(request) }
-                        .onFailure { finish(Result.failure(it)) }
+                        .onFailure { finish(Result.failure(ResolverUnavailableException())) }
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
@@ -348,8 +336,11 @@ object ExternalResolverClient {
         return runCatching {
             val json = JSONObject(raw)
             if (json.optString("status") != "ok") {
+                val message = json.optString("message")
+                val code = json.optString("code").takeIf { it.isNotBlank() }
                 throw ResolverProtocolException(
-                    json.optString("message").ifBlank { "No se pudo resolver el enlace" },
+                    message = message.ifBlank { "No se pudo resolver el enlace" },
+                    kind = classifyResolverError(code, message),
                 )
             }
             val qualities = parseQualities(json)
@@ -366,7 +357,10 @@ object ExternalResolverClient {
             val items = parseVideoItems(json.optJSONArray("items"))
             val videos = parseVideoItems(json.optJSONArray("videos"))
             if (mediaUrl == null && images.isEmpty() && items.isEmpty() && videos.isEmpty()) {
-                throw ResolverProtocolException("El módulo no devolvió una URL reproducible")
+                throw ResolverProtocolException(
+                    message = "El módulo no devolvió una URL reproducible",
+                    kind = ResolverErrorKind.UNSUPPORTED_URL,
+                )
             }
             val headers = parseHeaderMap(json.optJSONObject("headers"))
             val audio = parseAudioTracks(json.optJSONArray("audio"))

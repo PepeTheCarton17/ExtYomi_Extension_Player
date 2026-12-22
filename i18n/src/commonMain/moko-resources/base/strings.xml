@@ -930,7 +930,7 @@
     <string name="changelog_0_4_0_1">Advanced settings: new custom DNS over HTTPS option lets you use your own server.</string>
     <string name="changelog_0_3_100_1">Repositories: current extension repositories can be added and updated again.</string>
     <string name="changelog_0_3_100_2">Repositories: when a repository cannot be reached, a clearer message is shown instead of saying the URL is invalid.</string>
-    <string name="changelog_0_3_100_3">External links: video downloads from Twitter work again, including posts marked as sensitive.</string>
+    <string name="changelog_0_3_100_3">External links: video downloads from supported pages work again, including posts marked as sensitive.</string>
     <string name="changelog_0_3_100_4">Advanced settings: removed a DNS provider that no longer works.</string>
     <string name="changelog_0_3_99_1">Carousel: fixed the occasional “No chapters available” screen, stuck swiping and the Retry button that did nothing.</string>
     <string name="changelog_0_3_99_2">Carousel: favorites now stay only in the profile instead of the normal library; long-press an entry in the profile to pick categories and save it to your library.</string>
@@ -982,7 +982,7 @@
     <string name="changelog_0_3_78_2">Library: selecting one or more items with list mode enabled shows the available actions as a vertical list without the More button.</string>
     <string name="changelog_0_3_78_3">Settings > Explore: the novel repository counter now includes all supported formats.</string>
     <string name="changelog_0_3_78_4">Repositories: copying or restoring a backup keeps the original repository address and format, and duplicates are repaired.</string>
-    <string name="changelog_0_3_78_5">Novel and X links: improved opening of posts with several videos, images and video, or age-restricted content. If a post has images and video, you can choose what to open.</string>
+    <string name="changelog_0_3_78_5">Novel and external links: improved opening of posts with several videos, images and video, or age-restricted content. If a post has images and video, you can choose what to open.</string>
     <string name="changelog_0_3_77_1">Fixed the black band at the top and bottom of the webtoon reader when zooming and auto-scrolling.</string>
 
     <!-- ACRA -->
@@ -1420,6 +1420,8 @@
     <string name="changelog_0_4_11_2">Subtitles: downloaded subtitles now use the correct file format and render normally instead of showing words run together.</string>
     <string name="changelog_0_4_12_1">Custom series: groups now stay assigned to the correct anime, manga and novels after restoring a backup or syncing between devices instead of pointing at other entries.</string>
     <string name="changelog_0_4_12_2">Library search: grouped titles now stay folded inside their series folder while searching, including searches by the folder name.</string>
+    <string name="changelog_0_4_13_1">URL playback: errors are shown clearly now — either “The resolution extension needs to be updated” or “This URL is not supported” — instead of internal extractor messages.</string>
+    <string name="changelog_0_4_13_2">URL Module: it now installs and updates as a normal anime extension, without its own launcher icon or maintenance screen.</string>
     <string name="changelog_0_4_10_1">Device sync: unmarking episodes/chapters as seen or read, removing bookmarks/filler marks, resetting progress and deleting history now sync to the other device instead of being ignored or restored.</string>
     <string name="changelog_0_4_10_2">Device sync: local changes to library settings, reading/watching progress and chapter details are now detected and sent immediately instead of waiting for another change.</string>
     <string name="changelog_0_4_9_1">Downloads: the storage card now shows the real total and free space for both regular and SAF folders instead of “size unavailable”.</string>

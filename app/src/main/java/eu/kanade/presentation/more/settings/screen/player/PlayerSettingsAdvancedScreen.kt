@@ -65,17 +65,12 @@ object PlayerSettingsAdvancedScreen : SearchableSettings {
                 title = stringResource(AYMR.strings.pref_external_resolver),
                 subtitle = resolverSubtitle,
                 onClick = {
-                    if (resolverVersion != null) {
-                        if (!ExternalResolverClient.openModule(context)) {
-                            MainNavigation.openAnimeExtensions.trySend(Unit)
-                            navigator.popUntilRoot()
-                        }
-                    } else {
-                        scope.launch {
+                    scope.launch {
+                        if (resolverVersion == null) {
                             runCatching { ExternalResolverClient.ensureExtensionRepo(context) }
-                            MainNavigation.openAnimeExtensions.trySend(Unit)
-                            navigator.popUntilRoot()
                         }
+                        MainNavigation.openAnimeExtensions.trySend(Unit)
+                        navigator.popUntilRoot()
                     }
                 },
             ),

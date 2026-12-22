@@ -535,7 +535,7 @@
     <string name="changelog_0_4_0_1">Ajustes avanzados: nueva opción de DNS sobre HTTPS personalizado para usar tu propio servidor.</string>
     <string name="changelog_0_3_100_1">Repositorios: los repositorios de extensiones actuales vuelven a poder añadirse y actualizarse.</string>
     <string name="changelog_0_3_100_2">Repositorios: cuando no se puede conectar con un repositorio se muestra un aviso más claro en lugar de indicar que la dirección no es correcta.</string>
-    <string name="changelog_0_3_100_3">Enlaces externos: las descargas de videos de Twitter vuelven a funcionar, también en publicaciones marcadas como sensibles.</string>
+    <string name="changelog_0_3_100_3">Enlaces externos: las descargas de videos de páginas compatibles vuelven a funcionar, también en publicaciones marcadas como sensibles.</string>
     <string name="changelog_0_3_100_4">Ajustes avanzados: se quitó un proveedor de DNS que ya no funciona.</string>
     <string name="changelog_0_3_99_1">Carrusel: corregido el “No hay capítulos disponibles” que aparecía a veces, el deslizamiento atascado y el botón Reintentar que no hacía nada.</string>
     <string name="changelog_0_3_99_2">Carrusel: los favoritos ya solo se guardan en el perfil y no en la biblioteca normal; mantén pulsada una entrada del perfil para elegir categorías y añadirla a tu biblioteca.</string>
@@ -587,7 +587,7 @@
     <string name="changelog_0_3_78_2">Biblioteca: al seleccionar uno o varios elementos con el modo lista activado, las acciones disponibles aparecen como una lista vertical sin el botón Más.</string>
     <string name="changelog_0_3_78_3">Ajustes > Explorar: el contador de repositorios de novelas ahora incluye todos los formatos compatibles.</string>
     <string name="changelog_0_3_78_4">Repositorios: al copiar o restaurar una copia se conservan la dirección y el formato originales del repositorio, y se reparan los duplicados.</string>
-    <string name="changelog_0_3_78_5">Enlaces de novela y X: mejoras al abrir publicaciones con varios videos, imágenes y video, o contenido con restricción de edad. Si hay imágenes y video, puedes elegir qué abrir.</string>
+    <string name="changelog_0_3_78_5">Enlaces de novela y externos: mejoras al abrir publicaciones con varios videos, imágenes y video, o contenido con restricción de edad. Si hay imágenes y video, puedes elegir qué abrir.</string>
     <string name="changelog_0_3_77_1">Corregida la banda negra en la parte superior e inferior del lector de webtoon al hacer zoom y desplazarse automáticamente.</string>
     <string name="download_insufficient_space">No se pudo descargar ningún capítulo, queda muy poco espacio</string>
     <string name="action_global_search_query">Buscar por «%1$s» en todas las fuentes</string>
@@ -1282,6 +1282,8 @@
     <string name="changelog_0_4_11_2">Subtítulos: los subtítulos descargados ahora usan el formato de archivo correcto y se muestran con normalidad en lugar de aparecer con las palabras juntas.</string>
     <string name="changelog_0_4_12_1">Series personalizadas: los grupos conservan el anime, manga o novela correctos al restaurar una copia o sincronizar entre dispositivos, en lugar de apuntar a otras entradas.</string>
     <string name="changelog_0_4_12_2">Búsqueda en la biblioteca: los títulos agrupados siguen plegados en su carpeta de serie al buscar, incluso por el nombre de la carpeta.</string>
+    <string name="changelog_0_4_13_1">Reproducción por URL: los errores ahora se muestran de forma clara —«Se necesita actualizar la extensión» o «URL sin soporte»— en lugar de mensajes internos del extractor.</string>
+    <string name="changelog_0_4_13_2">URL Module: ahora se instala y actualiza como una extensión de anime normal, sin icono propio en el lanzador ni pantalla de mantenimiento.</string>
     <string name="changelog_0_4_10_1">Sincronización entre dispositivos: quitar la marca de visto o leído, desmarcar favoritos/relleno, reiniciar el progreso y eliminar el historial ahora se sincroniza con el otro dispositivo en lugar de ignorarse o restaurarse.</string>
     <string name="changelog_0_4_10_2">Sincronización entre dispositivos: los cambios locales en los ajustes de la biblioteca, el progreso de lectura/visualización y los detalles de capítulos ahora se detectan y envían al instante en lugar de esperar a otro cambio.</string>
     <string name="changelog_0_4_9_1">Descargas: la tarjeta de almacenamiento ahora muestra el espacio total y libre reales tanto para carpetas normales como SAF en lugar de «tamaño no disponible».</string>

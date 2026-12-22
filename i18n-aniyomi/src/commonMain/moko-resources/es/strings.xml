@@ -60,6 +60,8 @@
     <string name="url_player_open">Abrir</string>
     <string name="url_player_invalid">La URL no es válida</string>
     <string name="url_player_unsupported">Este enlace necesita la extensión de resolución externa, que aún no está instalada</string>
+    <string name="url_player_extension_update">Se necesita actualizar la extensión</string>
+    <string name="url_player_url_unsupported">URL sin soporte</string>
     <string name="url_player_error">No se pudo abrir esta URL</string>
     <string name="url_player_paste">Pegar</string>
     <string name="url_player_module_install">Abrir Extensiones</string>
@@ -71,7 +73,7 @@
     <string name="external_share_open_images">Abrir imágenes</string>
     <string name="external_share_open_video">Reproducir vídeo</string>
     <string name="pref_external_resolver">Extensión de resolución externa</string>
-    <string name="pref_external_resolver_installed">Instalada: %s</string>
+    <string name="pref_external_resolver_installed">Instalada: %s. Toca para abrir Extensiones.</string>
     <string name="pref_external_resolver_missing">No instalada. Toca para abrir Extensiones.</string>
     <string name="pref_category_castserver">Servidor de cast</string>
     <string name="pref_cast_server_port">Puerto para el servidor de cast</string>

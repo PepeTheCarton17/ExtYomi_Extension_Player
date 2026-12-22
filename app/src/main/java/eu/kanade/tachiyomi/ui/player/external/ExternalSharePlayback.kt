@@ -123,11 +123,15 @@ object ExternalSharePlayback {
                     val resolved = ExternalResolverClient.resolve(context, sharedUrl)
                     val media = resolved.getOrNull()
                     if (media == null) {
-                        val message = resolved.exceptionOrNull()?.message
-                        throw ExternalShareException(
-                            message?.takeIf { it.isNotBlank() }
-                                ?: context.stringResource(AYMR.strings.url_player_error),
-                        )
+                        val message = when (resolverErrorKind(resolved.exceptionOrNull())) {
+                            ResolverErrorKind.EXTENSION_UPDATE ->
+                                context.stringResource(AYMR.strings.url_player_extension_update)
+                            ResolverErrorKind.UNSUPPORTED_URL ->
+                                context.stringResource(AYMR.strings.url_player_url_unsupported)
+                            ResolverErrorKind.GENERIC ->
+                                context.stringResource(AYMR.strings.url_player_error)
+                        }
+                        throw ExternalShareException(message)
                     }
                     if (media.isGallery) {
                         val gallery = ExternalImagePlayback.prepareGallery(

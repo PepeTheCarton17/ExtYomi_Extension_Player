@@ -34,8 +34,8 @@ import java.util.zip.GZIPInputStream
 /**
  * Bound service behind ExtYomi's generic URL resolver. yt-dlp handles video pages and gallery-dl
  * covers image/audio galleries; a redirect/OpenGraph fallback handles share links that those
- * extractors reject. Media extraction stays generic; X/Twitter links also get a yt-dlp
- * syndication-api retry and a public embed metadata fallback for age-restricted/mixed posts.
+ * extractors reject. Media extraction stays generic; hosts rejected by the default extractor
+ * retry with an alternative extractor mode and a public embed metadata fallback when needed.
  */
 class ResolverService : Service() {
 
@@ -52,7 +52,7 @@ class ResolverService : Service() {
         when (message.what) {
             MSG_RESOLVE -> {
                 if (url.isBlank()) {
-                    reply(replyTo, error("URL vacía"))
+                    reply(replyTo, error(ResolverErrors.fromRaw("URL vacía")))
                 } else {
                     val requestId = message.data?.getString(KEY_REQUEST_ID).orEmpty()
                     val cancellation = ResolveCancellation()
@@ -76,7 +76,7 @@ class ResolverService : Service() {
             }
             MSG_DOWNLOAD -> {
                 if (url.isBlank()) {
-                    reply(replyTo, error("URL vacía"))
+                    reply(replyTo, error(ResolverErrors.fromRaw("URL vacía")))
                 } else {
                     val fd = message.data?.parcelableFileDescriptor(KEY_FD)
                     worker.execute { download(replyTo, url, fd) }
@@ -99,12 +99,11 @@ class ResolverService : Service() {
 
     /**
      * Downloads [url] with the module's own yt-dlp/FFmpeg and copies the finished file into the
-     * file descriptor supplied by ExtYomi, so no external downloader app is needed. If an older
-     * client did not send a descriptor, the previous YTDLnis headless handoff is kept as fallback.
+     * file descriptor supplied by ExtYomi, so no external downloader app is needed.
      */
     private fun download(replyTo: Messenger?, url: String, pfd: ParcelFileDescriptor?) {
         if (pfd == null) {
-            handoffToYtdlnis(replyTo, url)
+            reply(replyTo, error(ResolverErrors.generic("No se pudo descargar el video")))
             return
         }
         val workDir = File(cacheDir, "download-${System.currentTimeMillis()}").apply { mkdirs() }
@@ -145,7 +144,10 @@ class ResolverService : Service() {
                 }
             }
             if (media == null) {
-                reply(replyTo, error(lastFailure?.let { errorMessage(it) } ?: "No se pudo descargar el video"))
+                val failure = lastFailure
+                    ?.let(ResolverErrors::fromThrowable)
+                    ?: ResolverErrors.unsupported("No se pudo descargar el video")
+                reply(replyTo, error(failure))
                 return
             }
             FileInputStream(media).use { input ->
@@ -164,7 +166,7 @@ class ResolverService : Service() {
             )
         } catch (e: Throwable) {
             Log.e(TAG, "download failed", e)
-            reply(replyTo, error(errorMessage(e)))
+            reply(replyTo, error(ResolverErrors.fromThrowable(e)))
         } finally {
             runCatching { pfd.close() }
             runCatching { workDir.deleteRecursively() }
@@ -196,29 +198,6 @@ class ResolverService : Service() {
             throw IllegalStateException("No se pudo descargar el video")
         }
         return media
-    }
-
-    /**
-     * Legacy handoff: sends the URL to YTDLnis' share activity with its background/quick-download
-     * extras. Kept only for clients that still call MSG_DOWNLOAD without an output descriptor.
-     */
-    private fun handoffToYtdlnis(replyTo: Messenger?, url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, url)
-                putExtra("BACKGROUND", true)
-                putExtra("quick_download", true)
-                putExtra("TYPE", "video")
-                setClassName(YTDLNIS_PACKAGE, YTDLNIS_SHARE_ACTIVITY)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-            reply(replyTo, JSONObject().put("status", "ok"))
-        } catch (e: Throwable) {
-            Log.e(TAG, "download handoff failed", e)
-            reply(replyTo, error("No se pudo abrir YTDLnis"))
-        }
     }
 
     private fun resolve(replyTo: Messenger?, url: String, cancellation: ResolveCancellation) {
@@ -271,14 +250,14 @@ class ResolverService : Service() {
                 },
             )
 
-            var ytdlpError: String? = null
+            var ytdlpFailure: ResolverFailure? = null
             val ytdlpResult = runCatching { resolveWithYtDlp(url, cookieFile, cancellation) }
             val ytdlpResponse = ytdlpResult.getOrNull()
             if (ytdlpResponse == null) {
                 val failure = ytdlpResult.exceptionOrNull()
                 if (failure != null && failure !is ResolveCancelledException && !cancellation.isCancelled) {
                     Log.e(TAG, "yt-dlp resolve failed", failure)
-                    ytdlpError = errorMessage(failure)
+                    ytdlpFailure = ResolverErrors.fromThrowable(failure)
                 }
             }
             if (cancellation.isCancelled) return
@@ -438,13 +417,13 @@ class ResolverService : Service() {
                     return
                 }
             }
-            reply(replyTo, error(ytdlpError ?: "Error de resolución"))
+            reply(replyTo, error(ytdlpFailure ?: ResolverErrors.generic()))
         } catch (e: ResolveCancelledException) {
             Log.d(TAG, "resolve cancelled")
         } catch (e: Throwable) {
             if (!cancellation.isCancelled) {
                 Log.e(TAG, "resolve failed", e)
-                reply(replyTo, error(errorMessage(e)))
+                reply(replyTo, error(ResolverErrors.fromThrowable(e)))
             }
         } finally {
             galleryToken?.cancel()
@@ -469,14 +448,6 @@ class ResolverService : Service() {
             null
         }
     }
-
-    private fun errorMessage(e: Throwable): String = e.message
-        ?.lineSequence()
-        ?.filterNot { it.startsWith("WARNING: ffmpeg-location", ignoreCase = true) }
-        ?.joinToString("\n")
-        ?.trim()
-        .orEmpty()
-        .ifBlank { "Error de resolución" }
 
     private fun resolveWithYtDlp(
         url: String,
@@ -514,10 +485,9 @@ class ResolverService : Service() {
     ): YtDlpResult {
         val request = YoutubeDLRequest(url)
         request.addOption("--dump-json")
-        // Same format selection as YTDLnis' in-app player: prefer HLS at up to 720p. On sites
-        // such as Facebook/Instagram yt-dlp returns a video-only + audio-only pair; the app
-        // adds the second URL as an external audio track. The progressive MP4s on Meta's CDN
-        // answer HTTP 500, so they must not be selected as the only stream.
+        // Prefer HLS at up to 720p. On some sites yt-dlp returns a video-only + audio-only pair;
+        // the app adds the second URL as an external audio track. Progressive MP4s on those CDNs
+        // can answer HTTP 500, so they must not be selected as the only stream.
         request.addOption("-S", "res:720,+proto:m3u8")
         request.addOption("--cookies", cookieFile.absolutePath)
         request.addOption("--quiet")
@@ -1642,9 +1612,10 @@ class ResolverService : Service() {
             getParcelable(key)
         }
 
-    private fun error(message: String): JSONObject = JSONObject().apply {
+    private fun error(failure: ResolverFailure): JSONObject = JSONObject().apply {
         put("status", "error")
-        put("message", message)
+        put("code", failure.code.wire)
+        put("message", failure.message)
     }
 
     private fun reply(replyTo: Messenger?, json: JSONObject) {
@@ -1671,8 +1642,6 @@ class ResolverService : Service() {
         private const val KEY_REQUEST_ID = "request_id"
         private const val MSG_CANCEL = 4
         private const val KEY_FD = "fd"
-        private const val YTDLNIS_PACKAGE = "com.deniscerri.ytdl"
-        private const val YTDLNIS_SHARE_ACTIVITY = "$YTDLNIS_PACKAGE.receiver.ShareActivity"
         private const val TAG = "ExtYomiResolver"
         private const val MAX_REDIRECTS = 5
         private const val MAX_HTML_CHARS = 600_000

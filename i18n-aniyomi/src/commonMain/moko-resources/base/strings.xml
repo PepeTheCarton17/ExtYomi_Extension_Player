@@ -140,6 +140,8 @@
     <string name="url_player_open">Open</string>
     <string name="url_player_invalid">The URL is not valid</string>
     <string name="url_player_unsupported">This link needs the external resolution extension, which is not installed yet</string>
+    <string name="url_player_extension_update">The resolution extension needs to be updated</string>
+    <string name="url_player_url_unsupported">This URL is not supported</string>
     <string name="url_player_error">Could not open this URL</string>
     <string name="url_player_paste">Paste</string>
     <string name="url_player_module_install">Open Extensions</string>
@@ -151,7 +153,7 @@
     <string name="external_share_open_images">Open images</string>
     <string name="external_share_open_video">Play video</string>
     <string name="pref_external_resolver">External resolution extension</string>
-    <string name="pref_external_resolver_installed">Installed: %s</string>
+    <string name="pref_external_resolver_installed">Installed: %s. Tap to open Extensions.</string>
     <string name="pref_external_resolver_missing">Not installed. Tap to open Extensions.</string>
     <string name="pref_category_castserver">Cast server</string>
     <string name="pref_cast_server_port">Port for the cast server</string>

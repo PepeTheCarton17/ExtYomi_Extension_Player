@@ -35,6 +35,8 @@ import eu.kanade.tachiyomi.ui.player.external.ExternalUrlKind
 import eu.kanade.tachiyomi.ui.player.external.ExternalUrlRouter
 import eu.kanade.tachiyomi.ui.player.external.PreparedExternalImage
 import eu.kanade.tachiyomi.ui.player.external.PreparedExternalPlayback
+import eu.kanade.tachiyomi.ui.player.external.ResolverErrorKind
+import eu.kanade.tachiyomi.ui.player.external.resolverErrorKind
 import eu.kanade.tachiyomi.ui.player.external.toPlaybackItem
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.launch
@@ -62,6 +64,8 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
     var mixedChoice by remember { mutableStateOf<MixedPlaybackChoice?>(null) }
     val invalidUrl = stringResource(AYMR.strings.url_player_invalid)
     val unsupported = stringResource(AYMR.strings.url_player_unsupported)
+    val urlUnsupported = stringResource(AYMR.strings.url_player_url_unsupported)
+    val extensionUpdate = stringResource(AYMR.strings.url_player_extension_update)
     val genericError = stringResource(AYMR.strings.url_player_error)
 
     fun open() {
@@ -136,7 +140,20 @@ fun UrlPlaybackDialog(onDismiss: () -> Unit) {
                         loading = false
                         val media = resolved.getOrNull()
                         if (media == null) {
-                            error = resolved.exceptionOrNull()?.message ?: genericError
+                            when (resolverErrorKind(resolved.exceptionOrNull())) {
+                                ResolverErrorKind.EXTENSION_UPDATE -> {
+                                    error = extensionUpdate
+                                    resolverMissing = true
+                                }
+                                ResolverErrorKind.UNSUPPORTED_URL -> {
+                                    error = urlUnsupported
+                                    resolverMissing = false
+                                }
+                                ResolverErrorKind.GENERIC -> {
+                                    error = genericError
+                                    resolverMissing = false
+                                }
+                            }
                             return@launch
                         }
                         if (media.isGallery) {
