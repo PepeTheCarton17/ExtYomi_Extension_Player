@@ -46,7 +46,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        # Enable the in-app updater for stable builds: it targets this repository's
+        # vX.Y.Z releases (the preview build type targets the Preview repository).
+        run: ./gradlew assembleRelease -Penable-updater --no-daemon --stacktrace
 
       - name: Generate checksums
         run: |
@@ -59,11 +61,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.1.0"
-          TITLE="ExtYomi v0.1.0"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" app/build/outputs/apk/release/*.apk app/build/outputs/apk/release/checksums.txt --clobber
-          else
-            gh release create "$TAG" app/build/outputs/apk/release/*.apk app/build/outputs/apk/release/checksums.txt \
-              --title "$TITLE" --generate-notes
+          VERSION=$(awk -F'"' '/^[[:space:]]*versionName = / { print $2; exit }' app/build.gradle.kts)
+          if [ -z "$VERSION" ]; then
+            echo "Could not read versionName from app/build.gradle.kts" >&2
+            exit 1
           fi
+          TAG="v$VERSION"
+          TITLE="ExtYomi v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping publish. Bump versionName to release new APKs."
+            exit 0
+          fi
+          gh release create "$TAG" app/build/outputs/apk/release/*.apk app/build/outputs/apk/release/checksums.txt \
+            --title "$TITLE" --generate-notes

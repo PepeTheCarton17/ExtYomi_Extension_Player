@@ -12,10 +12,13 @@ Hay **dos apps independientes**, con distinto `applicationId` y distinta firma:
 `app/build.gradle.kts` (`versionCode` y `versionName`) es la **única fuente de la versión**. El
 workflow de Preview lee `versionName` y deriva de él el tag (`preview-vX.Y.Z`) y el título
 (`ExtYomi Preview vX.Y.Z`), así la versión que muestra la app, el tag y el título no pueden divergir.
-Para publicar una nueva:
+El workflow **ExtYomi Stable** hace lo mismo con `vX.Y.Z` y `ExtYomi vX.Y.Z`, y compila con
+`-Penable-updater` para que la búsqueda de actualizaciones apunte al repo Estable. Para publicar
+una nueva:
 
 1. Actualizar `versionCode` y `versionName` en `app/build.gradle.kts`.
-2. Commit y push a `main` en el repo de Preview.
+2. Commit y push a `main` en el repo de Preview (y sincronizar el código con el repo Estable cuando
+   corresponda publicar esa versión como estable).
 
 Preview compila en cada push a `main`, pero **solo publica si el tag derivado no existe todavía**:
 si el release ya está publicado, se omite la subida en vez de reemplazar los APKs descargados. Por
@@ -35,7 +38,9 @@ El workflow decodifica el keystore en `$RUNNER_TEMP` y lo pasa a Gradle mediante
 
 ## Iconos
 
-- Estable: recursos en `app/src/main/res/mipmap-*` — icono del **mouse con triángulo de play**.
+- Estable: recursos en `app/src/main/res/mipmap-*` — icono del **mouse con triángulo de play**
+  (los recursos de `app/src/main/res` deben conservarse con esta imagen al sincronizar desde
+  Preview).
 - Preview: recursos en `app/src/preview/res/mipmap-*` — icono del **símbolo de pausa**.
 - El nombre mostrado se define en `i18n/src/commonMain/moko-resources/base/strings.xml` (`ExtYomi`) y se sobrescribe para Preview en `app/src/preview/res/values/strings.xml` (`ExtYomi Preview`).
 
