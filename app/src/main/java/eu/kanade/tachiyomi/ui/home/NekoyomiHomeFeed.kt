@@ -181,22 +181,25 @@ internal fun NekoyomiHomeFeedScreen(
         )
     }
 
-    val hasContent = when (selectedFormat) {
-        FeedFormat.RECENT -> visible.recent.isNotEmpty()
-        FeedFormat.POPULAR -> visible.popular.isNotEmpty()
+    val formatRows = remember(visible.feedRows, selectedFormat) {
+        visible.feedRows.filter { (row, _) -> row.matchesFormat(selectedFormat) }
+    }
+    val baseHasContent = when (selectedFormat) {
+        FeedFormat.RECENT -> visible.recent.isNotEmpty() || formatRows.isNotEmpty()
+        FeedFormat.POPULAR -> visible.popular.isNotEmpty() || formatRows.isNotEmpty()
         else -> visible.trending.isNotEmpty() ||
             visible.recommended.isNotEmpty() ||
             visible.popular.isNotEmpty() ||
             visible.recent.isNotEmpty() ||
             visible.continueList.isNotEmpty() ||
-            visible.feedRows.isNotEmpty()
+            formatRows.isNotEmpty()
     }
+    val canAutoLoad = !searchActive && formatHasActiveSources(state, selectedFormat)
+    val hasContent = baseHasContent || (!searchActive && (state.hasPendingRows || state.isLoadingMoreRows))
     val heroItems = rememberStableHeroItems(visible.trending, selectedFormat)
     // Only the categories enabled in the feed settings; the grid shows every one of them.
-    val activeGenres = remember(state.activeCategories, visible) {
-        state.activeCategories.ifEmpty {
-            visible.feedRows.mapNotNull { (row, _) -> row.category }.distinct()
-        }
+    val activeGenres = remember(state.activeCategories) {
+        state.activeCategories.distinct()
     }
     val genreCovers = remember(activeGenres, visible) {
         buildGenreCovers(activeGenres, visible)
@@ -226,9 +229,16 @@ internal fun NekoyomiHomeFeedScreen(
     LaunchedEffect(selectedFormat) {
         if (selectedFormat != FeedFormat.POPULAR) popularRefreshRequested = false
     }
-    LaunchedEffect(selectedFormat, state.isLoading, state.isRefreshing, state.popular.isEmpty()) {
+    LaunchedEffect(
+        selectedFormat,
+        state.isLoading,
+        state.isRefreshing,
+        state.popular.isEmpty(),
+        formatRows.isEmpty(),
+    ) {
         if (selectedFormat == FeedFormat.POPULAR &&
             state.popular.isEmpty() &&
+            formatRows.isEmpty() &&
             !state.isLoading &&
             !state.isRefreshing &&
             !popularRefreshRequested
@@ -258,13 +268,29 @@ internal fun NekoyomiHomeFeedScreen(
     val hasMoreRows = state.hasPendingRows ||
         state.continueList.size > state.continueVisibleCount ||
         state.sectionPages.values.any { it.hasNextPage && !it.isLoadingMore }
-    LaunchedEffect(listState, hasMoreRows) {
+    LaunchedEffect(
+        listState,
+        hasMoreRows,
+        selectedFormat,
+        state.feedRows,
+        state.hasPendingRows,
+        state.isLoadingMoreRows,
+        state.sectionPages.count { it.value.hasNextPage },
+        canAutoLoad,
+    ) {
         snapshotFlow {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= info.totalItemsCount - 4
-        }.collect { atEnd ->
-            if (atEnd && hasMoreRows) onLoadNextPage()
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (hasMoreRows &&
+                canAutoLoad &&
+                !state.isLoadingMoreRows &&
+                total > 0 &&
+                lastVisible >= total - 4
+            ) {
+                onLoadNextPage()
+            }
         }
     }
     var gridSections by remember { mutableStateOf(emptySet<String>()) }
@@ -464,52 +490,74 @@ internal fun NekoyomiHomeFeedScreen(
                 }
 
                 when (selectedFormat) {
-                    FeedFormat.RECENT -> item(key = "recent") {
-                        GlobalFeedRow(
-                            loadMoreKey = StandaloneFeedScreenModel.SECTION_RECENT,
-                            title = stringResource(MR.strings.standalone_feed_recent),
-                            items = visible.recent,
-                            itemsPerSection = state.itemsPerSection,
-                            hasNextPage = state.sectionPages[
-                                StandaloneFeedScreenModel.SECTION_RECENT,
-                            ]?.hasNextPage == true,
-                            isLoadingMore = state.sectionPages[
-                                StandaloneFeedScreenModel.SECTION_RECENT,
-                            ]?.isLoadingMore == true,
-                            sectionKey = StandaloneFeedScreenModel.SECTION_RECENT,
-                            gridMode = StandaloneFeedScreenModel.SECTION_RECENT in gridSections,
-                            fullScreen = fullScreenSection == StandaloneFeedScreenModel.SECTION_RECENT,
-                            onToggleView = {
-                                toggleGrid(StandaloneFeedScreenModel.SECTION_RECENT)
-                            },
-                            onToggleFullScreen = {
-                                toggleFullScreen(StandaloneFeedScreenModel.SECTION_RECENT)
-                            },
-                            libraryKeys = libraryKeys,
-                            onClick = onItemClick,
-                            onLoadMore = {
-                                onLoadMoreSection(StandaloneFeedScreenModel.SECTION_RECENT)
-                            },
-                        )
-                    }
-                    FeedFormat.POPULAR -> item(key = "popular") {
-                        NekoyomiPopularSection(
-                            items = visible.popular,
-                            hasNextPage = state.sectionPages[
-                                StandaloneFeedScreenModel.SECTION_POPULAR,
-                            ]?.hasNextPage == true,
-                            isLoadingMore = state.sectionPages[
-                                StandaloneFeedScreenModel.SECTION_POPULAR,
-                            ]?.isLoadingMore == true,
-                            libraryKeys = libraryKeys,
-                            onClick = onItemClick,
-                            onLoadMore = {
-                                onLoadMoreSection(StandaloneFeedScreenModel.SECTION_POPULAR)
-                            },
-                            onToggleFullScreen = {
-                                toggleFullScreen(StandaloneFeedScreenModel.SECTION_POPULAR)
-                            },
-                        )
+                    FeedFormat.RECENT, FeedFormat.POPULAR -> {
+                        if (formatRows.isNotEmpty()) {
+                            formatRows.forEach { (row, items) ->
+                                item(key = row.key) {
+                                    HomeGeneratedFeedRow(
+                                        row = row,
+                                        items = items,
+                                        state = state,
+                                        libraryKeys = libraryKeys,
+                                        gridMode = row.key in gridSections,
+                                        fullScreen = fullScreenSection == row.key,
+                                        onToggleView = { toggleGrid(row.key) },
+                                        onToggleFullScreen = { toggleFullScreen(row.key) },
+                                        onClick = onItemClick,
+                                        onLoadMore = { onLoadMoreSection(row.key) },
+                                    )
+                                }
+                            }
+                        } else if (selectedFormat == FeedFormat.RECENT) {
+                            item(key = "recent") {
+                                GlobalFeedRow(
+                                    loadMoreKey = StandaloneFeedScreenModel.SECTION_RECENT,
+                                    title = stringResource(MR.strings.standalone_feed_recent),
+                                    items = visible.recent,
+                                    itemsPerSection = state.itemsPerSection,
+                                    hasNextPage = state.sectionPages[
+                                        StandaloneFeedScreenModel.SECTION_RECENT,
+                                    ]?.hasNextPage == true,
+                                    isLoadingMore = state.sectionPages[
+                                        StandaloneFeedScreenModel.SECTION_RECENT,
+                                    ]?.isLoadingMore == true,
+                                    sectionKey = StandaloneFeedScreenModel.SECTION_RECENT,
+                                    gridMode = StandaloneFeedScreenModel.SECTION_RECENT in gridSections,
+                                    fullScreen = fullScreenSection == StandaloneFeedScreenModel.SECTION_RECENT,
+                                    onToggleView = {
+                                        toggleGrid(StandaloneFeedScreenModel.SECTION_RECENT)
+                                    },
+                                    onToggleFullScreen = {
+                                        toggleFullScreen(StandaloneFeedScreenModel.SECTION_RECENT)
+                                    },
+                                    libraryKeys = libraryKeys,
+                                    onClick = onItemClick,
+                                    onLoadMore = {
+                                        onLoadMoreSection(StandaloneFeedScreenModel.SECTION_RECENT)
+                                    },
+                                )
+                            }
+                        } else {
+                            item(key = "popular") {
+                                NekoyomiPopularSection(
+                                    items = visible.popular,
+                                    hasNextPage = state.sectionPages[
+                                        StandaloneFeedScreenModel.SECTION_POPULAR,
+                                    ]?.hasNextPage == true,
+                                    isLoadingMore = state.sectionPages[
+                                        StandaloneFeedScreenModel.SECTION_POPULAR,
+                                    ]?.isLoadingMore == true,
+                                    libraryKeys = libraryKeys,
+                                    onClick = onItemClick,
+                                    onLoadMore = {
+                                        onLoadMoreSection(StandaloneFeedScreenModel.SECTION_POPULAR)
+                                    },
+                                    onToggleFullScreen = {
+                                        toggleFullScreen(StandaloneFeedScreenModel.SECTION_POPULAR)
+                                    },
+                                )
+                            }
+                        }
                     }
                     else -> {
                         val hasContinue = state.showContinue && visible.continueList.isNotEmpty()
@@ -654,27 +702,30 @@ internal fun NekoyomiHomeFeedScreen(
                             }
                         }
 
-                        visible.feedRows.forEach { (row, items) ->
+                        formatRows.forEach { (row, items) ->
                             item(key = row.key) {
-                                GlobalFeedRow(
-                                    loadMoreKey = row.key,
-                                    title = feedRowTitle(row),
+                                HomeGeneratedFeedRow(
+                                    row = row,
                                     items = items,
-                                    itemsPerSection = state.itemsPerSection,
-                                    hasNextPage = state.sectionPages[row.key]?.hasNextPage == true,
-                                    isLoadingMore = state.sectionPages[row.key]?.isLoadingMore == true,
-                                    sectionKey = row.key,
+                                    state = state,
+                                    libraryKeys = libraryKeys,
                                     gridMode = row.key in gridSections,
                                     fullScreen = fullScreenSection == row.key,
                                     onToggleView = { toggleGrid(row.key) },
                                     onToggleFullScreen = { toggleFullScreen(row.key) },
-                                    libraryKeys = libraryKeys,
                                     onClick = onItemClick,
                                     onLoadMore = { onLoadMoreSection(row.key) },
                                 )
                             }
                         }
                     }
+                }
+                item(key = "home-load-more-footer") {
+                    HomeFeedLoadMoreFooter(
+                        state = state,
+                        onLoadMore = onLoadNextPage,
+                        enabled = canAutoLoad,
+                    )
                 }
             }
         }

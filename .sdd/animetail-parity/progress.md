@@ -1,7 +1,7 @@
 # Animetail Nightly parity — progress ledger
 
 Preview only. Never push stable. Never merge to `main` without the user's confirmation.
-Versioning: stay on `0.3.x`; `versionCode` increases by one per release.
+Versioning: stay on `0.4.x`; `versionCode` increases by one per release.
 
 ## Source of truth
 
@@ -287,6 +287,78 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   hay direcciones incompatibles.
 - Tests nuevos: `AppChangelogTest` y casos de politica/serializacion en `DeviceSyncFoundationTest`.
 - App 0.4.16 / 201.
+
+## 0.4.20 - Origen de repositorio ocultable y deteccion automatica de webtoons
+
+- Repositorios: ocultar un repositorio ya no elimina sus extensiones disponibles de la lista.
+  Ahora solo se oculta la etiqueta de origen (nombre del repositorio) bajo cada extension en
+  Anime, Manga y Novelas; las extensiones siguen visibles e instalables. `hiddenExtensionRepos`
+  se combina en las pantallas de extensiones y `ExtensionRepoOrigin` centraliza la comprobacion
+  normalizada. Test: `ExtensionRepoOriginTest`.
+- Lector: nueva opcion global "Detectar webtoons automaticamente" en Ajustes > Lector. Detecta
+  series por generos (webtoon/manhwa/manhua/long strip...), por nombre de fuente o midiendo las
+  primeras paginas listas; las abre en tira vertical continua sin huecos y guarda el veredicto
+  en `viewerFlags` para no repetirlo. Un modo de lectura elegido en la serie o categoria siempre
+  prevalece; las novelas quedan excluidas. Tests: `WebtoonDetectionTest`.
+- App 0.4.20 / 205.
+
+## 0.4.19 - Inicio que carga al deslizar, Novelas, Populares/Recientes por extension y apps generadas limpias
+
+- Inicio/Paginacion: se anade un centinela al final de la lista que dispara la carga de la
+  siguiente tanda de filas al acercarse al final, ademas del flujo de scroll existente. Las
+  tareas pendientes que fallan o expiran se reintentan una vez sin obligar a refrescar, y una
+  paginacion fallida deja de bloquear la fila/siguiente seccion.
+- Pestanas de Inicio: nueva pestana Novelas entre Anime y Manga; Manga excluye novelas y Novelas
+  incluye fuentes de novelas y formatos WEBNOVEL/LIGHT_NOVEL. Populares y Recientes muestran una
+  fila horizontal por cada extension activa (populares y ultimos lanzamientos respectivamente),
+  con las filas globales como respaldo mientras cargan; se amplian las filas latest por tipo.
+- Apps independientes: el registro de APKs generados se limpia al abrir/volver a la pestana,
+  descartando entradas cuyo APK ya no existe y colapsando versiones antiguas duplicadas por
+  extension/fuente para conservar solo la mas reciente. Al regenerar/actualizar tambien se
+  reemplazan las entradas antiguas de la misma fuente. Tests: `StandaloneAppsRegistryTest` y
+  `HomeFeedFormatTest`.
+- App 0.4.19 / 204.
+
+## 0.4.18 - Categorias activas, Peliculas/Series por extension y extensiones confiables en Migrar
+
+- Inicio: las categorias activas se leen directamente de ajustes al iniciar el refresco (sin
+  esperar al descubrimiento de filtros), se respetan solo las habilitadas y su orden guardado.
+  Las filas iniciales de categoria se cargan de inmediato con reintentos por fuente y tiempo de
+  espera alineado con la pagina.
+- Filtros y formatos: se consultan todos los origenes instalados, priorizando los de nombre o hook
+  de peliculas/series, y las filas de formato se encolan en cuanto llega cada respuesta. Las
+  tareas de categoria/formato se agotan automaticamente sin esperar a que el usuario desplace, con
+  proteccion atomica de lotes y claves en vuelo para no duplicar ni atascar la cola. Las filas de
+  formato forzado ya no heredan el formato del nombre de la extension.
+- Extensiones: se reparan las huellas de firma vacias o `NOFINGERPRINT` desde el indice del
+  repositorio (incluidos repositorios de novelas) al arrancar o al buscar extensiones, y se
+  recargan las instaladas para que Migrar deje de mostrarlas como no instaladas. Se evitan
+  conflictos de huella duplicada al actualizar repositorios.
+- Tests: casos de nombres de fuente (NetMovie, Cinejoy, Dramanice, MyAsianTV) y de que el genero
+  Drama no convierta anime normal en serie.
+- App 0.4.18 / 203.
+
+## 0.4.17 - Inicio mas rapido con anime, manga y novelas; Peliculas/Series y extensiones estables
+
+- Inicio: la primera pintura carga en paralelo una tira popular del primer origen de anime,
+  manga y novela, y el plan inicial mezcla populares y recientes de los siguientes origenes.
+  El descubrimiento de filtros corre en segundo plano con limite de fuentes y tiempo de espera,
+  y las filas de categorias y formatos se encolan por prioridad. Las sugerencias de AniList se
+  piden en paralelo y se muestran al instante; la resolucion contra la extension ocurre al tocar.
+- Paginacion: la cola de filas pendientes se vacia por lotes pequenos al llegar al final, con
+  reintento automatico si un lote no devuelve filas, y las paginas siguientes se piden por fila.
+  El carrusel de hero conserva una alternativa con las filas cargadas si AniList falla.
+- Categorias y formatos: los nombres en espanol e ingles se normalizan sin acentos ni
+  mayusculas (Accion/Action, Ciencia ficcion/Science Fiction, Peliculas/Movies, Series/TV...).
+  Las filas de Peliculas y Series usan el filtro de la extension con el formato forzado o se
+  derivan del formato detectado (hook de la extension o generos), y las tarjetas de AniList
+  llenan las pestanas de Peliculas y Series.
+- Extensiones: se guarda el repositorio de origen por paquete instalado y las comprobaciones de
+  disponibilidad ya no lo pisan; solo cambia tras una instalacion/actualizacion real. La
+  confianza se guarda por paquete y huella de firma normalizada, manteniendo validas las
+  entradas antiguas que estaban ligadas a una version concreta.
+- Tests: `AppChangelogTest` usa el `versionCode` actual para comprobar solo el tramo instalado.
+- App 0.4.17 / 202.
 
 ## 0.4.14 - Cancelar y reintentar actualizaciones de extensiones sin quedarse atascado
 

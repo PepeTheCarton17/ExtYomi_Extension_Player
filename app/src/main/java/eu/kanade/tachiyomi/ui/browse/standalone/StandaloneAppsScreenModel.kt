@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
 import androidx.core.content.pm.PackageInfoCompat
 import cafe.adriel.voyager.core.model.StateScreenModel
@@ -39,6 +40,7 @@ import tachiyomi.source.local.entries.novel.LocalNovelSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.TreeMap
 import tachiyomi.domain.source.anime.model.Pin as AnimePin
 import tachiyomi.domain.source.manga.model.Pin as MangaPin
@@ -58,6 +60,7 @@ class StandaloneAppsScreenModel(
     private var animeSources: List<AnimeSource> = emptyList()
     private var mangaSources: List<MangaSource> = emptyList()
     private var registry: List<GeneratedStandaloneApp> = emptyList()
+    private val registryLock = Any()
 
     init {
         screenModelScope.launchIO {
@@ -68,12 +71,15 @@ class StandaloneAppsScreenModel(
                 getEnabledMangaSources.subscribe(),
                 uiPreferences.standaloneApps().changes(),
             ) { anime, manga, enabledAnime, enabledManga, apps ->
-                animeExtensions = anime
-                mangaExtensions = manga
-                animeSources = enabledAnime
-                mangaSources = enabledManga
-                registry = apps
-                buildState(mutableState.value.kind)
+                synchronized(registryLock) {
+                    animeExtensions = anime
+                    mangaExtensions = manga
+                    animeSources = enabledAnime
+                    mangaSources = enabledManga
+                    registry = apps
+                    pruneRegistry()
+                    buildState(mutableState.value.kind)
+                }
             }.collectLatest { newState ->
                 mutableState.update { current ->
                     newState.copy(
@@ -99,7 +105,55 @@ class StandaloneAppsScreenModel(
 
     /** Recomputes installed versions; called after an installer returns or the app resumes. */
     fun refresh() {
-        mutableState.update { current -> buildState(current.kind).copyTransientStateFrom(current) }
+        screenModelScope.launchIO {
+            synchronized(registryLock) {
+                pruneRegistry()
+                mutableState.update { current ->
+                    buildState(current.kind).copyTransientStateFrom(current)
+                }
+            }
+        }
+    }
+
+    /**
+     * Drops registry entries whose generated APK is definitively gone and collapses old versions
+     * of the same extension source into the newest one.
+     */
+    private fun pruneRegistry() = synchronized(registryLock) {
+        val current = runCatching { uiPreferences.standaloneApps().get() }.getOrDefault(registry)
+        val cleaned = normalizeGeneratedStandaloneApps(current) { app ->
+            val installed = runCatching {
+                context.packageManager.getPackageInfo(app.packageName, 0)
+            }.isSuccess
+            if (installed) true else generatedApkAvailability(app)
+        }
+        registry = cleaned
+        if (cleaned != current) {
+            uiPreferences.standaloneApps().set(cleaned)
+        }
+    }
+
+    /** true = accessible, false = definitively missing, null = provider failure (keep the entry). */
+    private fun generatedApkAvailability(app: GeneratedStandaloneApp): Boolean? {
+        if (app.apkUri.isBlank()) return false
+        val uri = runCatching { Uri.parse(app.apkUri) }.getOrNull() ?: return false
+        return try {
+            if (uri.scheme == "file") {
+                File(uri.path ?: return false).exists()
+            } else {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> cursor.moveToFirst() }
+            }
+        } catch (e: FileNotFoundException) {
+            false
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun State.copyTransientStateFrom(current: State) = copy(
@@ -367,13 +421,19 @@ class StandaloneAppsScreenModel(
     }
 
     private fun upsert(app: GeneratedStandaloneApp, replacedPackage: String = app.packageName) {
-        val updated = registry.filterNot {
-            it.packageName == replacedPackage || it.packageName == app.packageName
-        } + app
-        registry = updated
-        uiPreferences.standaloneApps().set(updated)
-        val refreshed = buildState(mutableState.value.kind)
-        mutableState.update { current -> refreshed.copyTransientStateFrom(current) }
+        synchronized(registryLock) {
+            pruneRegistry()
+            val sourceKey = app.sourceKey
+            val updated = registry.filterNot { existing ->
+                existing.packageName == replacedPackage ||
+                    existing.packageName == app.packageName ||
+                    existing.sourceKey == sourceKey
+            } + app
+            registry = updated
+            uiPreferences.standaloneApps().set(updated)
+            val refreshed = buildState(mutableState.value.kind)
+            mutableState.update { current -> refreshed.copyTransientStateFrom(current) }
+        }
     }
 
     /**
@@ -464,6 +524,30 @@ internal fun standaloneAppStateKey(
 
 internal val GeneratedStandaloneApp.stateKey: String
     get() = standaloneAppStateKey(kind, sourceId, extensionPkg)
+
+private val GeneratedStandaloneApp.sourceKey: Triple<String, String, Long>
+    get() = Triple(kind, extensionPkg, sourceId)
+
+/**
+ * Keeps reachable generated APKs and one entry per extension source, preferring the newest
+ * generator version (or the latest registration when version codes tie). A `null` availability
+ * means the provider could not be queried, so the entry is kept instead of risking data loss.
+ */
+internal fun normalizeGeneratedStandaloneApps(
+    apps: List<GeneratedStandaloneApp>,
+    isAvailable: (GeneratedStandaloneApp) -> Boolean?,
+): List<GeneratedStandaloneApp> {
+    val bySource = LinkedHashMap<Triple<String, String, Long>, GeneratedStandaloneApp>()
+    apps.forEach { app ->
+        if (isAvailable(app) == false) return@forEach
+        val key = app.sourceKey
+        val current = bySource[key]
+        if (current == null || app.generatedVersionCode >= current.generatedVersionCode) {
+            bySource[key] = app
+        }
+    }
+    return bySource.values.toList()
+}
 
 @Immutable
 data class StandaloneInstallState(

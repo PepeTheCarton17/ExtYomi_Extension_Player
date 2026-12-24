@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.extension.manga.util.MangaExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.manga.util.MangaExtensionInstaller
 import eu.kanade.tachiyomi.extension.manga.util.MangaExtensionLoader
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
@@ -22,14 +23,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+import mihon.domain.extensionrepo.model.ExtensionRepoUrl
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.manga.model.StubMangaSource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import uy.kohesive.injekt.injectLazy
 import java.util.Locale
 
 /**
@@ -59,8 +65,12 @@ class MangaExtensionManager(
      * The installer which installs, updates and uninstalls the extensions.
      */
     private val installer by lazy { MangaExtensionInstaller(context) }
+    private val extensionRepoRepository: MangaExtensionRepoRepository by injectLazy()
 
     private val iconMap = mutableMapOf<String, Drawable>()
+
+    /** Origin repository of an install in progress, committed only when the package really updates. */
+    private val pendingInstallOrigins = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val installedExtensionsMapFlow = MutableStateFlow(emptyMap<String, MangaExtension.Installed>())
     val installedExtensionsFlow = installedExtensionsMapFlow.mapExtensions(scope)
@@ -78,7 +88,15 @@ class MangaExtensionManager(
         repoUrl: String? = null,
     ): MangaExtension.Available? {
         val candidates = availableExtensionsMapFlow.value.values.filter { it.pkgName == pkgName }
-        return candidates.firstOrNull { it.repoUrl == repoUrl } ?: candidates.firstOrNull()
+        if (candidates.isEmpty()) return null
+        val normalized = repoUrl?.let { ExtensionRepoUrl.normalize(it) }?.takeIf { it.isNotBlank() }
+        return candidates.firstOrNull {
+            normalized != null && ExtensionRepoUrl.normalize(it.repoUrl) == normalized
+        } ?: candidates.maxWithOrNull(
+            compareBy<MangaExtension.Available> { it.versionCode }
+                .thenBy { it.libVersion }
+                .thenBy { it.versionName },
+        )
     }
 
     private val untrustedExtensionsMapFlow = MutableStateFlow(emptyMap<String, MangaExtension.Untrusted>())
@@ -139,6 +157,45 @@ class MangaExtensionManager(
         reloadInstalledExtensions()
         _isInitialized.value = true
         updatePendingUpdatesCount()
+        if (untrustedExtensionsMapFlow.value.isNotEmpty()) {
+            // Repair blank repository signing keys from the index and reload untrusted extensions
+            // so their sources do not stay missing from Migrate/Home.
+            scope.launch {
+                if (!needsSigningKeyRepair()) return@launch
+                try {
+                    api.findExtensions()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logcat(LogPriority.WARN, e) { "Could not repair extension repo signing keys" }
+                }
+                if (untrustedExtensionsMapFlow.value.isNotEmpty()) {
+                    reloadInstalledExtensions()
+                    updatePendingUpdatesCount()
+                }
+            }
+        }
+    }
+
+    private suspend fun needsSigningKeyRepair(): Boolean = try {
+        val reposNeedRepair = extensionRepoRepository.getAll().any { repo ->
+            repo.signingKeyFingerprint.isBlank() ||
+                repo.signingKeyFingerprint.startsWith("NOFINGERPRINT")
+        }
+        reposNeedRepair ||
+            preferences.novelExtensionRepos().get()
+                .map { ExtensionRepoUrl.normalize(it) }
+                .any { url ->
+                    if (url.isBlank()) return@any false
+                    val fingerprint = preferences.snapshotNovelRepoFingerprints()[url]
+                    fingerprint == null ||
+                        fingerprint.isBlank() ||
+                        fingerprint.startsWith("NOFINGERPRINT")
+                }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        false
     }
 
     private fun reloadInstalledExtensions() {
@@ -146,7 +203,11 @@ class MangaExtensionManager(
 
         installedExtensionsMapFlow.value = extensions
             .filterIsInstance<MangaLoadResult.Success>()
-            .associate { it.extension.pkgName to it.extension }
+            .associate { result ->
+                val extension = result.extension
+                val origin = preferences.installedExtensionOrigin(extension.pkgName)
+                extension.pkgName to if (origin != null) extension.copy(repoUrl = origin) else extension
+            }
 
         untrustedExtensionsMapFlow.value = extensions
             .filterIsInstance<MangaLoadResult.Untrusted>()
@@ -171,6 +232,12 @@ class MangaExtensionManager(
         }
 
         enableAdditionalSubLanguages(extensions)
+
+        // The API may have repaired a missing repository signing key from the index. Reload the
+        // installed extensions once so they stop appearing as untrusted/not installed.
+        if (untrustedExtensionsMapFlow.value.isNotEmpty()) {
+            reloadInstalledExtensions()
+        }
 
         availableExtensionsMapFlow.value = extensions.associateBy { it.storageKey() }
         updatedInstalledExtensionsStatuses(extensions)
@@ -232,32 +299,40 @@ class MangaExtensionManager(
         var changed = false
 
         for ((pkgName, extension) in installedExtensionsMap) {
+            val candidates = availableExtensions.filter { it.pkgName == pkgName }
+            val origin = extension.repoUrl?.takeIf { it.isNotBlank() }
+                ?: preferences.installedExtensionOrigin(pkgName)
+            val normalizedOrigin = origin?.let { ExtensionRepoUrl.normalize(it) }?.takeIf { it.isNotBlank() }
             // Match the repo the installed extension came from first, so a manga listing cannot
             // overwrite the update state of a novel extension with the same package name.
-            val availableExt = availableExtensions.find {
-                it.pkgName == pkgName && it.repoUrl == extension.repoUrl
-            } ?: availableExtensions.find { it.pkgName == pkgName }
+            val availableExt = candidates.firstOrNull {
+                normalizedOrigin != null && ExtensionRepoUrl.normalize(it.repoUrl) == normalizedOrigin
+            } ?: candidates.maxWithOrNull(
+                compareBy<MangaExtension.Available> { it.versionCode }
+                    .thenBy { it.libVersion }
+                    .thenBy { it.versionName },
+            )
+            val resolvedOrigin = normalizedOrigin
+                ?: availableExt?.repoUrl?.let { ExtensionRepoUrl.normalize(it) }?.takeIf { it.isNotBlank() }
+            if (resolvedOrigin != null) {
+                preferences.rememberInstalledExtensionOrigin(pkgName, resolvedOrigin)
+            }
 
-            if (availableExt == null) {
-                if (!extension.isObsolete || extension.hasUpdate) {
-                    installedExtensionsMap[pkgName] = extension.copy(
-                        isObsolete = true,
-                        hasUpdate = false,
-                    )
-                    changed = true
-                }
-            } else if (availableExt != null) {
-                val hasUpdate = extension.updateExists(availableExt)
-                if (extension.hasUpdate != hasUpdate) {
-                    installedExtensionsMap[pkgName] = extension.copy(
-                        hasUpdate = hasUpdate,
-                        repoUrl = availableExt.repoUrl,
-                    )
-                } else {
-                    installedExtensionsMap[pkgName] = extension.copy(
-                        repoUrl = availableExt.repoUrl,
-                    )
-                }
+            val updated = if (availableExt == null) {
+                extension.copy(
+                    isObsolete = true,
+                    hasUpdate = false,
+                    repoUrl = resolvedOrigin ?: extension.repoUrl,
+                )
+            } else {
+                extension.copy(
+                    hasUpdate = extension.updateExists(availableExt),
+                    isObsolete = false,
+                    repoUrl = resolvedOrigin ?: extension.repoUrl,
+                )
+            }
+            if (updated != extension) {
+                installedExtensionsMap[pkgName] = updated
                 changed = true
             }
         }
@@ -275,7 +350,12 @@ class MangaExtensionManager(
      * @param extension The extension to be installed.
      */
     fun installExtension(extension: MangaExtension.Available): Flow<InstallStep> {
+        val origin = ExtensionRepoUrl.normalize(extension.repoUrl)
+        if (origin.isNotBlank()) pendingInstallOrigins[extension.pkgName] = origin
         return installer.downloadAndInstall(api.getApkUrl(extension), extension)
+            .onEach { step ->
+                if (step == InstallStep.Error) pendingInstallOrigins.remove(extension.pkgName, origin)
+            }
     }
 
     /**
@@ -291,6 +371,7 @@ class MangaExtensionManager(
     }
 
     fun cancelInstallUpdateExtension(extension: MangaExtension) {
+        pendingInstallOrigins.remove(extension.pkgName)
         installer.cancelInstall(extension.pkgName)
     }
 
@@ -333,9 +414,12 @@ class MangaExtensionManager(
 
         untrustedExtensionsMapFlow.value -= extension.pkgName
 
-        MangaExtensionLoader.loadMangaExtensionFromPkgName(context, extension.pkgName)
-            .let { it as? MangaLoadResult.Success }
-            ?.let { registerNewExtension(it.extension) }
+        when (val loaded = MangaExtensionLoader.loadMangaExtensionFromPkgName(context, extension.pkgName)) {
+            is MangaLoadResult.Success -> registerNewExtension(loaded.extension)
+            is MangaLoadResult.Untrusted -> untrustedExtensionsMapFlow.value += loaded.extension
+            else -> Unit
+        }
+        updatePendingUpdatesCount()
     }
 
     /**
@@ -344,7 +428,8 @@ class MangaExtensionManager(
      * @param extension The extension to be registered.
      */
     private fun registerNewExtension(extension: MangaExtension.Installed) {
-        installedExtensionsMapFlow.value += extension
+        val prepared = extension.withInstalledOrigin()
+        installedExtensionsMapFlow.value += prepared.withUpdateCheck()
     }
 
     /**
@@ -354,7 +439,19 @@ class MangaExtensionManager(
      * @param extension The extension to be registered.
      */
     private fun registerUpdatedExtension(extension: MangaExtension.Installed) {
-        installedExtensionsMapFlow.value += extension
+        val prepared = extension.withInstalledOrigin()
+        installedExtensionsMapFlow.value += prepared.withUpdateCheck()
+    }
+
+    private fun MangaExtension.Installed.withInstalledOrigin(): MangaExtension.Installed {
+        val origin = pendingInstallOrigins.remove(pkgName)?.takeIf { it.isNotBlank() }
+            ?: preferences.installedExtensionOrigin(pkgName)
+            ?: repoUrl?.let { ExtensionRepoUrl.normalize(it) }?.takeIf { it.isNotBlank() }
+            ?: findAvailableExtension(pkgName)?.repoUrl?.let { ExtensionRepoUrl.normalize(it) }
+        if (origin != null) {
+            preferences.rememberInstalledExtensionOrigin(pkgName, origin)
+        }
+        return copy(repoUrl = origin ?: repoUrl)
     }
 
     /**
@@ -366,6 +463,8 @@ class MangaExtensionManager(
     private fun unregisterExtension(pkgName: String) {
         installedExtensionsMapFlow.value -= pkgName
         untrustedExtensionsMapFlow.value -= pkgName
+        pendingInstallOrigins.remove(pkgName)
+        preferences.forgetInstalledExtensionOrigin(pkgName)
     }
 
     /**
@@ -374,12 +473,12 @@ class MangaExtensionManager(
     private inner class InstallationListener : MangaExtensionInstallReceiver.Listener {
 
         override fun onExtensionInstalled(extension: MangaExtension.Installed) {
-            registerNewExtension(extension.withUpdateCheck())
+            registerNewExtension(extension)
             updatePendingUpdatesCount()
         }
 
         override fun onExtensionUpdated(extension: MangaExtension.Installed) {
-            registerUpdatedExtension(extension.withUpdateCheck())
+            registerUpdatedExtension(extension)
             updatePendingUpdatesCount()
         }
 
@@ -400,10 +499,12 @@ class MangaExtensionManager(
      * Extension method to set the update field of an installed extension.
      */
     private fun MangaExtension.Installed.withUpdateCheck(): MangaExtension.Installed {
-        val available = findAvailableExtension(pkgName, repoUrl) ?: return this
+        val origin = repoUrl?.takeIf { it.isNotBlank() }
+            ?: preferences.installedExtensionOrigin(pkgName)
+        val available = findAvailableExtension(pkgName, origin) ?: return copy(repoUrl = origin ?: repoUrl)
         return copy(
             hasUpdate = updateExists(available),
-            repoUrl = available.repoUrl,
+            repoUrl = origin ?: available.repoUrl,
         )
     }
 
