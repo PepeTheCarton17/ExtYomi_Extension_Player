@@ -28,6 +28,73 @@ data class AppChangelogEntry(
 object AppChangelog {
     val entries: List<AppChangelogEntry> = listOf(
         AppChangelogEntry(
+            versionCode = 214,
+            versionName = "0.4.29",
+            changes = listOf(
+                MR.strings.changelog_0_4_29_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 213,
+            versionName = "0.4.28",
+            changes = listOf(
+                MR.strings.changelog_0_4_28_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 212,
+            versionName = "0.4.27",
+            changes = listOf(
+                MR.strings.changelog_0_4_27_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 211,
+            versionName = "0.4.26",
+            changes = listOf(
+                MR.strings.changelog_0_4_26_1,
+                MR.strings.changelog_0_4_26_2,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 210,
+            versionName = "0.4.25",
+            changes = listOf(
+                MR.strings.changelog_0_4_25_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 209,
+            versionName = "0.4.24",
+            changes = listOf(
+                MR.strings.changelog_0_4_24_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 208,
+            versionName = "0.4.23",
+            changes = listOf(
+                MR.strings.changelog_0_4_23_1,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 207,
+            versionName = "0.4.22",
+            changes = listOf(
+                MR.strings.changelog_0_4_22_1,
+                MR.strings.changelog_0_4_22_2,
+            ),
+        ),
+        AppChangelogEntry(
+            versionCode = 206,
+            versionName = "0.4.21",
+            changes = listOf(
+                MR.strings.changelog_0_4_21_1,
+                MR.strings.changelog_0_4_21_2,
+                MR.strings.changelog_0_4_21_3,
+            ),
+        ),
+        AppChangelogEntry(
             versionCode = 205,
             versionName = "0.4.20",
             changes = listOf(

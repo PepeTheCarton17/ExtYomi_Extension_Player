@@ -67,6 +67,7 @@ import eu.kanade.presentation.components.AppStateBanners
 import eu.kanade.presentation.components.DownloadedOnlyBannerBackgroundColor
 import eu.kanade.presentation.components.IncognitoModeBannerBackgroundColor
 import eu.kanade.presentation.components.IndexingBannerBackgroundColor
+import eu.kanade.presentation.more.UpdateAvailableDialog
 import eu.kanade.presentation.more.settings.screen.browse.AnimeExtensionReposScreen
 import eu.kanade.presentation.more.settings.screen.browse.MangaExtensionReposScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
@@ -77,6 +78,7 @@ import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.core.common.Constants
+import eu.kanade.tachiyomi.crash.CrashContext
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
@@ -230,6 +232,9 @@ class MainActivity : BaseActivity() {
                             // Reset Incognito Mode on relaunch
                             preferences.incognitoMode().set(false)
                         }
+                    }
+                    LaunchedEffect(navigator.lastItem) {
+                        CrashContext.recordScreen(navigator.lastItem)
                     }
                     LaunchedEffect(navigator.lastItem) {
                         (navigator.lastItem as? BrowseMangaSourceScreen)?.sourceId
@@ -590,25 +595,59 @@ class MainActivity : BaseActivity() {
     private fun CheckForUpdates() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
+        val dismissedUpdateVersion = remember {
+            preferenceStore.getString(Preference.appStateKey("dismissed_app_update_version"), "")
+        }
+        val dismissedUpdateAt = remember {
+            preferenceStore.getLong(Preference.appStateKey("dismissed_app_update_at"), 0L)
+        }
+        var pendingUpdate by remember { mutableStateOf<GetApplicationRelease.Result.NewUpdate?>(null) }
 
-        // App updates
+        // App updates: check whenever the main screen starts so a fresh release is not hidden by
+        // the old three-day check cache.
         LaunchedEffect(Unit) {
             if (updaterEnabled && !StandaloneScope.isActive) {
                 try {
-                    val result = AppUpdateChecker().checkForUpdate(context)
+                    val result = AppUpdateChecker().checkForUpdate(
+                        context,
+                        forceCheck = true,
+                        notify = false,
+                    )
                     if (result is GetApplicationRelease.Result.NewUpdate) {
-                        val updateScreen = NewUpdateScreen(
-                            versionName = result.release.version,
-                            changelogInfo = result.release.info,
-                            releaseLink = result.release.releaseLink,
-                            downloadLink = result.release.downloadLink,
-                        )
-                        navigator.push(updateScreen)
+                        val remindIntervalMs = 24L * 60 * 60 * 1000
+                        val recentlyDismissed =
+                            dismissedUpdateVersion.get() == result.release.version &&
+                                System.currentTimeMillis() - dismissedUpdateAt.get() < remindIntervalMs
+                        if (!recentlyDismissed) {
+                            pendingUpdate = result
+                        }
                     }
                 } catch (e: Exception) {
                     logcat(LogPriority.ERROR, e)
                 }
             }
+        }
+
+        pendingUpdate?.let { result ->
+            UpdateAvailableDialog(
+                versionName = result.release.version,
+                changelogInfo = result.release.info,
+                onDismissRequest = {
+                    dismissedUpdateVersion.set(result.release.version)
+                    dismissedUpdateAt.set(System.currentTimeMillis())
+                    pendingUpdate = null
+                },
+                onUpdateNow = {
+                    pendingUpdate = null
+                    val updateScreen = NewUpdateScreen(
+                        versionName = result.release.version,
+                        changelogInfo = result.release.info,
+                        releaseLink = result.release.releaseLink,
+                        downloadLink = result.release.downloadLink,
+                    )
+                    navigator.push(updateScreen)
+                },
+            )
         }
 
         // Extensions updates

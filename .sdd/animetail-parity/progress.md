@@ -288,6 +288,123 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Tests nuevos: `AppChangelogTest` y casos de politica/serializacion en `DeviceSyncFoundationTest`.
 - App 0.4.16 / 201.
 
+## 0.4.29 - Consulta SAF directa para carpetas
+
+- 0.4.28 no basto en dispositivos reales: seguian clonandose todas las carpetas de la raiz
+  (`local`, `localanime`, `localnovel`, `mpv-config`, `standalone`, `autobackup`, `downloads`).
+  `UniFile.listFiles()` devuelve un arreglo vacio cuando la consulta del proveedor falla, asi que
+  `ensureDirectory` creia que no existia nada y volvia a crear; la limpieza tampoco veia los hijos.
+- `StorageManager` consulta ahora los hijos SAF directamente con `ContentResolver` +
+  `DocumentsContract.buildChildDocumentsUriUsingTree` (columnas `document_id`, `_display_name`,
+  `mime_type`, con reintento sin proyeccion). Si la consulta falla devuelve `null` y no se crea
+  nada; si funciona, reutiliza la carpeta existente por nombre.
+- Si el proveedor renombra la carpeta nueva a `nombre (1)`: se busca la original, se borra la
+  copia; si no aparece, se intenta `renameDocument` al nombre exacto y, si falla, se elimina la
+  copia. Nunca se devuelve ni se deja una copia numerada nueva. Para `file://` se usan `File`
+  directos (`isDirectory`/`mkdir`).
+- La limpieza (raiz por nombres administrados y recorrido en segundo plano hasta 5 niveles) usa
+  la misma consulta directa, por lo que ahora si ve y borra las copias vacias existentes.
+- Todos los llamadores de `ensureDirectory` pasan `context` (descargadores, proveedores de
+  descargas, importador local, editor de mpv).
+- App 0.4.29 / 214.
+
+## 0.4.28 - Carpetas duplicadas vacias en el telefono
+
+- Causa: en proveedores SAF con ids opacos u ocultos, `findFile()`/`listFiles()` no ven la carpeta
+  existente y `createDirectory()` devuelve una copia numerada (`downloads (1)`, `titulo (2)`...).
+  Los descargadores llamaban `createDirectory()` directo para carpetas temporales y de episodio,
+  `ensureDirectory` devolvia la copia numerada cuando no encontraba la original, y la limpieza solo
+  miraba el nivel raiz, asi que en el telefono las copias se acumulaban y no se borraban.
+- `ensureDirectory` prueba `listFiles()` y luego `findFile()` antes de crear; si el proveedor
+  devuelve una copia numerada, busca la carpeta original (relistando) y borra la copia; nunca
+  devuelve ni conserva una copia numerada nueva.
+- Descargadores de anime y manga usan `ensureDirectory` para las carpetas `.tmp` y de episodio en
+  lugar de `createDirectory()`.
+- Limpieza: ademas de la raiz, un recorrido en segundo plano (hasta 5 niveles, saltando carpetas
+  con archivos reales) borra copias numeradas vacias cuyo hermano original existe, incluyendo
+  `.nomedia` y `.nomedia (N)` como unicos archivos. Test `StorageManagerTest` para la base del
+  nombre numerado.
+- App 0.4.28 / 213.
+
+## 0.4.27 - Reintentar calidad fallida y aviso de cambio
+
+- Reproductor: al fallar una calidad en una fuente sin lista de servidores, el aviso de cambio
+  automatico muestra el titulo de la siguiente calidad/servidor en vez del nombre interno
+  `no_hoster_list`. Helper `HosterLoader.switchTargetName` con test JVM.
+- Reproductor: tocar una calidad marcada como fallida ya no se ignora; se invalidan los enlaces
+  del episodio, se vuelven a extraer y se reproduce la misma calidad con enlaces nuevos. Si la
+  extraccion falla se avisa con un toast. La seleccion manual cancela el cambio automatico en
+  curso y comparte el mutex para no competir con el; si se cancela una resolucion se restaura el
+  estado de la lista.
+- Reproductor: el boton de recargar servidores invalida el episodio completo (incluida la lista
+  con videos embebidos de fuentes sin servidores) para obtener enlaces frescos.
+- App 0.4.27 / 212.
+
+## 0.4.26 - Crash reports, PullRefresh y busqueda de subtitulos
+
+- Crash: `GlobalExceptionHandler` guarda el informe completo en `files/last_crash.txt` (evita el
+  limite de Intent) con hora, proceso, hilo, actividad actual, ultima pantalla y stack trace
+  completo; `CrashActivity`/`CrashScreen` muestran esos detalles y `CrashLogUtil` los adjunta sin
+  anadir frames falsos del deserializador. Se quita la mencion a Discord de la pantalla de error.
+- PullRefresh: se reemplaza el modificador de Material3 (fallaba en `animateToThreshold` al
+  desmontarse el nodo) por un nested scroll propio estable en todas las pantallas.
+- Subtitulos: al abrir el dialogo se usa primero la busqueda clasica por titulo+episodio;
+  al buscar desde el campo de titulo se intenta la busqueda con relevancia y, si queda vacia,
+  se vuelve a la clasica para no quedarse sin resultados.
+- App 0.4.26 / 211.
+
+## 0.4.25 - Textos de novedades limpios
+
+- Se quita de las novedades de la app cualquier mencion a la correccion del modulo URL y a
+  servicios externos; 0.4.24 solo conserva la entrada de subtitulos automaticos.
+- App 0.4.25 / 210.
+
+## 0.4.24 - Subtitulos automaticos por descargas
+
+- Subtitulos: la descarga automatica vuelve a usar `searchByDownloads` con la consulta simple
+  (titulo del anime, episodio visible y `season=null`) y elige el resultado con mas descargas,
+  como antes de 0.4.22. El dialogo manual conserva la busqueda mejorada y el campo de titulo.
+- URL Module 14.8.1 (1408001): se corrige la apertura de enlaces de video compartidos para que
+  no caigan en la portada como foto (cambio publicado en el modulo, no listado en la app).
+- App 0.4.24 / 209.
+
+## 0.4.23 - Titulo exacto por delante de secuelas
+
+- Subtitulos: en busquedas de una sola palabra (`Naruto`), la coincidencia exacta de
+  `feature_details.parent_title` recibe una bonificacion mayor que un titulo que solo contiene la
+  palabra; la serie exacta queda por delante de `Naruto Shippuden` y `Boruto`. Verificado en
+  emulador con 0.4.22 (dialogo editable, resultados con SxxExx y seleccion sin crash). Test nuevo
+  en `OpenSubtitlesSearchTest`.
+- App 0.4.23 / 208.
+
+## 0.4.22 - Busqueda de subtitulos OpenSubtitles
+
+- Subtitulos: `OpenSubtitlesSearch` limpia titulos con temporada (`2nd Season`, `Season 4`),
+  prueba el titulo completo y luego el prefijo antes de `:`, extrae temporada/episodio del
+  release o de `feature_details`, descarta resultados de otras series y ordena por coincidencia,
+  temporada, episodio, idioma del dispositivo y descargas.
+- El proveedor pide 100 resultados por pagina, reintenta sin filtro de temporada si hace falta y
+  evita llamadas extra cuando ya hay coincidencias suficientes. La busqueda manual y la descarga
+  automatica usan la temporada y el episodio reales del anime/episodio.
+- Dialogo: el titulo es editable y se puede relanzar la busqueda; cada resultado muestra
+  temporada/episodio cuando esta disponible. Tests: `OpenSubtitlesSearchTest` y URL canonica en
+  `SubtitleProviderTest`.
+- App 0.4.22 / 207.
+
+## 0.4.21 - Aviso de actualizacion, descarga de compartidos y subtitulos OpenSubtitles
+
+- Actualizaciones: `MainActivity` comprueba siempre al abrir la app (`forceCheck = true`, sin
+  notificacion duplicada) y muestra un dialogo con la version, las notas del release y los
+  botones "Actualizar ahora" / "Mas tarde". "Mas tarde" silencia esa version durante 24 horas.
+- Videos compartidos: `ExternalDownloadPolicy` decide si un episodio externo necesita URL Module.
+  Los archivos locales compartidos (`file://`) se copian directamente a Descargas y los enlaces
+  directos siguen la descarga normal; solo las paginas web resueltas usan el modulo.
+  Tests: `ExternalDownloadPolicyTest`.
+- Subtitulos: corregida la regex MicroDVD que fallaba al inicializar `SubtitleProviderKt` en
+  Android al añadir un subtitulo descargado; las busquedas usan URL canonica y las consultas
+  demasiado cortas devuelven lista vacia. Tests: `SubtitleProviderTest`.
+- App 0.4.21 / 206.
+
 ## 0.4.20 - Origen de repositorio ocultable y deteccion automatica de webtoons
 
 - Repositorios: ocultar un repositorio ya no elimina sus extensiones disponibles de la lista.

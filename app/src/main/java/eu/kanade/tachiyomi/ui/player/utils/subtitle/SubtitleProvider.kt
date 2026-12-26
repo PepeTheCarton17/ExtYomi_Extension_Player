@@ -16,6 +16,10 @@ data class RemoteSubtitle(
     val format: String,
     /** Provider-internal handle used by [SubtitleProvider.download] (OpenSubtitles REST file id). */
     val fileId: Int,
+    /** Season parsed from the release name or provider metadata, when available. */
+    val season: Int? = null,
+    /** Episode parsed from the release name or provider metadata, when available. */
+    val episode: Int? = null,
 )
 
 /**
@@ -35,6 +39,17 @@ interface SubtitleProvider {
         season: Int?,
         episode: Int?,
     ): List<RemoteSubtitle>
+
+    /**
+     * Legacy ranking used by automatic subtitles: raw provider results ordered only by download
+     * count. The manual search dialog keeps using [search] with its title/season relevance.
+     */
+    suspend fun searchByDownloads(
+        query: String,
+        languages: List<String>,
+        season: Int?,
+        episode: Int?,
+    ): List<RemoteSubtitle> = search(query, languages, season, episode)
 
     /**
      * Downloads [subtitle] and returns the decompressed subtitle file bytes, ready to be
@@ -62,7 +77,7 @@ internal fun detectSubtitleExtension(bytes: ByteArray): String {
 
 private val ASS_HEADER = Regex("""(?im)^\s*\[(script info|events|v4\+? styles)]""")
 private val SRT_TIMECODE = Regex("""\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}""")
-private val MICRODVD_TIMECODE = Regex("""^\s*\{\d+}\{\d+}""")
+private val MICRODVD_TIMECODE = Regex("""^\s*\{\d+\}\{\d+\}""")
 private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
 
 private fun subtitleSampleText(bytes: ByteArray): String {

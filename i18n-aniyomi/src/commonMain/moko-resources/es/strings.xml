@@ -63,6 +63,8 @@
     <string name="url_player_extension_update">Se necesita actualizar la extensión</string>
     <string name="url_player_url_unsupported">URL sin soporte</string>
     <string name="url_player_error">No se pudo abrir esta URL</string>
+    <string name="external_download_video_failed">No se pudo descargar el video</string>
+    <string name="external_download_url_module_failed">No se pudo descargar el video con URL Module</string>
     <string name="url_player_paste">Pegar</string>
     <string name="url_player_module_install">Abrir Extensiones</string>
     <string name="external_share_resolving_title">Abriendo enlace</string>
@@ -345,7 +347,8 @@
     <string name="notification_no_new_episodes">Sin episodios nuevos</string>
     <string name="player_opensubtitles_search">Buscar en OpenSubtitles</string>
     <string name="player_opensubtitles_searching">Buscando subtítulos…</string>
-    <string name="player_opensubtitles_none">No se encontraron subtítulos</string>
+    <string name="player_opensubtitles_none">No se encontraron subtítulos. Prueba con otro título.</string>
+    <string name="player_opensubtitles_query">Título</string>
     <string name="player_opensubtitles_error">No se pudieron buscar los subtítulos</string>
     <string name="player_opensubtitles_added">Subtítulo añadido</string>
     <string name="player_opensubtitles_downloads">%1$d descargas</string>
