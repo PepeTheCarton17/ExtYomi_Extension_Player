@@ -91,8 +91,10 @@ import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
+import eu.kanade.tachiyomi.ui.player.utils.AniSkipResult
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
 import eu.kanade.tachiyomi.ui.player.utils.DownloadSegmentStamps
+import eu.kanade.tachiyomi.ui.player.utils.episodeDurationSecondsFromMillis
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelFontStore
 import eu.kanade.tachiyomi.util.system.DeviceCapabilities
 import eu.kanade.tachiyomi.util.system.powerManager
@@ -102,7 +104,9 @@ import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -149,6 +153,25 @@ class PlayerActivity : BaseActivity() {
     @Volatile
     private var currentPlaybackId = 0
 
+    // Playback id whose file mpv actually started opening; errors/eof from an earlier file that
+    // arrive after handing over the next quality are ignored instead of killing the new one.
+    @Volatile
+    private var currentFileStartedPlaybackId = -1
+
+    // FIFO of playback ids handed to mpv with loadfile. START_FILE events are matched in order so
+    // a queued event from the previous file can never be attributed to the new quality.
+    private val playbackHandoffLock = Any()
+    private val playbackHandoffIds = ArrayDeque<Int>()
+    private val playbackPaths = HashMap<Int, String>()
+
+    // Serializes the native loadfile calls with the FIFO order above. Deliberately separate from
+    // playbackHandoffLock: MPV.command is a synchronous native call, and event() on the UI thread
+    // must never wait for it while handling START_FILE/FILE_LOADED.
+    private val playbackCommandLock = Any()
+
+    @Volatile
+    private var currentMpvPlaybackId = -1
+
     // Async work tied to the file currently handed to mpv. Cancelled as soon as another file is
     // handed over so a slow quality/AniSkip response can never merge stale chapters afterwards.
     @Volatile
@@ -162,6 +185,12 @@ class PlayerActivity : BaseActivity() {
 
     @Volatile
     private var aniSkipRequestedPlaybackId = -1
+
+    @Volatile
+    private var aniSkipUsedPlayerDuration = false
+
+    @Volatile
+    private var aniSkipRequestGeneration = 0L
 
     /** Server an extension started for the video currently playing, stopped on the next video. */
     private var httpServer: HttpServer? = null
@@ -201,8 +230,6 @@ class PlayerActivity : BaseActivity() {
     }
 
     companion object {
-        private const val ANISKIP_DURATION_TIMEOUT_MS = 15_000L
-
         fun newIntent(
             context: Context,
             animeId: Long?,
@@ -820,6 +847,10 @@ class PlayerActivity : BaseActivity() {
 
         player.isExiting = false
         viewModel.resumeStallWatchdog()
+        val resumedPosition = runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull()?.toFloat()
+            ?: player.timePos?.toFloat()
+        viewModel.onPlayerResumed(resumedPosition)
+        ensureCurrentFileLoaded()
         super.onResume()
 
         viewModel.currentVolume.update {
@@ -939,6 +970,12 @@ class PlayerActivity : BaseActivity() {
     /** Called by the mpv observer when the current video fails; returns whether it was handled. */
     internal fun handlePlaybackError(message: String): Boolean {
         if (player.isExiting) return false
+        if (currentFileStartedPlaybackId != currentPlaybackId) {
+            logcat(LogPriority.WARN) {
+                "Ignoring media error from the previous file (id=$currentPlaybackId): $message"
+            }
+            return true
+        }
         return viewModel.onPlaybackError(currentPlaybackId, message)
     }
 
@@ -948,6 +985,7 @@ class PlayerActivity : BaseActivity() {
         if (player.isExiting) return
         when (property) {
             "time-pos" -> {
+                if (currentFileStartedPlaybackId != currentPlaybackId) return
                 // Chapter skipping must not depend on the early-end detector accepting the
                 // position: a rejected sample only means "don't save progress", not "ignore
                 // chapters" (otherwise AniSkip/auto-skip can go silent for the whole episode).
@@ -955,6 +993,7 @@ class PlayerActivity : BaseActivity() {
                 viewModel.setChapter(value.toFloat())
             }
             "demuxer-cache-time" -> {
+                if (currentFileStartedPlaybackId != currentPlaybackId) return
                 viewModel.updateReadAhead(value = value)
                 viewModel.onLoadingProgress()
             }
@@ -962,12 +1001,13 @@ class PlayerActivity : BaseActivity() {
             "volume-max" -> viewModel.volumeBoostCap = value.toInt() - 100
             // "chapter" -> viewModel.updateChapter(value)
             "duration" -> {
+                if (currentFileStartedPlaybackId != currentPlaybackId) return
                 viewModel.duration.update { value.toFloat() }
                 // A late duration may be what lets a chapter skip decide its end (and it also
                 // makes the skip planner evaluate the current position again).
                 viewModel.setChapter(viewModel.pos.value)
-                if (currentPlaybackId == chaptersReadyPlaybackId) {
-                    requestAniSkip(currentPlaybackId, value.toInt())
+                if (currentPlaybackId == chaptersReadyPlaybackId && value > 0) {
+                    requestAniSkip(currentPlaybackId, value.toInt(), fromPlayer = true)
                 }
             }
             "user-data/current-anime/intro-length" -> viewModel.setAnimeSkipIntroLength(value)
@@ -976,6 +1016,7 @@ class PlayerActivity : BaseActivity() {
 
     internal fun onObserverEvent(property: String) {
         if (player.isExiting) return
+        if (currentFileStartedPlaybackId != currentPlaybackId) return
         when (property) {
             "chapter-list" -> {
                 viewModel.loadChapters()
@@ -1054,20 +1095,69 @@ class PlayerActivity : BaseActivity() {
     }
 
     internal fun event(eventId: Int) {
+        if (eventId == MPVLib.mpvEventId.MPV_EVENT_START_FILE) {
+            // Always consume the FIFO entry, even while the activity is paused; otherwise a
+            // skipped event leaves every following playback id one step behind.
+            val startedId = synchronized(playbackHandoffLock) {
+                val currentId = currentPlaybackId
+                when {
+                    playbackHandoffIds.isNotEmpty() -> playbackHandoffIds.removeFirst()
+                    playbackPaths.containsKey(currentId) -> currentId
+                    else -> null
+                }
+            }
+            if (startedId != null) {
+                currentMpvPlaybackId = startedId
+                currentFileStartedPlaybackId = startedId
+            }
+            if (player.isExiting) return
+            return
+        }
         if (player.isExiting) return
         when (eventId) {
             MPVLib.mpvEventId.MPV_EVENT_FILE_LOADED -> {
-                val playbackId = currentPlaybackId
+                val expectedId = currentPlaybackId
+                var playbackId = currentMpvPlaybackId
+                if (playbackId != expectedId) {
+                    // If mpv coalesced two loadfiles into one START_FILE, resync to the latest
+                    // handed file, but only when mpv's actual path matches that file (a late
+                    // FILE_LOADED of the previous file must never be applied to the new one).
+                    val expectedPath = synchronized(playbackHandoffLock) {
+                        playbackPaths[expectedId]
+                    }
+                    val actualPath = runCatching { MPVLib.getPropertyString("path") }.getOrNull()
+                    if (expectedPath.isNullOrEmpty() || actualPath != expectedPath) return
+                    val canResync = synchronized(playbackHandoffLock) {
+                        if (currentPlaybackId != expectedId ||
+                            playbackPaths[expectedId] != actualPath
+                        ) {
+                            return
+                        }
+                        if (playbackHandoffIds.contains(expectedId)) {
+                            playbackHandoffIds.clear()
+                            true
+                        } else {
+                            playbackHandoffIds.isEmpty()
+                        }
+                    }
+                    if (!canResync) return
+                    playbackId = expectedId
+                    currentMpvPlaybackId = playbackId
+                    currentFileStartedPlaybackId = playbackId
+                }
+                if (currentPlaybackId != expectedId) return
+                currentFileStartedPlaybackId = playbackId
                 fileLoadedJob?.cancel()
                 fileLoadedJob = viewModel.viewModelScope.launchIO { fileLoaded(playbackId) }
             }
             MPVLib.mpvEventId.MPV_EVENT_SEEK -> viewModel.isLoading.update { true }
             MPVLib.mpvEventId.MPV_EVENT_PLAYBACK_RESTART -> {
+                if (currentFileStartedPlaybackId != currentPlaybackId) return
                 player.isExiting = false
-                viewModel.onPlaybackRestart(
-                    currentPlaybackId,
-                    player.timePos?.toFloat() ?: viewModel.pos.value,
-                )
+                val position = runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull()?.toFloat()
+                    ?: player.timePos?.toFloat()
+                    ?: viewModel.pos.value
+                viewModel.onPlaybackRestart(currentPlaybackId, position)
             }
         }
     }
@@ -1357,6 +1447,7 @@ class PlayerActivity : BaseActivity() {
         viewModel.panelShown.update { _ -> Panels.None }
         viewModel.pause()
         viewModel.isLoading.update { _ -> true }
+        resetFilePlaybackJobs()
         viewModel.resetState()
 
         lifecycleScope.launch {
@@ -1414,11 +1505,15 @@ class PlayerActivity : BaseActivity() {
         )
     }
 
-    fun setVideo(video: Video?, position: Long? = null) {
-        if (player.isExiting) return
-        if (video == null) return
+    /** Recovers a FILE_LOADED that was dropped while the activity was in the background. */
+    private fun ensureCurrentFileLoaded() {
+        val playbackId = currentPlaybackId
+        if (player.isExiting || currentFileStartedPlaybackId != playbackId) return
+        if (chaptersReadyPlaybackId == playbackId || fileLoadedJob?.isActive == true) return
+        fileLoadedJob = viewModel.viewModelScope.launchIO { fileLoaded(playbackId) }
+    }
 
-        // The previous file's pending setup/AniSkip work must not touch the new video.
+    private fun resetFilePlaybackJobs() {
         synchronized(this) {
             fileLoadedJob?.cancel()
             fileLoadedJob = null
@@ -1426,7 +1521,21 @@ class PlayerActivity : BaseActivity() {
             aniSkipJob = null
             chaptersReadyPlaybackId = -1
             aniSkipRequestedPlaybackId = -1
+            aniSkipUsedPlayerDuration = false
+            aniSkipRequestGeneration++
+            currentFileStartedPlaybackId = -1
+            synchronized(playbackHandoffLock) {
+                playbackPaths.clear()
+            }
         }
+    }
+
+    fun setVideo(video: Video?, position: Long? = null) {
+        if (player.isExiting) return
+        if (video == null) return
+
+        // The previous file's pending setup/AniSkip work must not touch the new video.
+        resetFilePlaybackJobs()
 
         // The server of the previous extension video is no longer needed.
         httpServer?.stop()
@@ -1434,6 +1543,7 @@ class PlayerActivity : BaseActivity() {
         viewModel.resetTracksForVideoLoad()
 
         currentPlaybackId = viewModel.onVideoHandedToPlayer()
+        currentFileStartedPlaybackId = -1
         setHttpOptions(video)
 
         var startPositionSeconds = 0f
@@ -1519,15 +1629,28 @@ class PlayerActivity : BaseActivity() {
             logcat(LogPriority.INFO) {
                 "Playback URL host=${videoUrl.toUri().host} proxied=${videoUrl != playVideo.videoUrl}"
             }
-            MPVLib.command(
+            handOffToMpv(
+                currentPlaybackId,
                 arrayOf(
                     "loadfile",
-                    parseVideoUrl(videoUrl),
+                    parseVideoUrl(videoUrl) ?: videoUrl,
                     "replace",
                     "0",
                     videoOptions,
                 ),
             )
+        }
+    }
+
+    private fun handOffToMpv(playbackId: Int, command: Array<String>) {
+        // Keep the FIFO order identical to the order mpv receives the loadfile commands without
+        // holding playbackHandoffLock across the synchronous native call.
+        synchronized(playbackCommandLock) {
+            synchronized(playbackHandoffLock) {
+                command.getOrNull(1)?.let { playbackPaths[playbackId] = it }
+                playbackHandoffIds.addLast(playbackId)
+            }
+            MPVLib.command(command)
         }
     }
 
@@ -1567,7 +1690,8 @@ class PlayerActivity : BaseActivity() {
             val torrentUrl = torrentServerUtils.getTorrentPlayLink(torrent, 0)
 
             if (playbackId != currentPlaybackId || player.isExiting) return
-            MPVLib.command(
+            handOffToMpv(
+                playbackId,
                 arrayOf(
                     "loadfile",
                     torrentUrl,
@@ -1595,7 +1719,8 @@ class PlayerActivity : BaseActivity() {
         val videoTorrentUrl = torrentServerUtils.getTorrentPlayLink(currentTorrent, index)
 
         if (playbackId != currentPlaybackId || player.isExiting) return
-        MPVLib.command(
+        handOffToMpv(
+            playbackId,
             arrayOf(
                 "loadfile",
                 videoTorrentUrl,
@@ -1703,32 +1828,43 @@ class PlayerActivity : BaseActivity() {
         setupPlayerOrientation()
         if (player.isExiting || playbackId != currentPlaybackId) return
         setupChapters(playbackId)
-        // A downloaded file has none of the source's timestamps; use the ones saved at download
-        setupDownloadSegments(playbackId)
+        // A downloaded file has none of the source's timestamps; use the ones saved at download.
+        // A failure reading segments must never leave chapter skipping/tracks/AniSkip unready.
+        try {
+            setupDownloadSegments(playbackId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Failed to read downloaded chapter segments" }
+        }
         if (player.isExiting || playbackId != currentPlaybackId) return
-        setupTracks()
+        viewModel.onChaptersReady()
         chaptersReadyPlaybackId = playbackId
+        setupTracks(playbackId)
         if (!canRequestAniSkip(playbackId)) return
 
-        // aniSkip stuff. mpv reports the duration a moment after FILE_LOADED, so querying here
-        // with a null/zero duration used to return no stamps and leave the skip button missing.
-        var duration = player.duration?.takeIf { it > 0 }
-        val deadline = System.currentTimeMillis() + ANISKIP_DURATION_TIMEOUT_MS
-        while (duration == null && System.currentTimeMillis() < deadline) {
-            if (player.isExiting || playbackId != currentPlaybackId) return
-            if (aniSkipRequestedPlaybackId == playbackId) break
-            delay(250)
-            duration = player.duration?.takeIf { it > 0 }
-        }
-        if (duration != null) {
-            requestAniSkip(playbackId, duration)
-        }
+        // Request immediately instead of waiting for mpv's duration: some HLS qualities never
+        // report it. The episode length or 0 lets AniSkip return its entries; if the real player
+        // duration arrives later, requestAniSkip refreshes once with it.
+        val playerDuration = player.duration?.takeIf { it > 0 }
+            ?: viewModel.duration.value.takeIf { it > 0 }?.toInt()
+        val fallbackDuration = episodeDurationSecondsFromMillis(
+            viewModel.currentEpisode.value?.total_seconds ?: 0L,
+        )
+        requestAniSkip(
+            playbackId,
+            playerDuration ?: fallbackDuration,
+            fromPlayer = playerDuration != null,
+        )
     }
 
-    private fun canRequestAniSkip(playbackId: Int): Boolean {
+    private fun canRequestAniSkip(playbackId: Int, fromPlayer: Boolean = false): Boolean {
         if (player.isExiting || playbackId != currentPlaybackId) return false
         if (playbackId != chaptersReadyPlaybackId) return false
-        if (aniSkipRequestedPlaybackId == playbackId) return false
+        if (aniSkipRequestedPlaybackId == playbackId) {
+            // A fallback length is refined once when mpv finally reports the real duration.
+            if (!fromPlayer || aniSkipUsedPlayerDuration) return false
+        }
         if (!viewModel.introSkipEnabled || viewModel.isCarouselMode.value) return false
         if (!playerPreferences.aniSkipEnabled().get()) return false
         if (
@@ -1741,26 +1877,50 @@ class PlayerActivity : BaseActivity() {
     }
 
     /**
-     * Fetches AniSkip once for [playbackId] and merges the result only if that same file is still
-     * the one handed to mpv. Triggered by file setup and again if the duration arrives later.
+     * Fetches AniSkip for [playbackId] and merges the result only if that same file is still the
+     * one handed to mpv. A fallback length can be refined once when mpv reports the real duration.
      */
     @Synchronized
-    private fun requestAniSkip(playbackId: Int, duration: Int) {
-        if (duration <= 0 || !canRequestAniSkip(playbackId)) return
+    private fun requestAniSkip(playbackId: Int, duration: Int, fromPlayer: Boolean = false) {
+        if (duration < 0 || !canRequestAniSkip(playbackId, fromPlayer)) return
         val episodeId = viewModel.currentEpisode.value?.id ?: return
-        aniSkipRequestedPlaybackId = playbackId
+        val hadPlayerDuration = fromPlayer && duration > 0
+        val requestDuration = duration.takeIf { it > 0 }
+        val generation = ++aniSkipRequestGeneration
         aniSkipJob?.cancel()
         aniSkipJob = viewModel.viewModelScope.launchIO {
-            val stamps = runCatching { viewModel.aniSkipResponse(duration) }.getOrNull() ?: return@launchIO
-            if (player.isExiting || playbackId != currentPlaybackId) return@launchIO
-            if (viewModel.currentEpisode.value?.id != episodeId) return@launchIO
-            val localized = stamps.map { stamp ->
+            var response: AniSkipResult? = null
+            for (attempt in 0..1) {
+                if (generation != aniSkipRequestGeneration) return@launchIO
+                if (player.isExiting || playbackId != currentPlaybackId) return@launchIO
+                if (viewModel.currentEpisode.value?.id != episodeId) return@launchIO
+                response = runCatching { viewModel.aniSkipResponse(requestDuration) }.getOrNull()
+                if (!response?.stamps.isNullOrEmpty()) break
+                if (attempt == 0) delay(1_500)
+            }
+            val outcome = response?.takeIf { !it.stamps.isNullOrEmpty() } ?: return@launchIO
+            val localized = outcome.stamps.map { stamp ->
                 val name = stamp.type.getStringRes()?.let(::stringResource) ?: stamp.name
                 if (name == stamp.name) stamp else stamp.copy(name = name)
             }
-            viewModel.setAniSkipTimestamps(localized, duration)
-            viewModel.resetChapterSkipState()
-            viewModel.setChapter(player.timePos?.toFloat() ?: viewModel.pos.value)
+            // mpv may never report a duration on some HLS streams and the extension may not know
+            // the episode length either. Only then use the AniSkip upload length so chapters know
+            // where the video ends, letting ending skips close/advance instead of dangling.
+            val chaptersDuration = requestDuration ?: outcome.episodeLengthSeconds
+            currentCoroutineContext().ensureActive()
+            if (generation != aniSkipRequestGeneration) return@launchIO
+            if (player.isExiting || playbackId != currentPlaybackId) return@launchIO
+            if (viewModel.currentEpisode.value?.id != episodeId) return@launchIO
+            synchronized(this@PlayerActivity) {
+                if (generation != aniSkipRequestGeneration) return@launchIO
+                if (player.isExiting || playbackId != currentPlaybackId) return@launchIO
+                if (viewModel.currentEpisode.value?.id != episodeId) return@launchIO
+                // Mark the request as done only after merging stamps, so a failed or cancelled
+                // response can be retried (for example when mpv reports the duration later).
+                aniSkipRequestedPlaybackId = playbackId
+                aniSkipUsedPlayerDuration = hadPlayerDuration
+                viewModel.applyAniSkipTimestamps(localized, chaptersDuration)
+            }
         }
     }
 
@@ -1791,7 +1951,7 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
-    private fun setupTracks() {
+    private fun setupTracks(playbackId: Int) {
         if (player.isExiting) return
         viewModel.isLoadingTracks.update { _ -> true }
 
@@ -1836,6 +1996,16 @@ class PlayerActivity : BaseActivity() {
         }
 
         viewModel.isLoadingTracks.update { _ -> false }
+        // Don't rely only on mpv's track-list event: it can arrive before isLoadingTracks is
+        // cleared (then loadTracks skips onFinishLoadingTracks) or be coalesced while switching
+        // episodes, leaving the player loading forever and the stall watchdog firing.
+        viewModel.loadTracks()
+        viewModel.viewModelScope.launchIO {
+            delay(500)
+            if (!player.isExiting && playbackId == currentPlaybackId) {
+                viewModel.loadTracks()
+            }
+        }
     }
 
     private fun setupChapters(playbackId: Int) {
@@ -1905,6 +2075,7 @@ class PlayerActivity : BaseActivity() {
     private fun endFile(eofReached: Boolean) {
         if (viewModel.isCarouselMode.value) return
         if (!eofReached) return
+        if (currentFileStartedPlaybackId != currentPlaybackId) return
         // A fallback source that ends almost immediately never really played (it decoded to nothing,
         // e.g. a broken stream). Move on to the next candidate source instead of sitting on a black
         // screen. Scoped to fallback sessions so normal playback is untouched.
@@ -1917,7 +2088,12 @@ class PlayerActivity : BaseActivity() {
             // finished loading/playing (loading is still true). A genuinely watched video ends with
             // loading=false, and a spurious mid-load eof sits at pos≈0 — neither matches this. When it
             // does, move on to the next candidate source.
-            val brokenStream = loading && dur >= 1f && pos >= dur - FALLBACK_END_TOLERANCE_SECONDS
+            // A file that actually advanced playback (even only for a few seconds) is not a
+            // broken stream: loading can still be true while tracks are being added.
+            val brokenStream = loading &&
+                dur >= 1f &&
+                pos >= dur - FALLBACK_END_TOLERANCE_SECONDS &&
+                !viewModel.hasPlaybackProgressed()
             if (brokenStream) {
                 viewModel.onFallbackPlaybackFailed()
                 return
@@ -1925,7 +2101,7 @@ class PlayerActivity : BaseActivity() {
         }
         // Short/odd containers report integer time-pos a second short of the duration at EOF.
         // Keep the end at the full duration so the timer doesn't end at 2/3 or 7/8.
-        val totalDuration = viewModel.duration.value
+        val totalDuration = viewModel.effectiveDurationSeconds()
         if (totalDuration >= 1f && viewModel.pos.value >= totalDuration - 2f) {
             viewModel.snapPositionToDuration()
         }
@@ -1936,7 +2112,7 @@ class PlayerActivity : BaseActivity() {
         // file transitions (position far from the end). Acting on those would instantly skip
         // to the next episode and loop through the whole list. Only auto-advance once playback
         // has actually reached (near) the end of the current episode.
-        val duration = viewModel.duration.value
+        val duration = viewModel.effectiveDurationSeconds()
         if (viewModel.isLoadingEpisode.value || duration < 1f) return
         if (viewModel.pos.value < duration - 5f) return
         viewModel.changeEpisode(previous = false, autoPlay = true)

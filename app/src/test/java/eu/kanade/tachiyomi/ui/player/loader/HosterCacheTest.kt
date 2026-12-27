@@ -150,6 +150,24 @@ class HosterCacheTest {
     }
 
     @Test
+    fun `restoring drops legacy resolved video lists`() {
+        val hoster = hoster("Voe")
+        val writer = cache()
+        writer.putVideos(
+            1L,
+            hoster,
+            listOf(video("https://cdn.example/1080.mp4").copy(initialized = true)),
+            episodeUrl = "episode-1",
+        )
+        val snapshot = writer.toSnapshot()
+
+        val reader = cache()
+        reader.restore(snapshot)
+
+        assertNull(reader.getVideos(1L, hoster, "episode-1"))
+    }
+
+    @Test
     fun `bounded maps evict the oldest entries`() {
         val cache = cache(maxEpisodes = 2)
         cache.putHosters(1L, "episode-1", listOf(hoster("Voe")))

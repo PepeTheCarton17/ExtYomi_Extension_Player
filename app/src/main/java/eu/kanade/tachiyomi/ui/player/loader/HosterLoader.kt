@@ -10,7 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import kotlin.coroutines.cancellation.CancellationException
 
 class HosterLoader {
@@ -78,10 +81,15 @@ class HosterLoader {
          * @return the indices of the hoster & video, `null` when an earlier hoster is still
          * loading, or `(-1, -1)` when every hoster settled without a playable video.
          */
-        fun selectNextInOrder(hosterState: List<HosterState>): Pair<Int, Int>? {
+        fun selectNextInOrder(
+            hosterState: List<HosterState>,
+            excluded: (Int, Video) -> Boolean = { _, _ -> false },
+        ): Pair<Int, Int>? {
             hosterState.forEachIndexed { hosterIdx, state ->
                 if (state !is HosterState.Ready) return@forEachIndexed
-                val videoIdx = state.indexOfFirstPlayable { it.preferred }
+                val videoIdx = state.indexOfFirstPlayable { video ->
+                    video.preferred && !excluded(hosterIdx, video)
+                }
                 if (videoIdx != -1) return hosterIdx to videoIdx
             }
 
@@ -90,7 +98,9 @@ class HosterLoader {
                     is HosterState.Loading -> return null
 
                     is HosterState.Ready -> {
-                        val videoIdx = state.indexOfFirstPlayable { it.canPlay() }
+                        val videoIdx = state.indexOfFirstPlayable { video ->
+                            video.canPlay() && !excluded(hosterIdx, video)
+                        }
                         if (videoIdx != -1) return hosterIdx to videoIdx
                     }
 
@@ -120,6 +130,7 @@ class HosterLoader {
          */
         fun failsWholeHoster(errorMessage: String): Boolean =
             errorMessage.contains("unrecognized file format", ignoreCase = true) ||
+                errorMessage.contains("recognize file format", ignoreCase = true) ||
                 isRateLimited(errorMessage)
 
         /** Whether the host answered 429: asking it again for fresh links only extends the limit. */
@@ -129,16 +140,52 @@ class HosterLoader {
         // A bare "429" also shows up in the ports and URLs of the failing link
         private val RATE_LIMITED = Regex("""\bHTTP error 429\b""", RegexOption.IGNORE_CASE)
 
-        /** [state] with every video not tried yet marked as failed, so the next hoster is picked. */
+        /**
+         * [state] with the untried videos marked as failed for this failover chain. Qualities that
+         * already played (`READY`) keep their state: one quality failing must never mark a working
+         * quality as broken.
+         */
         fun withUntriedFailed(state: HosterState.Ready): HosterState.Ready = state.copy(
             videoState = state.videoState.map { videoState ->
-                if (videoState == Video.State.QUEUE || videoState == Video.State.READY) {
-                    Video.State.ERROR
-                } else {
-                    videoState
-                }
+                if (videoState == Video.State.QUEUE) Video.State.ERROR else videoState
             },
         )
+
+        /**
+         * Combines a freshly extracted [refreshed] list with the previously [previous] state.
+         * The fresh links are always kept (signed URLs expire, especially HLS ones): the failed
+         * title is marked `ERROR` when [markFailedError] is true and every other fresh quality
+         * starts as `QUEUE` so stale failures from an earlier attempt cannot poison it. A manual
+         * retry (markFailedError = false) revives only the clicked title and keeps the other
+         * previously failed qualities as `ERROR`.
+         */
+        fun mergeRefreshedState(
+            previous: HosterState.Ready?,
+            refreshed: HosterState.Ready,
+            failedTitle: String?,
+            markFailedError: Boolean = true,
+        ): HosterState.Ready {
+            val oldByTitle = mutableMapOf<String, Int>()
+            previous?.videoList?.forEachIndexed { index, video ->
+                oldByTitle.putIfAbsent(video.videoTitle.trim().lowercase(), index)
+            }
+            val failedKey = failedTitle?.trim()?.lowercase()
+            val states = MutableList(refreshed.videoList.size) { Video.State.QUEUE }
+            for (index in refreshed.videoList.indices) {
+                val titleKey = refreshed.videoList[index].videoTitle.trim().lowercase()
+                if (failedKey != null && titleKey == failedKey) {
+                    states[index] = if (markFailedError) Video.State.ERROR else Video.State.QUEUE
+                    continue
+                }
+                if (!markFailedError) {
+                    val oldIndex = oldByTitle[titleKey]
+                    if (oldIndex != null && previous?.videoState?.getOrNull(oldIndex) == Video.State.ERROR) {
+                        states[index] = Video.State.ERROR
+                    }
+                }
+            }
+            return refreshed.copy(videoState = states)
+        }
 
         private fun HosterState.Ready.indexOfFirstPlayable(predicate: (Video) -> Boolean): Int {
             return videoList.indices.firstOrNull { idx ->
@@ -314,21 +361,67 @@ class HosterLoader {
         }
 
         suspend fun getResolvedVideo(source: AnimeSource?, video: Video): Video? {
-            val resolvedVideo = if (source is AnimeHttpSource && !video.initialized) {
-                try {
-                    source.resolveVideo(video)
-                } catch (e: Exception) {
-                    if (e is CancellationException) {
-                        throw e
+            if (source is AnimeHttpSource && !video.initialized) {
+                // Resolving can hit a transient network/signing failure; one retry avoids marking
+                // a working HLS quality as broken on a single blip.
+                repeat(2) { attempt ->
+                    try {
+                        val resolved = source.resolveVideo(video)
+                        val playableUrl = normalizePlayableVideoUrl(resolved?.videoUrl)
+                        if (resolved != null && playableUrl != null) {
+                            return resolved.copy(videoUrl = playableUrl, initialized = true)
+                        }
+                        if (resolved != null) {
+                            logcat(LogPriority.WARN) {
+                                "Video '${video.videoTitle}' resolved to an unplayable URL; skipping it"
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        logcat(LogPriority.WARN, e) {
+                            "Failed to resolve video '${video.videoTitle}' (attempt ${attempt + 1})"
+                        }
                     }
-
-                    null
+                    if (attempt == 0) delay(250)
                 }
-            } else {
-                video
+                return null
             }
+            val playableUrl = normalizePlayableVideoUrl(video.videoUrl)
+            if (playableUrl == null) {
+                logcat(LogPriority.WARN) {
+                    "Video '${video.videoTitle}' has an unplayable URL; skipping it"
+                }
+                return null
+            }
+            return video.copy(videoUrl = playableUrl, initialized = true)
+        }
 
-            return resolvedVideo?.copy(initialized = true)
+        /**
+         * Returns a URL mpv can open, or null for placeholders some hosters return when a video is
+         * unavailable (relative paths such as `/embed/novideo.mp4`, the literal `null`, etc.).
+         * Rejecting them here lets playback move to the next quality immediately instead of
+         * handing an invalid path to mpv.
+         */
+        internal fun normalizePlayableVideoUrl(url: String?): String? {
+            val trimmed = url?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val candidate = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+            val lower = candidate.lowercase()
+            if (lower == "null" || lower.startsWith("about:") || lower.startsWith("javascript:")) {
+                return null
+            }
+            if (candidate.startsWith("/")) return null
+            val scheme = candidate.substringBefore(':', missingDelimiterValue = "")
+            if (
+                scheme.isEmpty() ||
+                !scheme.first().isLetter() ||
+                scheme.any { !it.isLetterOrDigit() && it !in "+-." }
+            ) {
+                return null
+            }
+            val path = lower.substringBefore('?').substringBefore('#')
+            if (path == "novideo.mp4" || path.endsWith("/novideo.mp4")) return null
+            return candidate
         }
     }
 }

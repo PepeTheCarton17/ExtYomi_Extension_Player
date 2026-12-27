@@ -176,18 +176,28 @@ class HosterCache(
 
     /** Adds the unexpired entries of [snapshot], skipping any list that no longer parses. */
     fun restore(snapshot: HosterCacheSnapshot) = synchronized(this) {
-        snapshot.hosters.restoreInto(hosters, hosterTtl()) { it.toHosterList() }
-        snapshot.videos.restoreInto(videos, videoTtl()) { it.toVideoList() }
+        snapshot.hosters.restoreInto(hosters, hosterTtl(), parse = { it.toHosterList() })
+        // Older versions could persist resolved links (initialized = true), which expire like
+        // any signed URL; drop those lists so the extension resolves fresh links instead.
+        snapshot.videos.restoreInto(
+            videos,
+            videoTtl(),
+            parse = { it.toVideoList() },
+            accept = { list -> list.none { it.initialized } },
+        )
     }
 
     private fun <T> List<HosterCacheSnapshot.Entry>.restoreInto(
         target: BoundedMap<String, Entry<T>>,
         ttl: Duration,
         parse: (String) -> T,
+        accept: (T) -> Boolean = { true },
     ) {
         filter { clock() - it.storedAt < ttl.inWholeMilliseconds }.forEach { stored ->
             try {
-                target[stored.key] = Entry(parse(stored.list), stored.storedAt)
+                val value = parse(stored.list)
+                if (!accept(value)) return@forEach
+                target[stored.key] = Entry(value, stored.storedAt)
             } catch (e: Exception) {
                 logcat(LogPriority.WARN, e) { "Skipping unreadable cached hoster list" }
             }
