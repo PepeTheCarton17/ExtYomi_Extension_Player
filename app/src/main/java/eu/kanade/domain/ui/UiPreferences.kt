@@ -3,6 +3,7 @@ package eu.kanade.domain.ui
 import eu.kanade.domain.ui.model.AppIcon
 import eu.kanade.domain.ui.model.AppTheme
 import eu.kanade.domain.ui.model.ExploreSwipeMode
+import eu.kanade.domain.ui.model.HistoryDesign
 import eu.kanade.domain.ui.model.HomeFeedSort
 import eu.kanade.domain.ui.model.HomeFeedStyle
 import eu.kanade.domain.ui.model.HomeTabsMode
@@ -122,6 +123,15 @@ class UiPreferences(
     fun exploreShowStandaloneApps() =
         preferenceStore.getBoolean("pref_explore_show_standalone_apps", true)
 
+    // Explore tabs hidden from its settings (Home and standalone apps keep their own preferences).
+    fun exploreHiddenSections() = preferenceStore.getStringSet("pref_explore_hidden_sections", emptySet())
+
+    // Order of the Explore tabs, as a comma-separated list of ExploreSection prefKeys.
+    fun exploreOrder() = preferenceStore.getString("pref_explore_order", "")
+
+    // ExploreSection prefKey opened by default when entering Explore.
+    fun exploreDefaultSection() = preferenceStore.getString("pref_explore_default_section", "")
+
     fun exploreInvertSwipe() = preferenceStore.getBoolean("pref_explore_invert_swipe", false)
 
     // Library selection actions as a vertical list under the entries instead of the bottom bar row.
@@ -143,6 +153,9 @@ class UiPreferences(
 
     // Which Manga/Anime sub-tabs are shown (and the default) in Updates/History/Browse.
     fun homeTabsMode() = preferenceStore.getEnum("home_tabs_mode", HomeTabsMode.ALL)
+
+    // Design of the History screen; SYSTEM_DEFAULT keeps the legacy history.
+    fun historyDesign() = preferenceStore.getEnum("pref_history_design", HistoryDesign.COMPACT)
 
     // Scope of a generated standalone app: the single extension it is built around.
     fun standaloneSourceId() = preferenceStore.getLong("standalone_source_id", -1L)

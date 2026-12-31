@@ -288,6 +288,95 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
 - Tests nuevos: `AppChangelogTest` y casos de politica/serializacion en `DeviceSyncFoundationTest`.
 - App 0.4.16 / 201.
 
+## 0.4.41 - Extensiones en segundo plano (evita ANR al abrir en WSA)
+
+- `MangaExtensionManager` y `AnimeExtensionManager` ya no cargan las extensiones de forma sincrona
+  en el constructor: la carga inicial corre en `Dispatchers.IO` con `ExtensionInitialization` y
+  `isInitialized` solo pasa a `true` al terminar (tambien si falla). Injekt ya no retiene el lock
+  del singleton mientras una extension inicializa WebView u otro codigo lento, que congelaba el
+  hilo principal y los workers (ANR `SystemJobService` en WSA).
+- `installedExtensionsFlow`/`untrustedExtensionsFlow` se actualizan junto a sus mapas bajo el mismo
+  lock, y `AndroidMangaSourceManager`/`AndroidAnimeSourceManager` esperan
+  `extensionManager.isInitialized` antes de publicar fuentes y marcarse como inicializados (sin
+  emision vacia prematura).
+- `MangaLibraryUpdateJob`/`AnimeLibraryUpdateJob`, las pantallas de Biblioteca e Historial esperan
+  `sourceManager.isInitialized` antes de mapear fuentes; recargas completas serializadas con `Mutex`.
+- Tests nuevos: `ExtensionInitializationTest`. App 0.4.41 / 226.
+- Historial: se elimina por completo el gesto de deslizar para borrar (`HistorySwipeToRemove`,
+  `HistoryRowSwipe` y `HistorySwipe`) en Compacto y Detallado, incluido el bloqueo del pager
+  durante el arrastre. El swipe horizontal vuelve a cambiar de pestaña (Anime/Manga/Novelas) y el
+  borrado sigue disponible desde la hoja de acciones, la selección múltiple y los botones.
+- Biblioteca: `LibrarySelectionActionsPopup` ya no usa el fallback por encima de la entrada.
+  Coloca el recuadro debajo si cabe sobre la barra inferior; si no, a la derecha o izquierda
+  alineado con el borde superior de la entrada; y si no hay sitio, lo mantiene junto a la entrada
+  justo encima de la barra. `calculateLibraryActionsPopupPosition` es pura y tiene
+  `LibraryActionsPopupPositionTest` (5 casos).
+- Crash externo `DeadSystemRuntimeException` (POCO, Android 15, 0.4.40): al morir
+  `system_server`, `PackageManager.getPackageInfo` lanzó `DeadSystemException` durante la
+  composición de `MangaSourceIcon` al leer el icono de una extensión. `MangaExtensionLoader` y
+  `AnimeExtensionLoader` capturan fallos `RuntimeException` del `PackageManager` (también al listar
+  paquetes o leer archivos privados) y devuelven null; `getAppIconForSource` ya no usa `!!` y
+  tolera fallos al cargar el icono.
+- Revisión del PR de ANR: `getInstalledExtensionSigners` protege también el archivo privado, y
+  `AndroidMangaSourceManager`/`AndroidAnimeSourceManager` esperan la carga inicial con
+  `awaitInitializedOrTimeout` (30 s) para que una extensión colgada no deje Biblioteca, Historial
+  ni los jobs de actualización esperando para siempre; si vence el plazo publican las fuentes
+  disponibles y se actualizan cuando llega la emisión de extensiones. Tests nuevos en
+  `ExtensionInitializationTest`.
+
+## 0.4.42 - Borrado multiple del Historial
+
+- `HistoryRemovalCoordinator` persiste el borrado en cuanto se pulsa Eliminar (o se borra una fila)
+  en lugar de esperar a que termine el snackbar de deshacer: oculta las filas al instante, encola
+  el reset en un scope IO independiente del `screenModelScope` y deshace solo si se pulsa Deshacer,
+  restaurando cada entrada con su `itemId` y `viewedAt` mediante `UpsertMangaHistory` /
+  `UpsertAnimeHistory`. Si se sale de la pantalla con el snackbar visible el borrado ya quedó
+  guardado; antes el commit se cancelaba con el modelo/actividad y las filas volvían a aparecer.
+- Las operaciones de borrar/deshacer/confirmar se encadenan en orden para que un Deshacer inmediato
+  no compita con el reset pendiente.
+- `MangaHistoryTab` y `AnimeHistoryTab` recuerdan su `SnackbarHostState` con `remember` (antes se
+  recreaba al recomponer la pestaña y el snackbar podía quedar desligado del host).
+- Test nuevo: `HistoryRemovalCoordinatorTest` (borrado inmediato, deshacer tras borrar y deshacer
+  parcial). App 0.4.42 / 227.
+
+## 0.4.40 - Historial nuevo adaptado a pantallas grandes
+
+- Corrige 0.4.39: en pantallas grandes ya NO se vuelve al historial legacy; se adapta el diseno
+  nuevo (Compacto y Detallado) con cuadricula adaptable (2 columnas desde 720dp, 3 desde 1120dp),
+  uso de todo el ancho, cabecera de dia sin rail en cuadricula y fila horizontal de Continuar
+  con varias tarjetas en pantallas anchas. Se quita el aviso de Apariencia que decia que se usaba
+  el predeterminado. App 0.4.40 / 225.
+
+## 0.4.39 - Historial en pantallas grandes y navegacion de Explorar
+
+- Historial: en pantallas grandes (`isTabletUi()`) se usa automaticamente el historial
+  predeterminado (legacy), mejor adaptado, con aviso en Ajustes > Apariencia > Diseno de Historial.
+- Explorar: nuevo modelo `ExploreSection` (Inicio, fuentes/extensiones/migracion por tipo y Apps
+  independientes) con prefs `exploreHiddenSections`, `exploreOrder` y `exploreDefaultSection`.
+- Ajustes > Explorar: grupo Navegacion con `ExploreNavigationScreen` para arrastrar el orden y
+  elegir el apartado predeterminado al abrir (solo muestra apartados visibles; sin desactivar).
+- Ajustes > Apariencia > Explorar: `ExploreSectionsScreen` para ocultar/desactivar apartados,
+  incluidos Inicio y Apps independientes; los ocultos desaparecen tambien de la navegacion y se
+  impide dejar Explorar sin apartados visibles.
+- `BrowseTab` respeta orden, ocultos, predeterminado y modo agrupado; App 0.4.39 / 224.
+
+## 0.4.38 - Nuevo diseno de historial (Animetail) y cola de descargas
+
+- Historial: portado el rediseno de Animetail latest (d23b15f0) con logica pura en `app/.../domain/history`
+  y pantalla nueva en `presentation/history` (modo Compacto por defecto y Detallado con carrusel
+  Continuar, timeline por dias, seleccion multiple, swipe con deshacer, hoja de acciones, marcar
+  visto/leido, favoritos y detalles). Incluye novelas usando el mismo diseno de manga con
+  `novelOnly`; el historial anterior sigue disponible desde Ajustes > Apariencia > Diseno de
+  Historial (`HistoryDesign`: COMPACT por defecto, DETAILED, SYSTEM_DEFAULT).
+- Datos: nuevas queries `getHistoryEntries`/`getAnimeHistoryEntries` (sin migracion de esquema),
+  modelos `MangaHistoryEntry`/`AnimeHistoryEntry` con progreso/estado y `isNovel`, metodos
+  `subscribeEntries`/`awaitEntries`; el historial legacy y la sincronizacion quedan intactos.
+- Cola de descargas: pestanas Anime/Manga/Novelas con strings correctas (`label_manga` en vez de
+  `manga`), `DownloadQueueTracker` para recordar la ultima descarga pulsada, apertura en esa
+  pestana y seguimiento automatico de la cola hasta vaciarla (swipe/click manual lo desactiva),
+  filtrado manga/novela por `manga.isNovel` con reordenado que conserva los huecos del otro tipo.
+- App 0.4.38 / 223.
+
 ## 0.4.37 - Paridad WebView/Cloudflare con Mihon (2026-12-23)
 
 Portado el bloque WebView/Cloudflare de `mihonapp/mihon@f0c8cca` conservando las particularidades
