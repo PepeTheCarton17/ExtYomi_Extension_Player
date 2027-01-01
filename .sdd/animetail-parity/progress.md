@@ -358,6 +358,68 @@ Merge only after the user confirms and in order (#123 → #124 → #125).
   de issues, fastlane y docs de apps independientes actualizados.
 - App 0.4.43 / 228.
 
+## 0.4.44 - Transmision, WebGPU, FlareSolverr y Descargas/Conversion
+
+- Transmision completa: Google Cast (`play-services-cast-framework`), Direct Cast y DLNA con cola,
+  mini-reproductor y burbuja, envio desde el reproductor (incluidos episodios en cola) y desde
+  Descargas (episodio, seleccion multiple, cola completa), servidor local (`LocalHttpServerHolder`),
+  `CastManager`, subtitulos propios y ajustes en Reproductor > Transmision. Se anaden Google Cast
+  y `AMNIS` a Reproductor externo, `alwaysPlayOnCast`, y el modulo `i18n-tail` con compatibilidad
+  `mihon.app.di.AppGraph` sobre Injekt.
+- WebGPU: visor de alta calidad (`webgpuviewer`/`imagedecoder`, Coil 3.6.3) para paginas y tiras
+  webtoon, con `WebGpuViewerSettingsState`, preferencias propias, `ReadingMode`,
+  `ReaderSettingsScreenModel` y el interruptor de renderizador de alta calidad en Ajustes avanzados.
+- Cloudflare: `FlareSolverrInterceptor` configurable en Ajustes avanzados, integrado en
+  `NetworkHelper`/`CloudflareInterceptor`, con prueba de conexion y tests.
+- Descargas y conversion: `AnimeDownloader` con descarga en paralelo, reintento con enlace nuevo y
+  con otros servidores, lectura anticipada, restricciones del dispositivo, prioridades y
+  condiciones; `DownloadStreamRelay`, `DownloadConverter`, `ConversionTarget`,
+  `DownloadConversionPlan`, `FFprobe`, `KeptOriginalVideo`, presets de conversion y ajustes de
+  Conversion. Biblioteca descargada con metadatos por episodio (`MatroskaMetadata`), miniaturas,
+  progreso, vista lista/cuadricula con overlay, `AnimeDownloadIssuesScreen`, incidencias en la cola,
+  reproduccion interna/externa y borrado de finalizados.
+- Cast en Descargas: `DownloadsCastActions`, `DownloadedCastVideo`, `DownloadPlayback`, mini
+  reproductor Cast/DLNA en biblioteca y titulo descargado, envio de episodio/seleccion/cola y menu
+  de conexion, solo para anime.
+- Validacion: GitHub Actions (spotless, assembleRelease, testReleaseUnitTest) y dispositivo real a
+  cargo del usuario. App 0.4.44 / 229.
+
+## 0.4.45 - Historial, WebGPU y textos
+
+- Historial: restaurado el boton Reproducir en la seleccion de anime (una entrada abre el episodio;
+  varias usan la cola local de `PlayerActivity.newQueueIntent`/`playbackQueue` en `PlayerViewModel`)
+  y anadido Leer en la seleccion de manga/novelas para abrir el capitulo que se estaba viendo.
+- WebGPU: el visor portado exige `Composer.shouldExecute` (Compose 1.8+); se actualiza la BOM de
+  Compose a 2026.06.01 (Compose 1.11.4, Material3 1.4.0) manteniendo AGP 8.13.2, Kotlin 2.2.0,
+  `compileSdk 37`, Coil 3.1.0 y `webgpuviewer:58` sin transitivas. Corrige el `NoSuchMethodError`
+  al abrir el renderizador de alta calidad.
+- Lector: restaurado el autoscroll en `WebGpuViewerContinuous` con `AutoScrollFrameClock`,
+  velocidad de `webtoonAutoScrollSpeed`, pausa al tocar/gesticular y slider en ajustes WebGPU;
+  el boton de autoscroll vuelve a mostrarse en la barra del lector.
+- Textos: reemplazadas las menciones visibles a Animetail en `i18n-tail` por ExtYomi (incluida la
+  configuracion de Transmision). App 0.4.45 / 230.
+- Validacion: GitHub Actions y dispositivo real a cargo del usuario.
+
+## 0.4.46 - Cierre al abrir Ajustes
+
+- Voyager actualizado de `1.0.1` a `2.2.21-1.10.3`, que incluye
+  `safeHandleLifecycleEvent` para no mover a `STARTED` un `AndroidScreenLifecycleOwner` ya destruido
+  durante las transiciones de `AnimatedContent` (crash al abrir Ajustes con Compose 1.11).
+- App 0.4.46 / 231.
+
+## 0.4.47 - Pantalla negra del renderizador de alta calidad
+
+- Lector: si WebGPU no esta disponible en el dispositivo (sin adaptador/dispositivo compatible o
+  sin las funciones WGSL necesarias), `ReadingMode.toViewer` elige el visor estandar en lugar del
+  visor WebGPU y avisa una vez mediante `pref_high_quality_renderer_fallback`.
+- Si el renderizador falla en tiempo de ejecucion (`ImageViewerState.onRenderUnavailable` o
+  `WebGpuRenderer.onDeviceLost`), `WebGpuViewer` avisa a `ReaderActivity`, que sustituye el visor
+  WebGPU por el visor clasico conservando el capitulo y la pagina actuales; la sesion continua en
+  el visor estandar.
+- Portada: `MangaCoverDialog` usa la vista clasica cuando WebGPU no esta disponible y cambia a
+  ella si el render falla.
+- App 0.4.47 / 232. Validacion: GitHub Actions y dispositivo real a cargo del usuario.
+
 ## 0.4.40 - Historial nuevo adaptado a pantallas grandes
 
 - Corrige 0.4.39: en pantallas grandes ya NO se vuelve al historial legacy; se adapta el diseno

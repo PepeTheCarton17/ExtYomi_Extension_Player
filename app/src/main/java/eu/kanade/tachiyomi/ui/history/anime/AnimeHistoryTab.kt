@@ -9,10 +9,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.history.HistoryEntry
 import eu.kanade.domain.history.HistoryLayout
 import eu.kanade.domain.history.HistoryMedia
 import eu.kanade.domain.ui.UiPreferences
@@ -32,9 +34,12 @@ import eu.kanade.tachiyomi.ui.browse.anime.migration.search.MigrateAnimeDialog
 import eu.kanade.tachiyomi.ui.browse.anime.migration.search.MigrateAnimeDialogScreenModel
 import eu.kanade.tachiyomi.ui.category.CategoriesTab
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen
+import eu.kanade.tachiyomi.ui.entries.anime.cast.AnimeCastDialogs
+import eu.kanade.tachiyomi.ui.entries.anime.cast.rememberAnimeCastController
 import eu.kanade.tachiyomi.ui.history.historyLayoutAction
 import eu.kanade.tachiyomi.ui.history.showHistoryRemoved
 import eu.kanade.tachiyomi.ui.main.MainActivity
+import eu.kanade.tachiyomi.ui.player.PlayerActivity
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Job
@@ -67,6 +72,8 @@ fun Screen.animeHistoryTab(
     val screenModel = rememberScreenModel { AnimeHistoryScreenModel() }
     val state by screenModel.state.collectAsState()
     val searchQuery by screenModel.query.collectAsState()
+    val cast = rememberAnimeCastController()
+    val scope = rememberCoroutineScope()
 
     val uiPreferences = remember { Injekt.get<UiPreferences>() }
     val historyDesign by uiPreferences.historyDesign().collectPreferenceAsState()
@@ -88,16 +95,45 @@ fun Screen.animeHistoryTab(
 
     val navigateUp: (() -> Unit)? = if (fromMore) LocalNavigateUp.current else null
 
+    suspend fun castEpisode(episode: Episode) {
+        val anime = screenModel.getAnime(episode.animeId) ?: return
+        cast.send(anime, listOf(episode))
+    }
+
+    fun castEntries(entries: List<HistoryEntry>, onDispatched: () -> Unit) {
+        scope.launch {
+            val episodes = screenModel.castEpisodes(entries)
+            if (episodes.isNotEmpty()) cast.send(episodes, onDispatched = onDispatched)
+        }
+    }
+
+    fun playEntries(entries: List<HistoryEntry>) {
+        scope.launch {
+            val single = entries.singleOrNull()
+            if (single != null) {
+                openEpisode(context, screenModel.getEpisode(single.itemId))
+            } else {
+                context.startActivity(PlayerActivity.newQueueIntent(context, entries.map { it.titleId to it.itemId }))
+            }
+        }
+    }
+
     val historyActions = HistoryActions(
         onClickCover = { navigator.push(AnimeScreen(it.titleId)) },
-        onClickResume = { screenModel.getNextEpisodeForAnime(it.titleId, it.itemId) },
+        onClickResume = {
+            screenModel.getNextEpisodeForAnime(it.titleId, it.itemId, toCast = cast.castsTappedEpisodes)
+        },
         onClickFavorite = { if (!it.isInLibrary) screenModel.addFavorite(it.titleId) },
         onRemove = { screenModel.removeFromHistory(it) },
         onRemoveTitle = screenModel::removeTitleFromHistory,
         onMarkSeen = { animeId, episodeIds -> screenModel.markEpisodesSeen(animeId, episodeIds) },
-        onCast = null,
-        onPlaySelected = null,
-        onCastSelected = null,
+        onCast = if (cast.canSendEpisodes) {
+            { screenModel.getNextEpisodeForAnime(it.titleId, it.itemId, toCast = true) }
+        } else {
+            null
+        },
+        onPlaySelected = ::playEntries,
+        onCastSelected = ::castEntries.takeIf { cast.canSendEpisodes },
     )
 
     val clearHistoryAction = AppBar.Action(
@@ -136,6 +172,7 @@ fun Screen.animeHistoryTab(
                     layout = layout,
                 )
             }
+            AnimeCastDialogs(cast)
 
             val onDismissRequest = { screenModel.setDialog(null) }
             when (val dialog = state.dialog) {
@@ -207,6 +244,7 @@ fun Screen.animeHistoryTab(
                 screenModel.events.collect { e ->
                     when (e) {
                         is AnimeHistoryScreenModel.Event.OpenEpisode -> openEpisode(context, e.episode)
+                        is AnimeHistoryScreenModel.Event.CastEpisode -> castEpisode(e.episode)
                         AnimeHistoryScreenModel.Event.InternalError ->
                             snackbarHostState.showSnackbar(context.stringResource(MR.strings.internal_error))
                         AnimeHistoryScreenModel.Event.HistoryCleared ->
@@ -229,7 +267,12 @@ fun Screen.animeHistoryTab(
 
             LaunchedEffect(Unit) {
                 resumeLastEpisodeSeenEvent.receiveAsFlow().collectLatest {
-                    openEpisode(context, screenModel.getNextEpisode())
+                    val episode = screenModel.getNextEpisode()
+                    if (episode != null && cast.castsTappedEpisodes) {
+                        castEpisode(episode)
+                    } else {
+                        openEpisode(context, episode)
+                    }
                 }
             }
         },

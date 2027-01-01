@@ -101,6 +101,7 @@ import eu.kanade.tachiyomi.ui.player.carousel.buildCarouselEntryItems
 import eu.kanade.tachiyomi.ui.player.carousel.carouselStableKey
 import eu.kanade.tachiyomi.ui.player.carousel.normalizeCarouselChannel
 import eu.kanade.tachiyomi.ui.player.carousel.runCarouselCatching
+import eu.kanade.tachiyomi.ui.player.cast.CastProgressSync
 import eu.kanade.tachiyomi.ui.player.controls.components.IndexedSegment
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.HosterState
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.getChangedAt
@@ -318,6 +319,7 @@ class PlayerViewModel @JvmOverloads constructor(
     val selectedAudio = _selectedAudio.asStateFlow()
 
     val isLoadingTracks = MutableStateFlow(true)
+    val isCasting = MutableStateFlow(false)
 
     private val _hosterList = MutableStateFlow<List<Hoster>>(emptyList())
     val hosterList = _hosterList.asStateFlow()
@@ -1250,6 +1252,10 @@ class PlayerViewModel @JvmOverloads constructor(
         // An unasked jump to the last frame is not watched time; ignore it for progress/history.
         val totalSeconds = effectiveDurationSeconds()
         if (!earlyEndDetector.onPosition(pos, totalSeconds.takeIf { it > 0f })) return false
+        // The paused phone still reports its own, older position (a resize redraws by seeking); while
+        // casting, the device's position is the one shown and saved.
+        if (isCasting.value) return false
+        if (!paused.value) forgetCastPosition()
         if (pos > playbackStartPosition + 0.25f) playbackProgressed = true
         onSecondReached(pos.toInt(), totalSeconds.toInt())
         _pos.update { pos }
@@ -1314,7 +1320,9 @@ class PlayerViewModel @JvmOverloads constructor(
                     delay(1.seconds)
                     if (playbackId != this@PlayerViewModel.playbackId) break
                     // The player pauses itself while a video loads; only a pause after that is the user's
-                    val pausedByUser = (paused.value && !isLoadingEpisode.value) || activity.isInPictureInPictureMode
+                    val pausedByUser = (paused.value && !isLoadingEpisode.value) ||
+                        isCasting.value ||
+                        activity.isInPictureInPictureMode
                     if (stallDetector.tick(pausedByUser)) {
                         activity.runOnUiThread { MPVLib.command(arrayOf("stop")) }
                         onPlaybackError(
@@ -1886,7 +1894,8 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private fun setPausedState() {
         pausedState.value?.let {
-            if (it) {
+            // A video that finishes loading while casting would otherwise start playing on the phone too.
+            if (it || isCasting.value) {
                 pause()
             } else {
                 unpause()
@@ -1997,13 +2006,20 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    // A seek on the phone, even while paused, moves it away from where the cast device stopped.
+    private fun forgetCastPosition() {
+        currentEpisode.value?.id?.let(CastProgressSync::forgetLastSeen)
+    }
+
     fun seekBy(offset: Int, precise: Boolean = false) {
+        forgetCastPosition()
         chapterSkipPlanner.onUserSeek()
         earlyEndDetector.onSeekRequested(target = null, duration = null)
         MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative"))
     }
 
     fun seekTo(position: Int, precise: Boolean = true) {
+        forgetCastPosition()
         chapterSkipPlanner.onUserSeek()
         seekToInternal(position, precise)
     }
@@ -2331,10 +2347,16 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
 
-        activity.changeEpisode(
-            episodeId = getAdjacentEpisodeId(previous = previous),
-            autoPlay = autoPlay,
-        )
+        val queueIndex = playbackQueue.indexOfFirst { it.second == currentEpisode.value?.id }
+        val target = if (queueIndex >= 0) playbackQueue.getOrNull(queueIndex + if (previous) -1 else 1) else null
+        if (target != null && target.first != currentAnime.value?.id) {
+            eventChannel.trySend(Event.ChangeQueueTitle(target.first, target.second))
+        } else {
+            activity.changeEpisode(
+                episodeId = target?.second ?: getAdjacentEpisodeId(previous = previous),
+                autoPlay = autoPlay,
+            )
+        }
     }
 
     fun handleLeftDoubleTap() {
@@ -2411,9 +2433,28 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Shows the cast device's position and, while it plays this same episode, saves its progress
+     * like local playback does. A queue may have moved the device on to another episode.
+     */
+    fun updateCastProgress(position: Float, castDuration: Float, castEpisodeId: Long?) {
+        _pos.update { position }
+        if (castEpisodeId == null || castEpisodeId != currentEpisode.value?.id) return
+        // The phone may not have loaded the video yet, so its duration can be 0 and would skip the
+        // save; the device's own duration is used first. Nothing is saved only when neither is known.
+        onSecondReached(position.toInt(), castDuration.toInt().takeIf { it > 0 } ?: duration.value.toInt())
+    }
+
+    fun resumeFromCast() {
+        val lastPosition = _pos.value
+        if (lastPosition > 0) {
+            seekTo(lastPosition.toInt())
+        }
+    }
+
     // ====== OLD ======
 
-    private val eventChannel = Channel<Event>()
+    private val eventChannel = Channel<Event>(Channel.UNLIMITED)
     val eventFlow = eventChannel.receiveAsFlow()
 
     private val incognitoMode: Boolean by lazy { getIncognitoState.await(currentAnime.value?.source) }
@@ -2451,7 +2492,13 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private var episodeToDownload: AnimeDownload? = null
 
+    private var playbackQueue = emptyList<Pair<Long, Long>>()
+
     private fun filterEpisodeList(episodes: List<Episode>): List<Episode> {
+        if (playbackQueue.isNotEmpty()) {
+            val byId = episodes.associateBy { it.id }
+            return playbackQueue.mapNotNull { (_, id) -> byId[id] }
+        }
         val anime = currentAnime.value ?: return episodes
         val selectedEpisode = episodes.find { it.id == episodeId }
             ?: error("Requested episode of id $episodeId not found in episode list")
@@ -2465,6 +2512,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 !downloadManager.isEpisodeDownloaded(
                     it.name,
                     it.scanlator,
+                    it.url,
                     anime.title,
                     anime.source,
                 ) ||
@@ -2472,6 +2520,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 downloadManager.isEpisodeDownloaded(
                     it.name,
                     it.scanlator,
+                    it.url,
                     anime.title,
                     anime.source,
                 ) ||
@@ -2504,6 +2553,17 @@ class PlayerViewModel @JvmOverloads constructor(
             !previous && currentPlaylist.value.lastIndex == getCurrentEpisodeIndex() -> -1L
             else -> currentPlaylist.value.getOrNull(newIndex)?.id ?: -1L
         }
+    }
+
+    fun updateEpisodeNavigation() {
+        val queueIndex = playbackQueue.indexOfFirst { it.second == currentEpisode.value?.id }
+        val (index, lastIndex) = if (queueIndex >= 0) {
+            queueIndex to playbackQueue.lastIndex
+        } else {
+            getCurrentEpisodeIndex() to currentPlaylist.value.lastIndex
+        }
+        updateHasPreviousEpisode(index > 0)
+        updateHasNextEpisode(index < lastIndex)
     }
 
     fun updateHasNextEpisode(value: Boolean) {
@@ -2757,9 +2817,14 @@ class PlayerViewModel @JvmOverloads constructor(
         hostList: String,
         hostIndex: Int,
         vidIndex: Int,
+        queue: List<Pair<Long, Long>> = emptyList(),
     ): Pair<InitResult, Result<Boolean>> {
         val defaultResult = InitResult(currentHosterList, qualityIndex, null)
-        if (!needsInit(animeId, initialEpisodeId)) return Pair(defaultResult, Result.success(true))
+        if (!needsInit(animeId, initialEpisodeId) && playbackQueue == queue) {
+            return Pair(defaultResult, Result.success(true))
+        }
+        playbackQueue = queue
+        if (playbackQueue.isNotEmpty()) qualityIndex = Pair(-1, -1)
         resetFallbackSession()
         return try {
             val anime = getAnime.await(animeId)
@@ -2787,8 +2852,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     null
                 }
 
-                _hasPreviousEpisode.update { _ -> getCurrentEpisodeIndex() != 0 }
-                _hasNextEpisode.update { _ -> getCurrentEpisodeIndex() != currentPlaylist.value.size - 1 }
+                updateEpisodeNavigation()
 
                 // Write to mpv table
                 MPVLib.setPropertyString("user-data/current-anime/anime-title", anime.title)
@@ -2858,6 +2922,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private fun initEpisodeList(anime: Anime): List<Episode> {
         val episodes = runBlocking { getEpisodesByAnimeId.await(anime.id) }
+        if (playbackQueue.isNotEmpty()) return episodes.map { it.toDbEpisode() }
 
         return episodes
             .sortedWith(getEpisodeSort(anime, sortDescending = false))
@@ -5425,6 +5490,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     downloadManager.isEpisodeDownloaded(
                         episode.name,
                         episode.scanlator,
+                        episode.url,
                         anime.title,
                         anime.source,
                     )
@@ -6436,6 +6502,7 @@ class PlayerViewModel @JvmOverloads constructor(
             downloadManager.isEpisodeDownloaded(
                 episode.name,
                 episode.scanlator,
+                episode.url,
                 anime.title,
                 resolvedSourceId,
             )
@@ -6604,6 +6671,7 @@ class PlayerViewModel @JvmOverloads constructor(
         data class SetArtResult(val result: SetAsArt, val artType: ArtType) : Event()
         data class SavedImage(val result: SaveImageResult) : Event()
         data class ShareImage(val uri: Uri, val seconds: String) : Event()
+        data class ChangeQueueTitle(val animeId: Long, val episodeId: Long) : Event()
     }
 }
 

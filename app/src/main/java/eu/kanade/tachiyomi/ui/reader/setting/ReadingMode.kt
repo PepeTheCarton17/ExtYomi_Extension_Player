@@ -1,15 +1,21 @@
 package eu.kanade.tachiyomi.ui.reader.setting
 
 import androidx.annotation.DrawableRes
+import ca.mpreg.webgpuviewer.renderer.WebGpuRenderer
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.L2RPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.VerticalPagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewerContinuous
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import tachiyomi.i18n.MR
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 enum class ReadingMode(
     val stringRes: StringResource,
@@ -66,7 +72,26 @@ enum class ReadingMode(
             return mode.type is ViewerType.Pager
         }
 
-        fun toViewer(preference: Int?, activity: ReaderActivity): Viewer {
+        fun toViewer(
+            preference: Int?,
+            activity: ReaderActivity,
+            allowHighQuality: Boolean = true,
+        ): Viewer {
+            // The WebGPU renderer needs a compatible adapter/device (and its WGSL features);
+            // without one the viewer would draw nothing, so use the standard viewer instead.
+            val highQualityAvailable = allowHighQuality &&
+                Injekt.get<BasePreferences>().highQualityRenderer().get() &&
+                runCatching { WebGpuRenderer.isAvailable }.getOrDefault(false)
+            if (highQualityAvailable) {
+                return when (fromPreference(preference)) {
+                    LEFT_TO_RIGHT -> WebGpuViewer(activity, isReversed = false, isVertical = false)
+                    RIGHT_TO_LEFT -> WebGpuViewer(activity, isReversed = true, isVertical = false)
+                    VERTICAL -> WebGpuViewer(activity, isReversed = false, isVertical = true)
+                    WEBTOON -> WebGpuViewerContinuous(activity, useGap = false)
+                    CONTINUOUS_VERTICAL -> WebGpuViewerContinuous(activity, useGap = true)
+                    DEFAULT -> throw IllegalStateException("Preference value must be resolved: $preference")
+                }
+            }
             return when (fromPreference(preference)) {
                 LEFT_TO_RIGHT -> L2RPagerViewer(activity)
                 RIGHT_TO_LEFT -> R2LPagerViewer(activity)

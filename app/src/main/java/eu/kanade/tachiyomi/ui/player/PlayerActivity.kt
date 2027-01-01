@@ -50,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -103,11 +104,14 @@ import eu.kanade.tachiyomi.util.system.toast
 import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -115,6 +119,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.launchUI
@@ -207,6 +212,10 @@ class PlayerActivity : BaseActivity() {
         DownloadSegmentStamps(this, Injekt.get())
     }
 
+    private val preferenceStore: PreferenceStore = Injekt.get()
+    private val castManagerState by lazy { mutableStateOf(CastManager(this, preferenceStore)) }
+    val castManager: CastManager get() = castManagerState.value
+
     private var audioFocusRequest: AudioFocusRequestCompat? = null
     private var restoreAudioFocus: () -> Unit = {}
 
@@ -250,6 +259,14 @@ class PlayerActivity : BaseActivity() {
             }
         }
 
+        /** Plays [queue], pairs of anime and episode ids, one after another. */
+        internal fun newQueueIntent(context: Context, queue: List<Pair<Long, Long>>): Intent {
+            val (animeId, episodeId) = queue.first()
+            return newIntent(context, animeId, episodeId)
+                .putExtra(PLAYBACK_QUEUE, queue.flatMap { (title, item) -> listOf(title, item) }.toLongArray())
+        }
+
+        private const val PLAYBACK_QUEUE = "playback_queue"
         internal const val MPV_DIR = MpvEnvironment.MPV_DIR
         private const val MPV_SCRIPTS_DIR = "scripts"
 
@@ -306,6 +323,9 @@ class PlayerActivity : BaseActivity() {
         val hostList = intent.extras?.getString("hostList") ?: ""
         val hostIndex = intent.extras?.getInt("hostIndex") ?: -1
         val vidIndex = intent.extras?.getInt("vidIndex") ?: -1
+        val queue = intent.getLongArrayExtra(PLAYBACK_QUEUE)
+            ?.asList()?.chunked(2)?.mapNotNull { pair -> if (pair.size == 2) pair[0] to pair[1] else null }
+            .orEmpty()
         val carouselSourceId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_SOURCE_ID, -1L)
         val carouselEntryAnimeId = intent.getLongExtra(CarouselLauncher.EXTRA_CAROUSEL_ENTRY_ANIME_ID, -1L)
         if (carouselSourceId != -1L) {
@@ -354,7 +374,7 @@ class PlayerActivity : BaseActivity() {
             viewModel.updateIsLoadingEpisode(true)
             viewModel.updateIsLoadingHosters(true)
 
-            val initResult = viewModel.init(animeId, episodeId, hostList, hostIndex, vidIndex)
+            val initResult = viewModel.init(animeId, episodeId, hostList, hostIndex, vidIndex, queue)
             val initSucceeded = initResult.second.getOrDefault(false)
             if (!initSucceeded) {
                 val exception = initResult.second.exceptionOrNull() ?: IllegalStateException(
@@ -381,6 +401,7 @@ class PlayerActivity : BaseActivity() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         registerSecureActivity(this)
@@ -424,6 +445,20 @@ class PlayerActivity : BaseActivity() {
                     is PlayerViewModel.Event.SetArtResult -> {
                         onSetAsArtResult(event.result, event.artType)
                     }
+                    is PlayerViewModel.Event.ChangeQueueTitle -> {
+                        if (viewModel.isLoadingEpisode.value) return@onEach
+                        viewModel.sheetShown.update { _ -> Sheets.None }
+                        viewModel.panelShown.update { _ -> Panels.None }
+                        viewModel.pause()
+                        viewModel.isLoading.update { _ -> true }
+                        resetFilePlaybackJobs()
+                        viewModel.resetState()
+                        viewModel.cancelHosterVideoLinksJob()
+                        onNewIntent(
+                            newIntent(this@PlayerActivity, event.animeId, event.episodeId)
+                                .putExtra(PLAYBACK_QUEUE, intent.getLongArrayExtra(PLAYBACK_QUEUE)),
+                        )
+                    }
                 }
             }
             .launchIn(lifecycleScope)
@@ -434,6 +469,7 @@ class PlayerActivity : BaseActivity() {
                 Box(Modifier.fillMaxSize()) {
                     PlayerControls(
                         viewModel = viewModel,
+                        castManager = castManager,
                         onBackPress = {
                             if (isPipSupportedAndEnabled &&
                                 player.paused == false &&
@@ -484,7 +520,33 @@ class PlayerActivity : BaseActivity() {
             }
             .launchIn(lifecycleScope)
 
-        onNewIntent(this.intent)
+        // Cast -->
+        // The settings can be opened while the player floats in picture-in-picture.
+        playerPreferences.castBackend().changes()
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach {
+                castManager.release()
+                viewModel.isCasting.value = false
+                castManagerState.value = CastManager(this, preferenceStore)
+            }
+            .launchIn(lifecycleScope)
+
+        snapshotFlow { castManager }
+            .flatMapLatest { it.castState }
+            .onEach { viewModel.isCasting.value = it == CastManager.CastState.CONNECTED }
+            .launchIn(lifecycleScope)
+        // <-- Cast
+
+        val savedState = savedInstanceState
+        val savedQueue = savedState?.getLongArray(PLAYBACK_QUEUE)
+        val playbackIntent = if (savedState != null && savedQueue != null) {
+            newIntent(this, savedState.getLong("animeId"), savedState.getLong("episodeId"))
+                .putExtra(PLAYBACK_QUEUE, savedQueue)
+        } else {
+            intent
+        }
+        onNewIntent(playbackIntent)
     }
 
     override fun finish() {
@@ -544,6 +606,7 @@ class PlayerActivity : BaseActivity() {
         httpServer?.stop()
         httpServer = null
         viewModel.stopHttpServer()
+        castManager.cleanup()
         // Only now is libmpv free for another surface, such as the Home hero preview.
         playerRunning = false
 
@@ -641,6 +704,13 @@ class PlayerActivity : BaseActivity() {
         if (playerPreferences.rememberPlayerBrightness().get()) {
             playerPreferences.playerBrightnessValue().get().let {
                 if (it != -1f) viewModel.changeBrightnessTo(it)
+            }
+        }
+
+        castManager.apply {
+            registerSessionListener()
+            if (castState.value == CastManager.CastState.CONNECTED) {
+                updateCastState(CastManager.CastState.CONNECTED)
             }
         }
     }
@@ -839,6 +909,11 @@ class PlayerActivity : BaseActivity() {
     }
 
     override fun onResume() {
+        castManager.apply {
+            reconnect()
+            registerSessionListener()
+        }
+
         if (!player.isExiting) {
             super.onResume()
             onCarouselActivityResumed()
@@ -1434,6 +1509,11 @@ class PlayerActivity : BaseActivity() {
         if (!isChangingConfigurations) {
             viewModel.onSaveInstanceStateNonConfigurationChange()
         }
+        intent.getLongArrayExtra(PLAYBACK_QUEUE)?.let { queue ->
+            outState.putLongArray(PLAYBACK_QUEUE, queue)
+            outState.putLong("animeId", intent.getLongExtra("animeId", -1L))
+            outState.putLong("episodeId", intent.getLongExtra("episodeId", -1L))
+        }
         super.onSaveInstanceState(outState)
     }
 
@@ -1490,19 +1570,16 @@ class PlayerActivity : BaseActivity() {
                         logcat(LogPriority.ERROR) { "Error getting links" }
                     }
 
+                    viewModel.updateEpisodeNavigation()
+                    if (intent.hasExtra(PLAYBACK_QUEUE) && episodeId != null) {
+                        intent.putExtra("episodeId", episodeId)
+                    }
                     if (isInPictureInPictureMode && pipEpisodeToasts) {
                         launchUI { toast(switchMethod.episodeTitle) }
                     }
                 }
             }
         }
-
-        viewModel.updateHasPreviousEpisode(
-            viewModel.getCurrentEpisodeIndex() != 0,
-        )
-        viewModel.updateHasNextEpisode(
-            viewModel.getCurrentEpisodeIndex() != viewModel.currentPlaylist.value.size - 1,
-        )
     }
 
     /** Recovers a FILE_LOADED that was dropped while the activity was in the background. */
