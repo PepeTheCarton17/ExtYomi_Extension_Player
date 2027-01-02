@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -39,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -76,6 +78,7 @@ import eu.kanade.domain.ui.model.NavTab
 import eu.kanade.domain.ui.model.StandaloneHomeMode
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
+import eu.kanade.presentation.util.pushOnce
 import eu.kanade.tachiyomi.ui.browse.BrowseTab
 import eu.kanade.tachiyomi.ui.download.DownloadsTab
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreen
@@ -96,11 +99,14 @@ import eu.kanade.tachiyomi.ui.player.cast.components.rememberConnectedCast
 import eu.kanade.tachiyomi.ui.player.cast.dlna.DlnaMiniController
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
+import eu.kanade.tachiyomi.ui.watchparty.WatchPartyRouteScreen
+import eu.kanade.tachiyomi.ui.watchparty.components.PartyMiniBar
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import mihon.app.di.appGraph
 import soup.compose.material.motion.animation.materialFadeThroughIn
 import soup.compose.material.motion.animation.materialFadeThroughOut
 import tachiyomi.core.common.preference.PreferenceStore
@@ -151,6 +157,9 @@ object HomeScreen : Screen() {
         val context = LocalContext.current
         val castManager = remember(context) {
             CastManager(context as ComponentActivity, Injekt.get<PreferenceStore>())
+        }
+        DisposableEffect(castManager) {
+            onDispose { castManager.cleanup() }
         }
         LaunchedEffect(Unit) {
             // The direct backend only scans while the cast sheet is open.
@@ -323,6 +332,12 @@ object HomeScreen : Screen() {
                                 val castControls by remember {
                                     Injekt.get<PlayerPreferences>().castControls()
                                 }.collectAsState()
+                                val bottomNavShown = bottomNavVisible && tabNavigator.current !in hiddenTabs
+                                PartyMiniBar(
+                                    manager = context.appGraph.watchPartyManager,
+                                    onClick = { navigator.pushOnce(WatchPartyRouteScreen()) },
+                                    modifier = if (bottomNavShown) Modifier else Modifier.navigationBarsPadding(),
+                                )
                                 AnimatedVisibility(
                                     visible = (castState == CastManager.CastState.CONNECTED || dlnaConnected) &&
                                         castControls == CastControls.MINI_PLAYER,
@@ -332,6 +347,7 @@ object HomeScreen : Screen() {
                                     val miniPlayerModifier = Modifier
                                         .fillMaxWidth()
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .then(if (bottomNavShown) Modifier else Modifier.navigationBarsPadding())
                                     if (dlnaConnected) {
                                         DlnaMiniController(miniPlayerModifier)
                                     } else {
@@ -339,7 +355,7 @@ object HomeScreen : Screen() {
                                     }
                                 }
                                 AnimatedVisibility(
-                                    visible = bottomNavVisible && tabNavigator.current !in hiddenTabs,
+                                    visible = bottomNavShown,
                                     enter = expandVertically(),
                                     exit = shrinkVertically(),
                                 ) {

@@ -69,12 +69,14 @@ import eu.kanade.presentation.components.DownloadedOnlyBannerBackgroundColor
 import eu.kanade.presentation.components.IncognitoModeBannerBackgroundColor
 import eu.kanade.presentation.components.IndexingBannerBackgroundColor
 import eu.kanade.presentation.more.UpdateAvailableDialog
+import eu.kanade.presentation.more.settings.screen.SettingsDeviceSyncScreen
 import eu.kanade.presentation.more.settings.screen.browse.AnimeExtensionReposScreen
 import eu.kanade.presentation.more.settings.screen.browse.MangaExtensionReposScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.DefaultNavigatorScreenTransition
 import eu.kanade.presentation.util.LocalNavigateUp
+import eu.kanade.presentation.util.pushOnce
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -85,6 +87,7 @@ import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
+import eu.kanade.tachiyomi.data.watchparty.connection.InvitationLink
 import eu.kanade.tachiyomi.extension.anime.api.AnimeExtensionApi
 import eu.kanade.tachiyomi.extension.manga.api.MangaExtensionApi
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
@@ -113,6 +116,8 @@ import eu.kanade.tachiyomi.ui.player.external.ExternalShareUiState
 import eu.kanade.tachiyomi.ui.player.external.PendingExternalShare
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.watchparty.WatchPartyRouteScreen
+import eu.kanade.tachiyomi.util.devicesync.DeviceSyncNotifier
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
 import eu.kanade.tachiyomi.util.system.toast
@@ -132,6 +137,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.migration.Migrator
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
@@ -141,6 +147,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.release.interactor.GetApplicationRelease
 import tachiyomi.i18n.aniyomi.AYMR
+import tachiyomi.i18n.tail.TLMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -729,6 +736,13 @@ class MainActivity : BaseActivity() {
     }
 
     private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
+        if (intent.action == DeviceSyncNotifier.ACTION_OPEN_DEVICE_SYNC) {
+            navigator.popUntilRoot()
+            navigator.push(SettingsDeviceSyncScreen)
+            ready = true
+            return true
+        }
+
         if (intent.action == ACTION_EXTERNAL_SHARE) {
             handleExternalShare(navigator)
             return true
@@ -843,6 +857,12 @@ class MainActivity : BaseActivity() {
                     navigator.popUntilRoot()
                     navigator.push(RestoreBackupScreen(intent.data.toString()))
                 }
+                // Deep link to join a watch party, or to go back to the current one
+                else if (intent.scheme == InvitationLink.SCHEME && intent.data?.host == InvitationLink.HOST) {
+                    navigator.popUntilRoot()
+                    appGraph.watchPartyManager.openInvitation(intent.dataString?.let(InvitationLink::find))
+                    navigator.pushOnce(WatchPartyRouteScreen())
+                }
                 // Deep link to add anime extension repo
                 else if (intent.scheme == "aniyomi" && intent.data?.host == "add-repo") {
                     intent.data?.getQueryParameter("url")?.let { repoUrl ->
@@ -923,6 +943,11 @@ class MainActivity : BaseActivity() {
             hosterList: List<Hoster>? = null,
             position: Long? = null,
         ) {
+            // A guest of a watch party may only open what the room is watching.
+            if (!context.appGraph.watchPartyManager.mayOpen(animeId, episodeId)) {
+                Injekt.get<Application>().toast(TLMR.strings.watch_party_only_host_chooses)
+                return
+            }
             // libmpv is global: the hero must let go before the player creates its instance,
             // otherwise the player can show the hero's previous video. Compose removes the surface
             // first; after that we destroy any remaining instance and give the native teardown a

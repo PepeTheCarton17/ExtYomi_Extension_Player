@@ -69,6 +69,7 @@ import eu.kanade.tachiyomi.animesource.model.TimeStamp
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.database.models.anime.Episode
+import eu.kanade.tachiyomi.data.database.models.anime.EpisodeImpl
 import eu.kanade.tachiyomi.data.database.models.anime.isRecognizedNumber
 import eu.kanade.tachiyomi.data.database.models.anime.toDomainEpisode
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadManager
@@ -114,6 +115,8 @@ import eu.kanade.tachiyomi.ui.player.loader.LastPlayedVideo
 import eu.kanade.tachiyomi.ui.player.loader.LastPlayedVideoStore
 import eu.kanade.tachiyomi.ui.player.loader.RememberedTracks
 import eu.kanade.tachiyomi.ui.player.loader.RememberedTracksStore
+import eu.kanade.tachiyomi.ui.player.network.NetworkStreamRequest
+import eu.kanade.tachiyomi.ui.player.network.NetworkStreamSource
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
@@ -213,6 +216,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 private const val STALL_TIMEOUT_SECONDS = 30
@@ -231,12 +235,24 @@ private const val CAROUSEL_MAX_WATCHED_SKIP_PAGES = 4
 private const val CAROUSEL_SUBTITLE_SCALE = 0.55
 private const val CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS = 0.15
 private const val MAX_VIDEO_SELECTION_ATTEMPTS = 100
+private const val NETWORK_STREAM_ANIME_ID = Long.MIN_VALUE + 101
+private const val NETWORK_STREAM_EPISODE_ID = Long.MIN_VALUE + 102
+
+/** Gives the watch party the few mpv calls it needs; ExtYomi drives mpv through [MPVLib]. */
+internal object MpvPropertyBridge {
+    fun getPropertyDouble(name: String): Double? = runCatching { MPVLib.getPropertyDouble(name) }.getOrNull()
+
+    fun setPropertyDouble(name: String, value: Double) {
+        MPVLib.setPropertyDouble(name, value)
+    }
+}
 
 class PlayerViewModelProviderFactory(
     private val activity: PlayerActivity,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
-        return PlayerViewModel(activity, extras.createSavedStateHandle()) as T
+        val viewModel = PlayerViewModel(activity, extras.createSavedStateHandle())
+        return modelClass.cast(viewModel) ?: error("Unexpected ViewModel type ${modelClass.name}")
     }
 }
 
@@ -320,6 +336,8 @@ class PlayerViewModel @JvmOverloads constructor(
 
     val isLoadingTracks = MutableStateFlow(true)
     val isCasting = MutableStateFlow(false)
+
+    internal val mpv get() = MpvPropertyBridge
 
     private val _hosterList = MutableStateFlow<List<Hoster>>(emptyList())
     val hosterList = _hosterList.asStateFlow()
@@ -1395,7 +1413,11 @@ class PlayerViewModel @JvmOverloads constructor(
                             carouselStallAnchorSeconds = seekTarget
                             runCatching {
                                 MPVLib.command(
-                                    arrayOf("seek", seekTarget.coerceAtLeast(0f).toString(), "absolute"),
+                                    arrayOf(
+                                        "seek",
+                                        activity.toMpvSeekSeconds(seekTarget.coerceAtLeast(0f)).toString(),
+                                        "absolute",
+                                    ),
                                 )
                             }
                         }
@@ -1560,7 +1582,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val failedVideo = selectedState?.videoList?.getOrNull(videoIdx)
 
         // Nothing is selected when the list was reloaded under a video that was already playing.
-        if (failedVideo != null && selectedState != null) {
+        if (failedVideo != null) {
             updateHosterVideoState(hosterIdx, videoIdx, failedVideo, Video.State.ERROR)
         }
 
@@ -2015,6 +2037,11 @@ class PlayerViewModel @JvmOverloads constructor(
         forgetCastPosition()
         chapterSkipPlanner.onUserSeek()
         earlyEndDetector.onSeekRequested(target = null, duration = null)
+        val currentEpisodePosition = activity.currentEpisodePositionSeconds()
+        if (currentEpisodePosition != null) {
+            val target = (currentEpisodePosition + offset).roundToInt().coerceAtLeast(0)
+            if (activity.restartTranscodeIfNeeded(target)) return
+        }
         MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative"))
     }
 
@@ -2024,15 +2051,34 @@ class PlayerViewModel @JvmOverloads constructor(
         seekToInternal(position, precise)
     }
 
+    /** Seeks to an exact position, for what has to match another device. */
+    fun seekToMillis(positionMillis: Long) {
+        forgetCastPosition()
+        chapterSkipPlanner.onUserSeek()
+        val seconds = (positionMillis.coerceAtLeast(0L)) / 1000.0
+        val total = activity.currentEpisodeDurationSeconds()?.toInt()?.takeIf { it > 0 }
+            ?: effectiveDurationSeconds().toInt().takeIf { it > 0 }
+            ?: 0
+        val targetSeconds = if (total > 0) seconds.coerceAtMost(total.toDouble()) else seconds
+        val targetInt = targetSeconds.roundToInt()
+        earlyEndDetector.onSeekRequested(targetSeconds.toFloat(), total.takeIf { it > 0 }?.toFloat())
+        chapterSkipPlanner.onSeekStarted()
+        if (activity.restartTranscodeIfNeeded(targetInt)) return
+        val mpvSeconds = (targetSeconds - activity.transcodeOffsetSeconds).coerceAtLeast(0.0)
+        MPVLib.command(arrayOf("seek", mpvSeconds.toString(), "absolute+exact"))
+    }
+
     private fun seekToInternal(position: Int, precise: Boolean) {
-        val total = activity.player.duration?.takeIf { it > 0 }
+        val total = activity.currentEpisodeDurationSeconds()?.toInt()?.takeIf { it > 0 }
             ?: effectiveDurationSeconds().toInt().takeIf { it > 0 }
             ?: 0
         if (position < 0) return
         val target = if (total > 0) position.coerceAtMost(total) else position
         earlyEndDetector.onSeekRequested(target.toFloat(), total.takeIf { it > 0 }?.toFloat())
         chapterSkipPlanner.onSeekStarted()
-        MPVLib.command(arrayOf("seek", target.toString(), if (precise) "absolute+exact" else "absolute+keyframes"))
+        if (activity.restartTranscodeIfNeeded(target)) return
+        val mpvTarget = activity.toMpvSeekSeconds(target.toFloat()).roundToInt()
+        MPVLib.command(arrayOf("seek", mpvTarget.toString(), if (precise) "absolute+exact" else "absolute+keyframes"))
     }
 
     fun changeBrightnessTo(
@@ -2249,11 +2295,11 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private val inputMethodManager = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     private fun forceShowSoftwareKeyboard() {
-        inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+        activity.windowInsetsController.show(WindowInsetsCompat.Type.ime())
     }
 
     private fun forceHideSoftwareKeyboard() {
-        inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_IMPLICIT, 0)
+        activity.windowInsetsController.hide(WindowInsetsCompat.Type.ime())
     }
 
     private val doubleTapToSeekDuration = gesturePreferences.skipLengthPreference().get()
@@ -2457,7 +2503,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val eventChannel = Channel<Event>(Channel.UNLIMITED)
     val eventFlow = eventChannel.receiveAsFlow()
 
-    private val incognitoMode: Boolean by lazy { getIncognitoState.await(currentAnime.value?.source) }
+    internal val incognitoMode: Boolean by lazy { getIncognitoState.await(currentAnime.value?.source) }
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileWatching().get()
 
     internal val relativeTime = uiPreferences.relativeTime().get()
@@ -2585,7 +2631,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * to persist the current progress of the active episode.
      */
     fun onSaveInstanceStateNonConfigurationChange() {
-        if (isCarouselMode.value) return
+        if (isCarouselMode.value || isNetworkStreamSession) return
         val currentEpisode = currentEpisode.value ?: return
         viewModelScope.launchNonCancellable {
             saveEpisodeProgress(currentEpisode)
@@ -2612,6 +2658,8 @@ class PlayerViewModel @JvmOverloads constructor(
     )
 
     private var currentHosterList: List<Hoster>? = null
+    private var isNetworkStreamSession: Boolean = false
+    internal val isNetworkStream: Boolean get() = isNetworkStreamSession
 
     // Hoster + quality played last time for this episode, preferred when the player opens fresh.
     private var rememberedVideo: LastPlayedVideo? = null
@@ -2820,6 +2868,7 @@ class PlayerViewModel @JvmOverloads constructor(
         queue: List<Pair<Long, Long>> = emptyList(),
     ): Pair<InitResult, Result<Boolean>> {
         val defaultResult = InitResult(currentHosterList, qualityIndex, null)
+        isNetworkStreamSession = false
         if (!needsInit(animeId, initialEpisodeId) && playbackQueue == queue) {
             return Pair(defaultResult, Result.success(true))
         }
@@ -2912,6 +2961,70 @@ class PlayerViewModel @JvmOverloads constructor(
         } catch (e: Throwable) {
             Pair(defaultResult, Result.failure(e))
         }
+    }
+
+    suspend fun prepareNetworkStream(request: NetworkStreamRequest) {
+        cancelHosterVideoLinksJob()
+        cancelAutoSwitch()
+        isNetworkStreamSession = true
+        playbackQueue = emptyList()
+        isLoading.update { false }
+        updateIsLoadingHosters(false)
+
+        val fallbackTitle = request.title.ifBlank { request.url }
+        val anime = Anime.create().copy(
+            id = NETWORK_STREAM_ANIME_ID,
+            source = NetworkStreamSource.id,
+            title = fallbackTitle,
+        )
+        val episode = EpisodeImpl().apply {
+            id = NETWORK_STREAM_EPISODE_ID
+            anime_id = NETWORK_STREAM_ANIME_ID
+            url = request.url
+            name = fallbackTitle
+            episode_number = 1f
+            date_upload = System.currentTimeMillis()
+        }
+
+        val video = request.toVideo()
+        val hoster = Hoster(
+            hosterUrl = request.url,
+            hosterName = Hoster.NO_HOSTER_LIST,
+            videoList = listOf(video),
+        )
+
+        currentHosterList = listOf(hoster)
+        qualityIndex = Pair(0, 0)
+        episodeId = -1L
+        episodePosition = 0L
+
+        animeTitle.update { fallbackTitle }
+        mediaTitle.update { fallbackTitle }
+        _currentAnime.update { anime }
+        _currentEpisode.update { episode }
+        _currentPlaylist.update { listOf(episode) }
+        _currentSource.update { NetworkStreamSource }
+        _isEpisodeOnline.update { true }
+        updateHasNextEpisode(false)
+        updateHasPreviousEpisode(false)
+
+        _hosterList.update { listOf(hoster) }
+        _hosterExpandedList.update { listOf(true) }
+        _hosterState.update {
+            listOf(
+                HosterState.Ready(
+                    name = hoster.hosterName,
+                    videoList = listOf(video),
+                    videoState = listOf(Video.State.READY),
+                ),
+            )
+        }
+        _selectedHosterVideoIndex.update { Pair(0, 0) }
+        _currentVideo.update { video }
+
+        // The loading flag makes setVideo start from the new episode's position instead of the previous video's.
+        updateIsLoadingEpisode(true)
+        activity.setVideo(video)
     }
 
     private fun updateEpisode(episode: Episode) {
@@ -3593,6 +3706,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     suspend fun loadEpisode(episodeId: Long?): EpisodeLoadResult? {
         val anime = currentAnime.value ?: return null
+        isNetworkStreamSession = false
         // May be swapped for an alternative source if the primary one has no video (opt-in fallback).
         var source = sourceManager.getOrStub(anime.source)
 
@@ -3656,7 +3770,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun onSecondReached(position: Int, duration: Int) {
         if (isLoadingEpisode.value) return
         val currentEp = currentEpisode.value ?: return
-        if (episodeId == -1L) return
+        if (isNetworkStreamSession || episodeId == -1L) return
         if (duration == 0) return
 
         val seconds = position * 1000L
@@ -3802,6 +3916,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * If incognito mode isn't on or has at least 1 tracker
      */
     private suspend fun saveEpisodeProgress(episode: Episode) {
+        if (isNetworkStreamSession) return
         if (!incognitoMode || hasTrackers) {
             // Serialized so a save that read the episode before it was marked seen can't land after
             // the save that marks it (which would leave it unseen when the ending plays the next one).
@@ -3813,6 +3928,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * Saves this [episode] last seen history if incognito mode isn't on.
      */
     private suspend fun saveEpisodeHistory(episode: Episode) {
+        if (isNetworkStreamSession) return
         if (!incognitoMode) {
             val episodeId = episode.id!!
             val seenAt = Date()
@@ -3826,6 +3942,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * Bookmarks the currently active episode.
      */
     fun bookmarkEpisode(episodeId: Long?, bookmarked: Boolean) {
+        if (isNetworkStreamSession) return
         viewModelScope.launchNonCancellable {
             updateEpisode.await(
                 EpisodeUpdate(
@@ -3840,6 +3957,7 @@ class PlayerViewModel @JvmOverloads constructor(
      * Fillermarks the currently active episode.
      */
     fun fillermarkEpisode(episodeId: Long?, fillermarked: Boolean) {
+        if (isNetworkStreamSession) return
         viewModelScope.launchNonCancellable {
             updateEpisode.await(
                 EpisodeUpdate(
@@ -4500,7 +4618,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun currentCarouselPositionSeconds(): Double {
         val mpvPosition = runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull()
             ?.takeIf { it.isFinite() }
-        return mpvPosition ?: pos.value.toDouble()
+        return mpvPosition?.plus(activity.transcodeOffsetSeconds.toDouble()) ?: pos.value.toDouble()
     }
 
     private fun refreshCarouselSubtitle(
@@ -4515,8 +4633,8 @@ class PlayerViewModel @JvmOverloads constructor(
         val visible = raw.isNotBlank() &&
             when {
                 hasWindow -> {
-                    positionSeconds >= start!! - CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS &&
-                        positionSeconds <= end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS
+                    positionSeconds >= start - CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS &&
+                        positionSeconds <= end + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS
                 }
                 else -> true
             }
@@ -4526,7 +4644,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         carouselSubtitleHideJob?.cancel()
         if (visible && hasWindow && scheduleHide) {
-            val remaining = end!! + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS - positionSeconds
+            val remaining = end + CAROUSEL_SUBTITLE_SYNC_TOLERANCE_SECONDS - positionSeconds
             val speed = playbackSpeed.value.coerceAtLeast(0.1f)
             if (remaining > 0.0) {
                 carouselSubtitleHideJob = viewModelScope.launch {
@@ -6447,16 +6565,17 @@ class PlayerViewModel @JvmOverloads constructor(
         )
         val item = _carouselState.value.items.getOrNull(index)
         val sourceId = _carouselState.value.sourceId
-        val isFavorite = item != null &&
-            sourceId != -1L &&
-            carouselPreferences.isFavorite(sourceId, item.entryUrl)
-        if (isFavorite && item != null) {
+        val favoriteItem = item?.takeIf {
+            sourceId != -1L && carouselPreferences.isFavorite(sourceId, it.entryUrl)
+        }
+        val isFavorite = favoriteItem != null
+        if (favoriteItem != null) {
             carouselPreferences.refreshFavorite(
                 sourceId = sourceId,
-                entryUrl = item.entryUrl,
+                entryUrl = favoriteItem.entryUrl,
                 animeId = entryAnimeId,
-                title = item.entryTitle.ifBlank { item.title },
-                coverUrl = item.thumbnailUrl ?: item.coverUrl,
+                title = favoriteItem.entryTitle.ifBlank { favoriteItem.title },
+                coverUrl = favoriteItem.thumbnailUrl ?: favoriteItem.coverUrl,
             )
         }
         _carouselState.update { current ->

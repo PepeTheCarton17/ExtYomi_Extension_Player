@@ -36,6 +36,7 @@ import eu.kanade.presentation.more.settings.screen.advanced.ClearDatabaseScreen
 import eu.kanade.presentation.more.settings.screen.advanced.ClearNovelDatabaseScreen
 import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
 import eu.kanade.presentation.more.settings.screen.debug.LogViewerScreen
+import eu.kanade.presentation.util.pushOnce
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadCache
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadCache
 import eu.kanade.tachiyomi.data.library.anime.AnimeLibraryUpdateJob
@@ -62,6 +63,7 @@ import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.interceptor.FlareSolverrInterceptor
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
+import eu.kanade.tachiyomi.ui.watchparty.WatchPartyServersRouteScreen
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import eu.kanade.tachiyomi.util.system.FileLogcatLogger
 import eu.kanade.tachiyomi.util.system.GLUtil
@@ -90,6 +92,7 @@ import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.entries.manga.interactor.ResetMangaViewerFlags
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.i18n.tail.TLMR
@@ -160,7 +163,7 @@ object SettingsAdvancedScreen : SearchableSettings {
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.pref_log_viewer),
                 subtitle = stringResource(MR.strings.pref_log_viewer_summary),
-                onClick = { navigator.push(LogViewerScreen()) },
+                onClick = { navigator.pushOnce(LogViewerScreen()) },
             ),
             Preference.PreferenceItem.SwitchPreference(
                 preference = networkPreferences.verboseLogging(),
@@ -185,11 +188,11 @@ object SettingsAdvancedScreen : SearchableSettings {
             ),
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.pref_debug_info),
-                onClick = { navigator.push(DebugInfoScreen()) },
+                onClick = { navigator.pushOnce(DebugInfoScreen()) },
             ),
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.pref_onboarding_guide),
-                onClick = { navigator.push(OnboardingScreen()) },
+                onClick = { navigator.pushOnce(OnboardingScreen()) },
             ),
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(MR.strings.pref_manage_notifications),
@@ -272,6 +275,7 @@ object SettingsAdvancedScreen : SearchableSettings {
     private fun getDataGroup(): Preference.PreferenceGroup {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
+        val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.label_data),
@@ -288,17 +292,22 @@ object SettingsAdvancedScreen : SearchableSettings {
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(AYMR.strings.pref_clear_manga_database),
                     subtitle = stringResource(AYMR.strings.pref_clear_manga_database_summary),
-                    onClick = { navigator.push(ClearDatabaseScreen()) },
+                    onClick = { navigator.pushOnce(ClearDatabaseScreen()) },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(AYMR.strings.pref_clear_anime_database),
                     subtitle = stringResource(AYMR.strings.pref_clear_anime_database_summary),
-                    onClick = { navigator.push(ClearAnimeDatabaseScreen()) },
+                    onClick = { navigator.pushOnce(ClearAnimeDatabaseScreen()) },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(AYMR.strings.pref_clear_novel_database),
                     subtitle = stringResource(AYMR.strings.pref_clear_novel_database_summary),
-                    onClick = { navigator.push(ClearNovelDatabaseScreen()) },
+                    onClick = { navigator.pushOnce(ClearNovelDatabaseScreen()) },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = libraryPreferences.confirmDatabaseClear(),
+                    title = stringResource(TLMR.strings.pref_confirm_database_clear),
+                    subtitle = stringResource(TLMR.strings.pref_confirm_database_clear_summary),
                 ),
             ),
         )
@@ -310,6 +319,7 @@ object SettingsAdvancedScreen : SearchableSettings {
     ): Preference.PreferenceGroup {
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
         val networkHelper = remember { Injekt.get<NetworkHelper>() }
 
         val userAgentPref = networkPreferences.defaultUserAgent()
@@ -437,6 +447,11 @@ object SettingsAdvancedScreen : SearchableSettings {
                         }
                         true
                     },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(TLMR.strings.watch_party_servers),
+                    subtitle = stringResource(TLMR.strings.watch_party_servers_summary),
+                    onClick = { navigator.pushOnce(WatchPartyServersRouteScreen()) },
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_reset_user_agent_string),
@@ -772,7 +787,7 @@ object SettingsAdvancedScreen : SearchableSettings {
                                 ),
                             ).toRequestBody(jsonMediaType),
                         ),
-                    ).awaitSuccess().parseAs<FlareSolverrInterceptor.CFClearance.FlareSolverResponse>()
+                    ).awaitSuccess().parseAs<FlareSolverrInterceptor.CFClearance.FlareSolverResponse>(json)
                 }
 
                 if (flareSolverResponse.solution.status in 200..299) {

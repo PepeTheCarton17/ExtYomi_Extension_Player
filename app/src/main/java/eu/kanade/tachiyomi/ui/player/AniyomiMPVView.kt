@@ -52,23 +52,31 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
 
     var isExiting = false
 
+    /** Called after a surface is attached to mpv, e.g. to flush a loadfile that waited for it. */
+    var onSurfaceAvailable: (() -> Unit)? = null
+
     private var destroyed = false
+
+    @Volatile
     private var surfaceAttached = false
 
+    val hasSurface: Boolean
+        get() = surfaceAttached
+
     private fun getPropertyInt(property: String): Int? {
-        return MPVLib.getPropertyInt(property) as Int?
+        return MPVLib.getPropertyInt(property)
     }
 
     private fun getPropertyBoolean(property: String): Boolean? {
-        return MPVLib.getPropertyBoolean(property) as Boolean?
+        return MPVLib.getPropertyBoolean(property)
     }
 
     private fun getPropertyDouble(property: String): Double? {
-        return MPVLib.getPropertyDouble(property) as Double?
+        return MPVLib.getPropertyDouble(property)
     }
 
     private fun getPropertyString(property: String): String? {
-        return MPVLib.getPropertyString(property) as String?
+        return MPVLib.getPropertyString(property)
     }
 
     val duration: Int?
@@ -241,6 +249,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
         if (destroyed || surfaceAttached) return
         super.surfaceCreated(holder)
         surfaceAttached = mpv?.isInitialized == true
+        if (surfaceAttached) onSurfaceAvailable?.invoke()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -261,6 +270,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        onSurfaceAvailable = null
         val instance = mpv ?: return
         MPVLib.detach(instance)
         instance.detachSurface()
@@ -284,7 +294,9 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
     }
 
     fun onKey(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_MULTIPLE || KeyEvent.isModifierKey(event.keyCode)) {
+        if ((event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) ||
+            KeyEvent.isModifierKey(event.keyCode)
+        ) {
             return false
         }
 

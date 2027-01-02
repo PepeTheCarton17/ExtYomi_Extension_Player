@@ -13,6 +13,16 @@ internal val deviceSyncJson = Json {
     encodeDefaults = true
 }
 
+/**
+ * How devices reach each other. [WIFI] keeps everything on the local network (UDP discovery +
+ * direct HTTP, no relay at all); [ANY] tries the local network first and falls back to the
+ * integrated relay (or an own one when configured) for peers on a different network.
+ */
+enum class DeviceSyncNetworkMode {
+    WIFI,
+    ANY,
+}
+
 /** Sync direction between the Stable and Preview apps. Same-version peers are always bidirectional. */
 enum class DeviceSyncCrossVersionDirection {
     BOTH,
@@ -504,7 +514,23 @@ data class DeviceSyncConfig(
     val deviceId: String = "",
     val code: String = "",
     val password: String = "",
+    /**
+     * Optional own relay base URL. Blank means the integrated relay is used automatically when
+     * [networkMode] is [DeviceSyncNetworkMode.ANY]; [DeviceSyncNetworkMode.WIFI] never relays.
+     */
     val relayUrl: String = "",
+    /** Local network first; [DeviceSyncNetworkMode.ANY] also falls back to the relay. */
+    val networkMode: DeviceSyncNetworkMode = DeviceSyncNetworkMode.ANY,
+    /**
+     * True once the user picked a mode in Settings. Configs from 0.4.49-0.4.51 lack it (or were
+     * saved with the old WIFI default), so [migrateLegacyNetworkMode] moves them back to ANY.
+     */
+    val networkModeChosen: Boolean = false,
+    /**
+     * Whether this device offers its portable player/reader preferences to peers. The sender
+     * decides what it sends; the receiver always accepts the allowed portable keys so an off
+     * toggle on one side never drops settings sent by the other.
+     */
     val syncDeviceSettings: Boolean = false,
     /**
      * Opt-in: with this off, closing the app stops syncing. With this on, a WorkManager job keeps
@@ -548,6 +574,18 @@ data class DeviceSyncConfig(
      */
     val verifyAckNonces: List<String> = emptyList(),
 )
+
+/**
+ * Upgrading from 0.4.49-0.4.51 left existing installs on WIFI, which disabled local fallback via
+ * the relay and broke WSA<->phone sync. ANY still tries the local network first, so once a legacy
+ * config has not explicitly chosen a mode, move it back to ANY.
+ */
+internal fun DeviceSyncConfig.migrateLegacyNetworkMode(): DeviceSyncConfig =
+    if (!networkModeChosen && networkMode == DeviceSyncNetworkMode.WIFI) {
+        copy(networkMode = DeviceSyncNetworkMode.ANY, networkModeChosen = true)
+    } else {
+        this
+    }
 
 /** Keep only a small, bounded window of handshake answers. */
 internal const val MAX_VERIFY_ACK_NONCES = 8

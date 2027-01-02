@@ -33,6 +33,7 @@ Los keystores **no están en el repositorio**. Se generaron como PKCS12 y se gua
 - `KEYSTORE_PASSWORD`
 - `KEY_ALIAS`
 - `KEY_PASSWORD`
+- `WATCH_PARTY_KEY`: clave de app del Worker compartido (mismo valor en ambos repos; el workflow la pasa al build).
 
 El workflow decodifica el keystore en `$RUNNER_TEMP` y lo pasa a Gradle mediante la variable de entorno `KEYSTORE_FILE`. `app/build.gradle.kts` define los `signingConfigs` `preview` y `release`.
 

@@ -38,6 +38,7 @@
 -keep class org.luaj.** { *; }
 -dontwarn javax.script.**
 -dontwarn org.apache.bcel.**
+-dontwarn android.hardware.fingerprint.FingerprintManager$AuthenticationCallback
 -keepclassmembers class eu.kanade.tachiyomi.novelplugin.runtime.ShosetsuPluginRuntime$* { public *; }
 -keep,allowoptimization class uy.kohesive.injekt.** { public protected *; }
 -keep,allowoptimization class is.xyz.mpv.** { public protected *; }
@@ -124,3 +125,22 @@
 -dontwarn com.google.api.**
 -dontwarn com.fasterxml.jackson.**
 -dontwarn org.joda.time.**
+
+# WebRTC calls its classes from native code, and those of JNI Zero as soon as it loads
+-keep class org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+
+# WorkManager instantiates its Room database implementation by reflection; R8 9.5 strips the
+# constructor without this rule, crashing startup with NoSuchMethodException.
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+
+# ML Kit discovers its component registrars by reflection; R8 9.5 strips their constructors.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+
+# Optional platform/dependency APIs that R8 flags as missing on Android.
+-dontwarn androidx.window.extensions.**
+-dontwarn androidx.window.sidecar.**
+-dontwarn javax.naming.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.jni_zero.**
+-dontwarn androidx.sqlite.db.SupportSQLiteCompat$Api23Impl

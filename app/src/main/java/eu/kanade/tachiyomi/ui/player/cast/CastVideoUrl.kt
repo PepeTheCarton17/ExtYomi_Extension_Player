@@ -41,6 +41,8 @@ object CastVideoUrl {
         context?.let(CastProxyService::stop)
     }
 
+    internal fun releaseSourceServer(owner: Any) = SourceServerLeases.release(owner)
+
     // Some sources serve their videos from a server of their own on the phone. The player starts it
     // for what it plays; a video cast from elsewhere needs it started here.
     internal fun withSourceServer(video: Video, source: AnimeHttpSource?, owner: Any): Video? {
@@ -60,6 +62,10 @@ object CastVideoUrl {
      */
     fun localIpAddress(context: Context): String? {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
+
+        // allNetworks has no synchronous replacement on API 26+; activeNetwork would miss a
+        // WiFi/Ethernet network while a VPN or mobile data is the default.
+        @Suppress("DEPRECATION")
         val localNetworkAddress = connectivity?.allNetworks.orEmpty()
             .filter { network ->
                 val capabilities = connectivity?.getNetworkCapabilities(network) ?: return@filter false
