@@ -25,6 +25,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.NavTab
 import eu.kanade.presentation.more.MoreScreen
 import eu.kanade.presentation.util.Tab
+import eu.kanade.presentation.util.pushOnce
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.download.anime.AnimeDownloadManager
 import eu.kanade.tachiyomi.data.download.manga.MangaDownloadManager
@@ -36,6 +37,7 @@ import eu.kanade.tachiyomi.ui.setting.PlayerSettingsScreen
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.stats.StatsTab
 import eu.kanade.tachiyomi.ui.storage.StorageTab
+import eu.kanade.tachiyomi.ui.watchparty.WatchPartyRouteScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,7 +66,7 @@ data object MoreTab : Tab {
         }
 
     override suspend fun onReselect(navigator: Navigator) {
-        navigator.push(SettingsScreen())
+        navigator.pushOnce(SettingsScreen())
     }
 
     @Composable
@@ -105,20 +107,21 @@ data object MoreTab : Tab {
             incognitoMode = screenModel.incognitoMode,
             onIncognitoModeChange = { screenModel.incognitoMode = it },
             hiddenNavTabs = hiddenNavTabs,
-            onClickNavTab = { navigator.push(it.tab) },
+            onClickNavTab = { navigator.pushOnce(it.tab) },
             showDownloads = !screenModel.addDownloadsAsLocalSource,
-            onClickDownloads = { navigator.push(DownloadLibraryScreen()) },
-            onClickDownloadQueue = { navigator.push(DownloadsTab) },
-            onClickCategories = { navigator.push(CategoriesTab) },
-            onClickStats = { navigator.push(StatsTab) },
-            onClickStorage = { navigator.push(StorageTab) },
-            onClickDataAndStorage = { navigator.push(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
-            onClickPlayerSettings = { navigator.push(PlayerSettingsScreen(mainSettings = false)) },
+            onClickDownloads = { navigator.pushOnce(DownloadLibraryScreen()) },
+            onClickDownloadQueue = { navigator.pushOnce(DownloadsTab) },
+            onClickCategories = { navigator.pushOnce(CategoriesTab) },
+            onClickWatchParty = { navigator.pushOnce(WatchPartyRouteScreen()) },
+            onClickStats = { navigator.pushOnce(StatsTab) },
+            onClickStorage = { navigator.pushOnce(StorageTab) },
+            onClickDataAndStorage = { navigator.pushOnce(SettingsScreen(SettingsScreen.Destination.DataAndStorage)) },
+            onClickPlayerSettings = { navigator.pushOnce(PlayerSettingsScreen(mainSettings = false)) },
             onClickUrlPlayback = { showUrlDialog = true },
             showPlayerSettings = !StandaloneScope.appliesTo(StandaloneScope.KIND_MANGA) &&
                 !StandaloneScope.appliesTo(StandaloneScope.KIND_NOVEL),
-            onClickSettings = { navigator.push(SettingsScreen()) },
-            onClickAbout = { navigator.push(SettingsScreen(SettingsScreen.Destination.About)) },
+            onClickSettings = { navigator.pushOnce(SettingsScreen()) },
+            onClickAbout = { navigator.pushOnce(SettingsScreen(SettingsScreen.Destination.About)) },
         )
         if (showUrlDialog) {
             UrlPlaybackDialog(onDismiss = { showUrlDialog = false })

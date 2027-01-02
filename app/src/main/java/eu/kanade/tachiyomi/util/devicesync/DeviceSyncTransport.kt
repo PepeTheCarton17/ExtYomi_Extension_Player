@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.util.devicesync
 
+import eu.kanade.tachiyomi.data.relay.AppRelay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -275,6 +277,30 @@ class DeviceSyncTransport {
         return if (encoded == "." || encoded == "..") "_" else encoded
     }
 
+    /** Only the shared app relay expects its app key; own relays never receive it. */
+    private fun Request.Builder.relayHeaders(): Request.Builder = apply {
+        if (isDefaultDeviceSyncRelay(relayUrl)) headers(AppRelay.headers)
+    }
+
+    private fun relayFailure(response: Response): IOException {
+        val header = response.header("X-ExtYomi-Error").orEmpty().lowercase()
+        val body = runCatching { response.peekBody(256).string() }.getOrDefault("").trim().lowercase()
+        val failure = when {
+            response.code == 401 -> DeviceSyncRelayFailure.AUTH
+            header == "daily_limit" ||
+                body.startsWith("daily_limit") ||
+                body.contains("daily limit") ||
+                body.contains("límite") -> DeviceSyncRelayFailure.DAILY_LIMIT
+            header == "busy" ||
+                body.startsWith("busy") ||
+                body.contains("busy") ||
+                response.code == 429 ||
+                response.code == 503 -> DeviceSyncRelayFailure.BUSY
+            else -> return IOException("Relay replied ${response.code}")
+        }
+        return DeviceSyncRelayException(failure)
+    }
+
     /** Relay endpoints are simple mailboxes; only ciphertext is stored there. */
     suspend fun relaySend(
         code: String,
@@ -288,10 +314,11 @@ class DeviceSyncTransport {
             val url = "${relayUrl.trimEnd('/')}${relayPath(code, path, recipient)}"
             val request = Request.Builder()
                 .url(url)
+                .relayHeaders()
                 .post(body.toRequestBody(JSON))
                 .build()
             client.newCall(request).execute().use { response ->
-                require(response.isSuccessful) { "Relay replied ${response.code}" }
+                if (!response.isSuccessful) throw relayFailure(response)
                 require(response.readBodyLimited().trim() != "error") { "Relay rejected the message" }
             }
         }
@@ -306,9 +333,9 @@ class DeviceSyncTransport {
             require(relayUrl.isNotBlank()) { "No relay configured" }
             require(recipient.isNotBlank()) { "No relay recipient" }
             val url = "${relayUrl.trimEnd('/')}${relayPath(code, path, recipient)}"
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder().url(url).relayHeaders().get().build()
             client.newCall(request).execute().use { response ->
-                require(response.isSuccessful) { "Relay replied ${response.code}" }
+                if (!response.isSuccessful) throw relayFailure(response)
                 deviceSyncJson.decodeFromString<List<String>>(response.readBodyLimited())
             }
         }
@@ -434,7 +461,7 @@ class DeviceSyncTransport {
     }
 
     private fun okhttp3.Response.readBodyLimited(): String {
-        val responseBody = body ?: return ""
+        val responseBody = body
         if (responseBody.contentLength() > MAX_BODY_CHARS) {
             error("Respuesta de sincronización demasiado grande")
         }
@@ -464,7 +491,7 @@ class DeviceSyncTransport {
         .filter { address ->
             !address.isLoopbackAddress && address is InetAddress && address.isSiteLocalAddress
         }
-        .map { it.hostAddress }
+        .mapNotNull { it.hostAddress }
         .distinct()
 
     private companion object {

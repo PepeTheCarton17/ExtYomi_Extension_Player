@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.AutoScrollFrameClock
 import eu.kanade.tachiyomi.ui.reader.viewer.mouseWheelPaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -112,7 +113,10 @@ class WebGpuViewerContinuous(activity: ReaderActivity, val useGap: Boolean = fal
         autoScrollJob?.cancel()
         autoScrollClock.reset()
         val density = activity.resources.displayMetrics.density
-        autoScrollJob = scope.launch {
+        // The frame clock resumes from Choreographer's callback. With Dispatchers.Main the
+        // continuation is posted through a Handler message for the next frame, which adds
+        // visible stutter to the scroll; Main.immediate resumes inline, before the frame draw.
+        autoScrollJob = scope.launch(Dispatchers.Main.immediate) {
             var cachedDpPerSecond = 0f
             var framesUntilSpeedRefresh = 0
             while (isActive) {
@@ -127,10 +131,48 @@ class WebGpuViewerContinuous(activity: ReaderActivity, val useGap: Boolean = fal
                 framesUntilSpeedRefresh--
                 // Don't fight a drag, fling or pinch; resume automatically when it settles.
                 if (!state.isPanning && !state.isFlinging && !state.isScaleAnimating) {
+                    val before = state.documentYDouble
                     state.scrollBy(cachedDpPerSecond * density * deltaMs / 1000f)
+                    if (state.documentYDouble != before) {
+                        // scrollBy moves the camera, but the WebGPU surface only captures a new
+                        // frame when invalidated; without this it jumped in steps on the next
+                        // decode or input event.
+                        reportAutoScrollViewport()
+                        state.invalidate()
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Reports where the continuous viewport read through while auto-scroll moves it directly.
+     * The viewer only calls [ImageViewerContinuousState.onViewport] during its own drags and
+     * flings, so auto-scroll has to do the same before marking a page as read.
+     */
+    private fun reportAutoScrollViewport() {
+        val screenH = state.height
+        if (screenH <= 0) return
+        val scale = state.scale.takeIf { it > 0f } ?: 1f
+        val screenBottom = screenH / scale
+        var y = -state.scrollY
+        var readThrough: ImagePage? = null
+        var index = 0
+        while (index <= ImageViewerContinuousState.MAX_VISIBLE_PAGES && y < screenBottom) {
+            val page = state.getPage(index) ?: break
+            val contentHeight = state.getPageHeight(page)
+            if (contentHeight > 0f && y + contentHeight <= screenBottom + 0.5f) {
+                readThrough = page
+            }
+            val slotHeight = state.getPageSlotHeight(page)
+            if (slotHeight <= 0f) break
+            y += slotHeight
+            index++
+        }
+        if (readThrough == null) {
+            readThrough = state.getPage(-1)?.takeIf { state.getPageHeight(it) > 0f }
+        }
+        state.onViewport?.runCatching { invoke(readThrough) }
     }
 
     private fun stopAutoScroll() {
